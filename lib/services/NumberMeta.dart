@@ -120,6 +120,20 @@ class NumberMeta {
         .toList();
   }
 
+  /// 是否已收藏（note.fav）
+  static bool isFavorite(Customer customer) => raw(customer)['fav'] == true;
+
+  /// 设置收藏状态
+  static void setFavorite(Customer customer, bool favorite) {
+    final Map<String, dynamic> data = raw(customer);
+    if (favorite) {
+      data['fav'] = true;
+    } else {
+      data.remove('fav');
+    }
+    _write(customer, data);
+  }
+
   /// 写入标签，并移除旧的 industries 键，避免两处数据并存
   static void setTags(Customer customer, List<String> tags) {
     final Map<String, dynamic> data = raw(customer);

@@ -82,6 +82,26 @@ class AppConstants {
   /// 单个标签最大字数
   static const int MAX_TAG_LENGTH = 10;
 
+  /// 跟进状态（与参考 app 一致）
+  static const List<String> FOLLOW_STATUS_OPTIONS = <String>[
+    '初访',
+    '意向',
+    '报价',
+    '成交',
+    '流失',
+  ];
+
+  /// 旧数据兼容：把历史 tag 值映射到新的跟进状态选项
+  static String normalizeFollowStatus(String raw) {
+    const Map<String, String> legacy = <String, String>{
+      '跟进中': '意向',
+      '有意向': '意向',
+      '已成交': '成交',
+      '无效': '流失',
+    };
+    return legacy[raw] ?? raw;
+  }
+
   /// 预设标签（不可删除，只能勾选/取消）
   static const List<String> PRESET_TAGS = <String>[
     '到店',
