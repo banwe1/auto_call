@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:intl/intl.dart';
 import '../viewmodels/Customer.dart';
+import '../services/NumberMeta.dart';
 import '../constants/AppConstants.dart';
 
 /// 客户列表项组件
@@ -20,6 +21,11 @@ class CustomerTile extends StatelessWidget {
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
     final colorScheme = theme.colorScheme;
+    // 标签：最多展示 3 个，其余折叠为 +N
+    final List<String> tags = NumberMeta.tagsOf(customer);
+    const int maxVisibleTags = 3;
+    final List<String> visibleTags = tags.take(maxVisibleTags).toList();
+    final int hiddenTagCount = tags.length - visibleTags.length;
 
     return Card(
       elevation: theme.cardTheme.elevation,
@@ -65,6 +71,40 @@ class CustomerTile extends StatelessWidget {
               '${AppConstants.FIELD_PHONE}${customer.phone}',
               style: TextStyle(color: colorScheme.onSurface.withValues(alpha: 0.7)),
             ),
+            if (visibleTags.isNotEmpty) ...<Widget>[
+              const SizedBox(height: 6),
+              Wrap(
+                spacing: 6,
+                runSpacing: 4,
+                children: <Widget>[
+                  ...visibleTags.map(
+                    (String tag) => Container(
+                      padding: const EdgeInsets.symmetric(
+                          horizontal: 6, vertical: 2),
+                      decoration: BoxDecoration(
+                        color: colorScheme.surfaceContainerHighest,
+                        borderRadius: BorderRadius.circular(4),
+                      ),
+                      child: Text(
+                        tag,
+                        style: TextStyle(
+                          fontSize: 11,
+                          color: colorScheme.onSurfaceVariant,
+                        ),
+                      ),
+                    ),
+                  ),
+                  if (hiddenTagCount > 0)
+                    Text(
+                      '+$hiddenTagCount',
+                      style: TextStyle(
+                        fontSize: 11,
+                        color: colorScheme.onSurface.withValues(alpha: 0.5),
+                      ),
+                    ),
+                ],
+              ),
+            ],
             const SizedBox(height: 2),
             Row(
               mainAxisAlignment: MainAxisAlignment.spaceBetween,

@@ -31,6 +31,28 @@ final customerSearchProvider = StateProvider<String>((ref) => '');
 /// 搜索栏是否展开
 final customerSearchVisibleProvider = StateProvider<bool>((ref) => false);
 
+/// 筛选面板是否展开
+final customerFilterVisibleProvider = StateProvider<bool>((ref) => false);
+
+/// 跟进状态筛选（null = 全部）
+final customerFollowFilterProvider = StateProvider<String?>((ref) => null);
+
+/// 客户意愿筛选（null = 全部；否则取 >= N 星）
+final customerRatingFilterProvider = StateProvider<int?>((ref) => null);
+
+/// 标签筛选（多选，满足任一；空集合 = 全部）
+final customerTagFiltersProvider =
+    StateProvider<Set<String>>((ref) => <String>{});
+
+/// 收藏筛选（null = 全部，true = 已收藏，false = 未收藏）
+final customerFavFilterProvider = StateProvider<bool?>((ref) => null);
+
+/// 时间筛选：0 全部 / 1 今天 / 2 昨天 / 3 近三天 / 4 近七天 / 5 自定义
+final customerTimeFilterProvider = StateProvider<int>((ref) => 0);
+
+/// 自定义时间区间（仅 timeFilter = 5 时生效）
+final customerTimeRangeProvider = StateProvider<DateTimeRange?>((ref) => null);
+
 /// 客户管理页面
 class CustomerPage extends ConsumerWidget {
   const CustomerPage({super.key});
@@ -133,6 +155,18 @@ class CustomerPage extends ConsumerWidget {
     final String keyword =
         ref.watch(customerSearchProvider).trim().toLowerCase();
     final bool searchVisible = ref.watch(customerSearchVisibleProvider);
+    final bool filterVisible = ref.watch(customerFilterVisibleProvider);
+    final String? followFilter = ref.watch(customerFollowFilterProvider);
+    final int? ratingFilter = ref.watch(customerRatingFilterProvider);
+    final Set<String> tagFilters = ref.watch(customerTagFiltersProvider);
+    final bool? favFilter = ref.watch(customerFavFilterProvider);
+    final int timeFilter = ref.watch(customerTimeFilterProvider);
+    final DateTimeRange? timeRange = ref.watch(customerTimeRangeProvider);
+    final int activeFilterCount = (followFilter == null ? 0 : 1) +
+        (ratingFilter == null ? 0 : 1) +
+        (tagFilters.isEmpty ? 0 : 1) +
+        (favFilter == null ? 0 : 1) +
+        (timeFilter == 0 ? 0 : 1);
 
     return Column(
       children: [
@@ -174,10 +208,15 @@ class CustomerPage extends ConsumerWidget {
               const Spacer(),
               // 筛选按钮
               TextButton.icon(
-                onPressed: () =>
-                    _showNotImplemented(context, AppConstants.LABEL_FILTER),
+                onPressed: () {
+                  final bool next = !ref.read(customerFilterVisibleProvider);
+                  ref.read(customerFilterVisibleProvider.notifier).state =
+                      next;
+                },
                 icon: const Icon(Icons.filter_list, size: 18),
-                label: const Text(AppConstants.LABEL_FILTER),
+                label: Text(activeFilterCount == 0
+                    ? AppConstants.LABEL_FILTER
+                    : '${AppConstants.LABEL_FILTER}($activeFilterCount)'),
                 style: TextButton.styleFrom(
                   backgroundColor: colorScheme.surfaceContainerHighest,
                   foregroundColor: colorScheme.onSurfaceVariant,
@@ -189,6 +228,7 @@ class CustomerPage extends ConsumerWidget {
             ],
           ),
         ),
+        if (filterVisible) _buildFilterPanel(context, ref, colorScheme),
         // 客户列表区域
         Expanded(
           child: customerState.when(
@@ -199,6 +239,19 @@ class CustomerPage extends ConsumerWidget {
                   .whereType<Customer>()
                   .where(NumberMeta.isCustomer)
                   .where((Customer c) => _matchesKeyword(c, keyword))
+                  .where((Customer c) =>
+                      followFilter == null ||
+                      AppConstants.normalizeFollowStatus(c.tag) == followFilter)
+                  .where((Customer c) =>
+                      ratingFilter == null || c.rating >= ratingFilter)
+                  .where((Customer c) =>
+                      tagFilters.isEmpty ||
+                      NumberMeta.tagsOf(c).any(tagFilters.contains))
+                  .where((Customer c) =>
+                      favFilter == null ||
+                      NumberMeta.isFavorite(c) == favFilter)
+                  .where((Customer c) =>
+                      _matchTimeFilter(c.createdAt, timeFilter, timeRange))
                   .toList();
               final sortedCustomers = [...visibleCustomers];
               if (sortMode == CustomerSortMode.latest) {
@@ -213,13 +266,35 @@ class CustomerPage extends ConsumerWidget {
               }
 
               if (sortedCustomers.isEmpty) {
+                final bool filtered =
+                    keyword.isNotEmpty || activeFilterCount > 0;
                 return Center(
-                  child: Text(
-                    keyword.isEmpty
-                        ? AppConstants.MSG_NO_CUSTOMER_DATA
-                        : AppConstants.MSG_NO_SEARCH_RESULT,
-                    style: TextStyle(
-                        color: colorScheme.onSurface.withValues(alpha: 0.5)),
+                  child: Column(
+                    mainAxisAlignment: MainAxisAlignment.center,
+                    children: <Widget>[
+                      Text(
+                        filtered
+                            ? AppConstants.MSG_NO_SEARCH_RESULT
+                            : AppConstants.MSG_NO_CUSTOMER_DATA,
+                        style: TextStyle(
+                            color:
+                                colorScheme.onSurface.withValues(alpha: 0.5)),
+                      ),
+                      if (filtered) ...<Widget>[
+                        const SizedBox(height: 12),
+                        TextButton(
+                          onPressed: () {
+                            ref.read(customerSearchProvider.notifier).state =
+                                '';
+                            ref
+                                .read(customerSearchVisibleProvider.notifier)
+                                .state = false;
+                            _resetFilters(ref);
+                          },
+                          child: const Text(AppConstants.LABEL_CLEAR_FILTER),
+                        ),
+                      ],
+                    ],
                   ),
                 );
               }
@@ -276,6 +351,207 @@ class CustomerPage extends ConsumerWidget {
     final bool next = !ref.read(customerSearchVisibleProvider);
     ref.read(customerSearchVisibleProvider.notifier).state = next;
     if (!next) ref.read(customerSearchProvider.notifier).state = '';
+  }
+
+  /// 重置所有筛选条件
+  void _resetFilters(WidgetRef ref) {
+    ref.read(customerFollowFilterProvider.notifier).state = null;
+    ref.read(customerRatingFilterProvider.notifier).state = null;
+    ref.read(customerTagFiltersProvider.notifier).state = <String>{};
+    ref.read(customerFavFilterProvider.notifier).state = null;
+    ref.read(customerTimeFilterProvider.notifier).state = 0;
+    ref.read(customerTimeRangeProvider.notifier).state = null;
+  }
+
+  /// 时间筛选匹配：按本地日界计算，避免「最近 24 小时」跨天歧义
+  bool _matchTimeFilter(DateTime createdAt, int mode, DateTimeRange? range) {
+    if (mode == 0) return true;
+    final DateTime now = DateTime.now();
+    final DateTime today = DateTime(now.year, now.month, now.day);
+    final DateTime tomorrow = today.add(const Duration(days: 1));
+    switch (mode) {
+      case 1:
+        return !createdAt.isBefore(today) && createdAt.isBefore(tomorrow);
+      case 2:
+        final DateTime yesterday = today.subtract(const Duration(days: 1));
+        return !createdAt.isBefore(yesterday) && createdAt.isBefore(today);
+      case 3:
+        return !createdAt.isBefore(today.subtract(const Duration(days: 2)));
+      case 4:
+        return !createdAt.isBefore(today.subtract(const Duration(days: 6)));
+      case 5:
+        if (range == null) return true;
+        final DateTime from =
+            DateTime(range.start.year, range.start.month, range.start.day);
+        final DateTime to =
+            DateTime(range.end.year, range.end.month, range.end.day)
+                .add(const Duration(days: 1));
+        return !createdAt.isBefore(from) && createdAt.isBefore(to);
+      default:
+        return true;
+    }
+  }
+
+  Widget _filterChip(String label, bool selected, VoidCallback onTap) {
+    return Padding(
+      padding: const EdgeInsets.only(right: 8),
+      child: ChoiceChip(
+        label: Text(label),
+        selected: selected,
+        visualDensity: VisualDensity.compact,
+        onSelected: (_) => onTap(),
+      ),
+    );
+  }
+
+  Widget _horizontalChips(List<Widget> children) {
+    return SingleChildScrollView(
+      scrollDirection: Axis.horizontal,
+      child: Row(children: children),
+    );
+  }
+
+  /// 内联筛选面板：跟进状态 / 客户意愿 / 标签 / 收藏 / 时间
+  Widget _buildFilterPanel(
+      BuildContext context, WidgetRef ref, ColorScheme colorScheme) {
+    final String? follow = ref.watch(customerFollowFilterProvider);
+    final int? rating = ref.watch(customerRatingFilterProvider);
+    final Set<String> selectedTags = ref.watch(customerTagFiltersProvider);
+    final bool? fav = ref.watch(customerFavFilterProvider);
+    final int time = ref.watch(customerTimeFilterProvider);
+    final DateTimeRange? range = ref.watch(customerTimeRangeProvider);
+
+    // 标签候选：预设 5 个 + 现有客户数据里出现过的自定义标签
+    final List<Customer> allCustomers =
+        ref.watch(customerListProvider).valueOrNull ?? <Customer>[];
+    final Set<String> dynamicTags = <String>{};
+    for (final Customer c in allCustomers) {
+      dynamicTags.addAll(NumberMeta.tagsOf(c));
+    }
+    final List<String> extraTags = dynamicTags
+        .where((String t) => !AppConstants.PRESET_TAGS.contains(t))
+        .toList()
+      ..sort();
+
+    const List<String> timeLabels = <String>[
+      '全部',
+      '今天',
+      '昨天',
+      '近三天',
+      '近七天',
+      '自定义',
+    ];
+
+    return Container(
+      width: double.infinity,
+      color: colorScheme.surfaceContainerHighest.withValues(alpha: 0.3),
+      padding: const EdgeInsets.fromLTRB(12, 6, 12, 10),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: <Widget>[
+          _horizontalChips(<Widget>[
+            _filterChip('全部', follow == null, () {
+              ref.read(customerFollowFilterProvider.notifier).state = null;
+            }),
+            ...AppConstants.FOLLOW_STATUS_OPTIONS.map(
+              (String s) => _filterChip(s, follow == s, () {
+                ref.read(customerFollowFilterProvider.notifier).state = s;
+              }),
+            ),
+          ]),
+          _horizontalChips(<Widget>[
+            _filterChip('全部', rating == null, () {
+              ref.read(customerRatingFilterProvider.notifier).state = null;
+            }),
+            ...List<int>.generate(5, (int i) => i + 1).map(
+              (int star) => _filterChip('≥$star星', rating == star, () {
+                ref.read(customerRatingFilterProvider.notifier).state = star;
+              }),
+            ),
+          ]),
+          _horizontalChips(<Widget>[
+            _filterChip('全部', selectedTags.isEmpty, () {
+              ref.read(customerTagFiltersProvider.notifier).state = <String>{};
+            }),
+            ...<String>[...AppConstants.PRESET_TAGS, ...extraTags]
+                .map((String tag) {
+              final bool on = selectedTags.contains(tag);
+              return Padding(
+                padding: const EdgeInsets.only(right: 8),
+                child: FilterChip(
+                  label: Text(tag),
+                  selected: on,
+                  visualDensity: VisualDensity.compact,
+                  onSelected: (bool value) {
+                    final Set<String> next = <String>{...selectedTags};
+                    if (value) {
+                      next.add(tag);
+                    } else {
+                      next.remove(tag);
+                    }
+                    ref.read(customerTagFiltersProvider.notifier).state = next;
+                  },
+                ),
+              );
+            }),
+          ]),
+          _horizontalChips(<Widget>[
+            _filterChip('全部', fav == null, () {
+              ref.read(customerFavFilterProvider.notifier).state = null;
+            }),
+            _filterChip('已收藏', fav == true, () {
+              ref.read(customerFavFilterProvider.notifier).state = true;
+            }),
+            _filterChip('未收藏', fav == false, () {
+              ref.read(customerFavFilterProvider.notifier).state = false;
+            }),
+          ]),
+          _horizontalChips(<Widget>[
+            ...List<Widget>.generate(timeLabels.length, (int i) {
+              final String label = (i == 5 && range != null)
+                  ? '${DateFormat('MM-dd').format(range.start)}~${DateFormat('MM-dd').format(range.end)}'
+                  : timeLabels[i];
+              return _filterChip(label, time == i, () async {
+                if (i != 5) {
+                  ref.read(customerTimeFilterProvider.notifier).state = i;
+                  return;
+                }
+                final DateTime now = DateTime.now();
+                final DateTimeRange? picked = await showDateRangePicker(
+                  context: context,
+                  firstDate: DateTime(now.year - 3),
+                  lastDate: DateTime(now.year + 1),
+                  initialDateRange: range,
+                );
+                if (picked == null) return;
+                ref.read(customerTimeRangeProvider.notifier).state = picked;
+                ref.read(customerTimeFilterProvider.notifier).state = 5;
+              });
+            }),
+          ]),
+          const SizedBox(height: 6),
+          Row(
+            children: <Widget>[
+              Expanded(
+                child: OutlinedButton(
+                  onPressed: () => _resetFilters(ref),
+                  child: const Text('重置'),
+                ),
+              ),
+              const SizedBox(width: 12),
+              Expanded(
+                child: FilledButton(
+                  onPressed: () => ref
+                      .read(customerFilterVisibleProvider.notifier)
+                      .state = false,
+                  child: const Text(AppConstants.BTN_CONFIRM),
+                ),
+              ),
+            ],
+          ),
+        ],
+      ),
+    );
   }
 
   void _showNotImplemented(BuildContext context, String label) {
