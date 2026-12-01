@@ -60,6 +60,8 @@ class AppConstants {
   static const String MSG_LOADING_ERROR = '加载出错: ';
   static const String MSG_NO_CUSTOMER_DATA = '暂无客户数据';
   static const String MSG_NO_TODO_DATA = '暂无待办事项';
+  static const String HINT_SEARCH_CUSTOMER = '搜索姓名 / 电话 / 备注';
+  static const String MSG_NO_SEARCH_RESULT = '没有匹配的客户';
 
   // 统计与列表标签
   static const String LABEL_DIALED_TODAY = '今日已拨打: ';
