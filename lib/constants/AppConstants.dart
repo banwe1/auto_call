@@ -67,6 +67,30 @@ class AppConstants {
   static const String HINT_SEARCH_CUSTOMER = '搜索姓名 / 电话 / 备注';
   static const String MSG_NO_SEARCH_RESULT = '没有匹配的客户';
 
+  // 标签（预设 + 自定义）
+  static const String LABEL_TAGS = '标签信息';
+  static const String LABEL_TAG = '标签';
+  static const String HINT_INPUT_TAG = '请输入标签';
+  static const String MSG_TAG_LIMIT_REACHED = '最多添加 10 个标签';
+  static const String MSG_TAG_TOO_LONG = '标签不能超过 10 个字';
+  static const String MSG_TAG_EXISTS = '该标签已存在';
+  static const String LABEL_CLEAR_FILTER = '清除筛选';
+
+  /// 每个客户最多可选标签数
+  static const int MAX_TAGS_PER_CUSTOMER = 10;
+
+  /// 单个标签最大字数
+  static const int MAX_TAG_LENGTH = 10;
+
+  /// 预设标签（不可删除，只能勾选/取消）
+  static const List<String> PRESET_TAGS = <String>[
+    '到店',
+    '已签',
+    '微信',
+    '外地',
+    '春节',
+  ];
+
   // 统计与列表标签
   static const String LABEL_DIALED_TODAY = '今日已拨打: ';
   static const String LABEL_CONNECTED_TODAY = '已接通: ';

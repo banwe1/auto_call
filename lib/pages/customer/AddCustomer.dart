@@ -8,6 +8,7 @@ import '../../constants/AppConstants.dart';
 import '../../services/NumberMeta.dart';
 import '../../viewmodels/Customer.dart';
 import '../../viewmodels/CustomerProvider.dart';
+import '../../components/CommonToast.dart';
 
 class AddCustomerPage extends ConsumerStatefulWidget {
   final Customer? initialCustomer;
@@ -30,7 +31,8 @@ class _AddCustomerPageState extends ConsumerState<AddCustomerPage> {
   String _followStatus = '初访';
   int _intentionStars = 1;
   String? _backupPhone;
-  final List<String> _industries = [];
+  /// 客户标签（预设 + 自定义）
+  final List<String> _tags = <String>[];
 
   @override
   void initState() {
@@ -56,7 +58,6 @@ class _AddCustomerPageState extends ConsumerState<AddCustomerPage> {
       if (decoded is! Map) return;
       final backupPhone = decoded['backupPhone'];
       final remark = decoded['remark'];
-      final industries = decoded['industries'];
 
       if (backupPhone is String && backupPhone.trim().isNotEmpty) {
         _backupPhone = backupPhone.trim();
@@ -64,14 +65,10 @@ class _AddCustomerPageState extends ConsumerState<AddCustomerPage> {
       if (remark is String && remark.trim().isNotEmpty) {
         _remarkController.text = remark.trim();
       }
-      if (industries is List) {
-        _industries
-          ..clear()
-          ..addAll(industries
-              .whereType<String>()
-              .map((e) => e.trim())
-              .where((e) => e.isNotEmpty));
-      }
+      // 兼容旧数据：tags 为空时回退读取 industries
+      _tags
+        ..clear()
+        ..addAll(NumberMeta.tagsOf(customer));
     } catch (_) {}
   }
 
@@ -106,7 +103,8 @@ class _AddCustomerPageState extends ConsumerState<AddCustomerPage> {
         : NumberMeta.raw(existing);
     extra['backupPhone'] = _backupPhone;
     extra['remark'] = remark.isEmpty ? null : remark;
-    extra['industries'] = _industries;
+    extra['tags'] = _tags.isEmpty ? null : List<String>.from(_tags);
+    extra.remove('industries');
 
     final customer = Customer()
       ..name = name.isEmpty ? phone : name
@@ -210,16 +208,47 @@ class _AddCustomerPageState extends ConsumerState<AddCustomerPage> {
     });
   }
 
-  Future<void> _addIndustry() async {
+  /// 自定义标签（不在预设列表中的）
+  List<String> get _customTags => _tags
+      .where((String tag) => !AppConstants.PRESET_TAGS.contains(tag))
+      .toList();
+
+  /// 勾选 / 取消预设标签
+  void _toggleTag(String tag, bool selected) {
+    setState(() {
+      if (selected) {
+        if (_tags.contains(tag)) return;
+        if (_tags.length >= AppConstants.MAX_TAGS_PER_CUSTOMER) {
+          CommonToast.show(AppConstants.MSG_TAG_LIMIT_REACHED,
+              context: context);
+          return;
+        }
+        _tags.add(tag);
+      } else {
+        _tags.remove(tag);
+      }
+    });
+  }
+
+  /// 新增自定义标签（单个输入框）
+  Future<void> _addTag() async {
+    if (_tags.length >= AppConstants.MAX_TAGS_PER_CUSTOMER) {
+      CommonToast.show(AppConstants.MSG_TAG_LIMIT_REACHED, context: context);
+      return;
+    }
     final controller = TextEditingController();
     final result = await showDialog<String?>(
       context: context,
       builder: (context) {
         return AlertDialog(
-          title: const Text('行业信息'),
+          title: Text(AppConstants.LABEL_TAG),
           content: TextField(
             controller: controller,
-            decoration: const InputDecoration(hintText: '请输入行业/标签'),
+            autofocus: true,
+            maxLength: AppConstants.MAX_TAG_LENGTH,
+            decoration: const InputDecoration(
+              hintText: AppConstants.HINT_INPUT_TAG,
+            ),
           ),
           actions: [
             TextButton(
@@ -237,11 +266,13 @@ class _AddCustomerPageState extends ConsumerState<AddCustomerPage> {
     );
     controller.dispose();
     if (!mounted) return;
-    final value = result?.trim();
+    final String? value = result?.trim();
     if (value == null || value.isEmpty) return;
-    setState(() {
-      if (!_industries.contains(value)) _industries.add(value);
-    });
+    if (_tags.contains(value)) {
+      CommonToast.show(AppConstants.MSG_TAG_EXISTS, context: context);
+      return;
+    }
+    setState(() => _tags.add(value));
   }
 
   Widget _sectionTitle(String text) {
@@ -314,33 +345,55 @@ class _AddCustomerPageState extends ConsumerState<AddCustomerPage> {
               value: '$_intentionStars星',
               onTap: _selectIntentionStars,
             ),
-            _sectionTitle('行业信息'),
-            ListTile(
-              title: const Text('行业信息'),
-              trailing: TextButton.icon(
-                onPressed: _addIndustry,
-                icon: const Icon(Icons.add_circle_outline),
-                label: const Text('新增'),
-              ),
-              subtitle: _industries.isEmpty
-                  ? null
-                  : Padding(
-                      padding: const EdgeInsets.only(top: 8),
-                      child: Wrap(
-                        spacing: 8,
-                        runSpacing: 8,
-                        children: _industries
-                            .map(
-                              (e) => InputChip(
-                                label: Text(e),
-                                onDeleted: () {
-                                  setState(() => _industries.remove(e));
-                                },
-                              ),
-                            )
-                            .toList(),
+            _sectionTitle(AppConstants.LABEL_TAGS),
+            Padding(
+              padding: const EdgeInsets.fromLTRB(16, 0, 16, 12),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: <Widget>[
+                  Row(
+                    children: <Widget>[
+                      Expanded(
+                        child: Text(
+                          '${_tags.length}/${AppConstants.MAX_TAGS_PER_CUSTOMER}',
+                          style: TextStyle(
+                            fontSize: 12,
+                            color: Colors.black.withValues(alpha: 0.45),
+                          ),
+                        ),
                       ),
-                    ),
+                      TextButton.icon(
+                        onPressed:
+                            _tags.length >= AppConstants.MAX_TAGS_PER_CUSTOMER
+                                ? null
+                                : _addTag,
+                        icon: const Icon(Icons.add_circle_outline, size: 18),
+                        label: const Text('新增'),
+                      ),
+                    ],
+                  ),
+                  const SizedBox(height: 4),
+                  Wrap(
+                    spacing: 8,
+                    runSpacing: 8,
+                    children: <Widget>[
+                      ...AppConstants.PRESET_TAGS.map(
+                        (String tag) => FilterChip(
+                          label: Text(tag),
+                          selected: _tags.contains(tag),
+                          onSelected: (bool value) => _toggleTag(tag, value),
+                        ),
+                      ),
+                      ..._customTags.map(
+                        (String tag) => InputChip(
+                          label: Text(tag),
+                          onDeleted: () => setState(() => _tags.remove(tag)),
+                        ),
+                      ),
+                    ],
+                  ),
+                ],
+              ),
             ),
           ],
         ),
