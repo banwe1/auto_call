@@ -19,7 +19,10 @@ void main() {
       ),
     );
 
-    await tester.pumpAndSettle();
+    // 拨号首页在数据加载完成前会渲染不确定进度条（持续动画），
+    // pumpAndSettle 永远无法静止；这里只校验首帧能正常构建。
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 300));
     expect(find.byType(MaterialApp), findsOneWidget);
   });
 }
