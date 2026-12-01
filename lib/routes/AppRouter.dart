@@ -8,6 +8,7 @@ import '../pages/settings/components/AccessibilityPage.dart';
 import '../pages/settings/components/AssistSettingsPage.dart';
 import '../pages/settings/components/DialSettingsPage.dart';
 import '../pages/settings/components/SmsSettingsPage.dart';
+import '../pages/settings/components/TagManagePage.dart';
 import '../pages/login/index.dart';
 import '../pages/profile/index.dart';
 import '../pages/customer/AddCustomer.dart';
@@ -81,6 +82,12 @@ final router = GoRouter(
       path: '/sms-settings',
       parentNavigatorKey: _rootNavigatorKey,
       builder: (context, state) => const SmsSettingsPage(),
+    ),
+    // 标签管理
+    GoRoute(
+      path: '/tag-manage',
+      parentNavigatorKey: _rootNavigatorKey,
+      builder: (context, state) => const TagManagePage(),
     ),
     // 登录页
     GoRoute(
