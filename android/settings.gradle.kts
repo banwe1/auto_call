@@ -12,6 +12,8 @@ pluginManagement {
 
     repositories {
         google()
+        // 同 build.gradle.kts：优先走 Google 镜像，规避 Maven Central 429
+        maven { url = uri("https://maven-central.storage-download.googleapis.com/maven2/") }
         mavenCentral()
         maven { url = uri("https://storage.flutter-io.cn/download.flutter.io") }
         maven { url = uri("https://maven.aliyun.com/repository/google") }
