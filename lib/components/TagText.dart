@@ -7,7 +7,8 @@ import '../constants/AppConstants.dart';
 /// - 未选中：灰色常规
 /// - 传入 [onDelete] 时在右侧显示 ✕（仅标签管理页使用）
 ///
-/// 全站 chip 统一使用该组件，避免样式分散。
+/// 注意：外层不能用带 alignment 的 Container —— 那会让它在 Wrap 中撑满一行，
+/// 变成竖向排列。这里用固定高度 + 由内容决定宽度的 SizedBox。
 class TagText extends StatelessWidget {
   const TagText({
     super.key,
@@ -34,33 +35,35 @@ class TagText extends StatelessWidget {
     return InkWell(
       onTap: onTap,
       borderRadius: BorderRadius.circular(6),
-      child: Container(
-        constraints: const BoxConstraints(minHeight: 40),
-        padding: const EdgeInsets.symmetric(horizontal: AppConstants.TAG_GAP_H),
-        alignment: Alignment.center,
-        child: Row(
-          mainAxisSize: MainAxisSize.min,
-          children: <Widget>[
-            Text(
-              label,
-              style: TextStyle(
-                fontSize: fontSize,
-                color: color,
-                fontWeight: selected ? FontWeight.w600 : FontWeight.normal,
-              ),
-            ),
-            if (onDelete != null) ...<Widget>[
-              const SizedBox(width: 6),
-              GestureDetector(
-                onTap: onDelete,
-                child: Icon(
-                  Icons.close,
-                  size: fontSize,
-                  color: colorScheme.onSurface.withValues(alpha: 0.45),
+      child: SizedBox(
+        height: 36,
+        child: Padding(
+          padding:
+              const EdgeInsets.symmetric(horizontal: AppConstants.TAG_GAP_H),
+          child: Row(
+            mainAxisSize: MainAxisSize.min,
+            children: <Widget>[
+              Text(
+                label,
+                style: TextStyle(
+                  fontSize: fontSize,
+                  color: color,
+                  fontWeight: selected ? FontWeight.w600 : FontWeight.normal,
                 ),
               ),
+              if (onDelete != null) ...<Widget>[
+                const SizedBox(width: 6),
+                GestureDetector(
+                  onTap: onDelete,
+                  child: Icon(
+                    Icons.close,
+                    size: fontSize,
+                    color: colorScheme.onSurface.withValues(alpha: 0.45),
+                  ),
+                ),
+              ],
             ],
-          ],
+          ),
         ),
       ),
     );
