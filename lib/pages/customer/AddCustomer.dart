@@ -12,6 +12,11 @@ import '../../components/CommonToast.dart';
 import '../../components/TagText.dart';
 import '../../services/TagLibrary.dart';
 
+/// 表单行 label 的统一字号（_inputRow / _actionRow / _multilineRow 共用）
+/// 之前 _inputRow 用默认 14sp、_actionRow 用 ListTile 的 16sp，看起来不协调。
+const TextStyle _labelStyle =
+    TextStyle(fontSize: 16, color: AppColors.TEXT_PRIMARY);
+
 class AddCustomerPage extends ConsumerStatefulWidget {
   final Customer? initialCustomer;
 
@@ -451,7 +456,7 @@ class _AddCustomerPageState extends ConsumerState<AddCustomerPage> {
             children: [
               Expanded(
                 flex: 3,
-                child: Text(label),
+                child: Text(label, style: _labelStyle),
               ),
               Expanded(
                 flex: 5,
@@ -487,7 +492,7 @@ class _AddCustomerPageState extends ConsumerState<AddCustomerPage> {
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              Text(label),
+              Text(label, style: _labelStyle),
               const SizedBox(height: 6),
               TextFormField(
                 controller: controller,
@@ -515,13 +520,14 @@ class _AddCustomerPageState extends ConsumerState<AddCustomerPage> {
     return Column(
       children: [
         ListTile(
-          title: Text(label),
+          title: Text(label, style: _labelStyle),
           trailing: Row(
             mainAxisSize: MainAxisSize.min,
             children: [
               Text(
                 value.isEmpty ? (placeholder ?? '') : value,
                 style: TextStyle(
+                  fontSize: 16,
                   color: value.isEmpty
                       ? Colors.black.withValues(alpha: 0.35)
                       : Colors.black.withValues(alpha: 0.7),
