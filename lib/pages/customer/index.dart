@@ -25,6 +25,12 @@ final customerSortProvider = StateProvider<CustomerSortMode>((ref) {
   return CustomerSortMode.name;
 });
 
+/// 客户搜索关键词（空字符串表示未搜索）
+final customerSearchProvider = StateProvider<String>((ref) => '');
+
+/// 搜索栏是否展开
+final customerSearchVisibleProvider = StateProvider<bool>((ref) => false);
+
 /// 客户管理页面
 class CustomerPage extends ConsumerWidget {
   const CustomerPage({super.key});
@@ -35,6 +41,7 @@ class CustomerPage extends ConsumerWidget {
     final selectedTab = ref.watch(customerTabProvider);
     final sortMode = ref.watch(customerSortProvider);
     final customerState = ref.watch(customerListProvider);
+    final searchVisible = ref.watch(customerSearchVisibleProvider);
     final theme = Theme.of(context);
     final colorScheme = theme.colorScheme;
 
@@ -53,10 +60,9 @@ class CustomerPage extends ConsumerWidget {
         ),
         actions: [
           AppBarButton(
-            icon: Icons.search,
+            icon: searchVisible ? Icons.close : Icons.search,
             label: AppConstants.LABEL_SEARCH,
-            onPressed: () =>
-                _showNotImplemented(context, AppConstants.LABEL_SEARCH),
+            onPressed: () => _toggleSearch(ref),
           ),
           AppBarButton(
             icon: Icons.ios_share,
@@ -124,8 +130,18 @@ class CustomerPage extends ConsumerWidget {
       CustomerSortMode sortMode,
       AsyncValue customerState,
       ColorScheme colorScheme) {
+    final String keyword =
+        ref.watch(customerSearchProvider).trim().toLowerCase();
+    final bool searchVisible = ref.watch(customerSearchVisibleProvider);
+
     return Column(
       children: [
+        if (searchVisible)
+          _CustomerSearchBar(
+            initialValue: ref.watch(customerSearchProvider),
+            onChanged: (String value) =>
+                ref.read(customerSearchProvider.notifier).state = value,
+          ),
         // 顶部筛选与排序栏
         Padding(
           padding: const EdgeInsets.fromLTRB(12, 8, 12, 8),
@@ -182,6 +198,7 @@ class CustomerPage extends ConsumerWidget {
               final List<Customer> visibleCustomers = customers
                   .whereType<Customer>()
                   .where(NumberMeta.isCustomer)
+                  .where((Customer c) => _matchesKeyword(c, keyword))
                   .toList();
               final sortedCustomers = [...visibleCustomers];
               if (sortMode == CustomerSortMode.latest) {
@@ -198,7 +215,9 @@ class CustomerPage extends ConsumerWidget {
               if (sortedCustomers.isEmpty) {
                 return Center(
                   child: Text(
-                    AppConstants.MSG_NO_CUSTOMER_DATA,
+                    keyword.isEmpty
+                        ? AppConstants.MSG_NO_CUSTOMER_DATA
+                        : AppConstants.MSG_NO_SEARCH_RESULT,
                     style: TextStyle(
                         color: colorScheme.onSurface.withValues(alpha: 0.5)),
                   ),
@@ -250,6 +269,13 @@ class CustomerPage extends ConsumerWidget {
         ],
       ),
     );
+  }
+
+  /// 展开/收起搜索栏；收起时清空关键词
+  void _toggleSearch(WidgetRef ref) {
+    final bool next = !ref.read(customerSearchVisibleProvider);
+    ref.read(customerSearchVisibleProvider.notifier).state = next;
+    if (!next) ref.read(customerSearchProvider.notifier).state = '';
   }
 
   void _showNotImplemented(BuildContext context, String label) {
@@ -399,6 +425,80 @@ class CustomerPage extends ConsumerWidget {
           ],
         );
       },
+    );
+  }
+}
+
+/// 客户搜索匹配：姓名 / 电话 / 备注（不区分大小写）
+bool _matchesKeyword(Customer customer, String keyword) {
+  if (keyword.isEmpty) return true;
+  if (customer.name.toLowerCase().contains(keyword)) return true;
+  if (customer.phone.toLowerCase().contains(keyword)) return true;
+  final String? remark = NumberMeta.remarkOf(customer);
+  return remark != null && remark.toLowerCase().contains(keyword);
+}
+
+/// 客户列表搜索栏（展开时实时过滤）
+class _CustomerSearchBar extends StatefulWidget {
+  const _CustomerSearchBar({
+    required this.initialValue,
+    required this.onChanged,
+  });
+
+  final String initialValue;
+  final ValueChanged<String> onChanged;
+
+  @override
+  State<_CustomerSearchBar> createState() => _CustomerSearchBarState();
+}
+
+class _CustomerSearchBarState extends State<_CustomerSearchBar> {
+  late final TextEditingController _controller =
+      TextEditingController(text: widget.initialValue);
+
+  @override
+  void dispose() {
+    _controller.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final ColorScheme colorScheme = Theme.of(context).colorScheme;
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(12, 8, 12, 0),
+      child: TextField(
+        controller: _controller,
+        autofocus: true,
+        textInputAction: TextInputAction.search,
+        onChanged: (String value) {
+          widget.onChanged(value);
+          setState(() {});
+        },
+        decoration: InputDecoration(
+          isDense: true,
+          hintText: AppConstants.HINT_SEARCH_CUSTOMER,
+          prefixIcon: const Icon(Icons.search, size: 18),
+          suffixIcon: _controller.text.isEmpty
+              ? null
+              : IconButton(
+                  icon: const Icon(Icons.clear, size: 18),
+                  onPressed: () {
+                    _controller.clear();
+                    widget.onChanged('');
+                    setState(() {});
+                  },
+                ),
+          filled: true,
+          fillColor: colorScheme.surfaceContainerHighest,
+          border: OutlineInputBorder(
+            borderRadius: BorderRadius.circular(8),
+            borderSide: BorderSide.none,
+          ),
+          contentPadding:
+              const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+        ),
+      ),
     );
   }
 }
