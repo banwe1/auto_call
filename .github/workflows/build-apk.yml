@@ -144,7 +144,8 @@ jobs:
       - name: Upload APK artifacts
         uses: actions/upload-artifact@v4
         with:
-          name: auto_call-apk
+          # 带上版本号与构建号，下载页即可区分不同构建
+          name: auto_call-apk-v${{ steps.appver.outputs.version }}-b${{ github.run_number }}
           path: build/app/outputs/flutter-apk/*.apk
           if-no-files-found: error
           retention-days: 30
