@@ -34,11 +34,15 @@ void main() async {
     debugPrint('本地数据库初始化失败: $e\n$st');
   }
 
-  // 4. 初始化微信 SDK
-  await fluwxInstance.registerApi(
-    appId: AppConstants.WECHAT_APP_ID,
-    universalLink: AppConstants.WECHAT_UNIVERSAL_LINK,
-  );
+  // 4. 初始化微信 SDK（未注入 AppID 时跳过，避免空值注册失败）
+  if (AppConstants.WECHAT_APP_ID.isEmpty) {
+    debugPrint('未注入微信 AppID（--dart-define=WECHAT_APP_ID=...），已跳过微信 SDK 注册');
+  } else {
+    await fluwxInstance.registerApi(
+      appId: AppConstants.WECHAT_APP_ID,
+      universalLink: AppConstants.WECHAT_UNIVERSAL_LINK,
+    );
+  }
 
   runApp(
     ProviderScope(
