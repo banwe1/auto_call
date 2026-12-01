@@ -58,7 +58,12 @@ class _AddCustomerPageState extends ConsumerState<AddCustomerPage> {
       return;
     }
 
-    _nameController.text = customer.name;
+    // 姓名不预填号码：导入的号码会被写成 name=手机号，这种情况视为「未填写」
+    final String initialName = customer.name.trim();
+    final String initialPhone = customer.phone.trim();
+    if (initialName.isNotEmpty && initialName != initialPhone) {
+      _nameController.text = initialName;
+    }
     _phoneController.text = customer.phone;
     _followStatus = customer.tag;
     _sex = NumberMeta.sexOf(customer);
