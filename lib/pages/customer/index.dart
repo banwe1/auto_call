@@ -6,10 +6,12 @@ import 'package:go_router/go_router.dart';
 import 'package:intl/intl.dart';
 import 'package:url_launcher/url_launcher.dart';
 import '../../viewmodels/CustomerProvider.dart';
+import '../../viewmodels/TagProvider.dart';
 import '../../viewmodels/Customer.dart';
 import '../../services/NumberMeta.dart';
 import '../../components/CustomAppBar.dart';
 import '../../components/CustomerTile.dart';
+import '../../components/TagText.dart';
 import '../../components/CommonToast.dart';
 import '../../constants/AppConstants.dart';
 
@@ -302,7 +304,7 @@ class CustomerPage extends ConsumerWidget {
                 padding: const EdgeInsets.only(bottom: 8),
                 itemCount: sortedCustomers.length,
                 itemBuilder: (context, index) {
-                  final customer = sortedCustomers[index] as Customer;
+                  final Customer customer = sortedCustomers[index];
                   return CustomerTile(
                     customer: customer,
                     onTap: () {
@@ -393,22 +395,12 @@ class CustomerPage extends ConsumerWidget {
   }
 
   Widget _filterChip(String label, bool selected, VoidCallback onTap) {
-    return Padding(
-      padding: const EdgeInsets.only(right: 8),
-      child: ChoiceChip(
-        label: Text(label),
-        selected: selected,
-        visualDensity: VisualDensity.compact,
-        onSelected: (_) => onTap(),
-      ),
-    );
+    return TagText(label: label, selected: selected, onTap: onTap);
   }
 
+  /// 筛选项自动换行（不用横向滚动，避免用户以为只有这几项）
   Widget _horizontalChips(List<Widget> children) {
-    return SingleChildScrollView(
-      scrollDirection: Axis.horizontal,
-      child: Row(children: children),
-    );
+    return Wrap(children: children);
   }
 
   /// 内联筛选面板：跟进状态 / 客户意愿 / 标签 / 收藏 / 时间
@@ -421,17 +413,9 @@ class CustomerPage extends ConsumerWidget {
     final int time = ref.watch(customerTimeFilterProvider);
     final DateTimeRange? range = ref.watch(customerTimeRangeProvider);
 
-    // 标签候选：预设 5 个 + 现有客户数据里出现过的自定义标签
-    final List<Customer> allCustomers =
-        ref.watch(customerListProvider).valueOrNull ?? <Customer>[];
-    final Set<String> dynamicTags = <String>{};
-    for (final Customer c in allCustomers) {
-      dynamicTags.addAll(NumberMeta.tagsOf(c));
-    }
-    final List<String> extraTags = dynamicTags
-        .where((String t) => !AppConstants.PRESET_TAGS.contains(t))
-        .toList()
-      ..sort();
+    // 标签候选：标签库（预设 + 标签管理页维护的自定义标签）
+    final List<String> tagOptions = ref.watch(tagLibraryProvider).valueOrNull ??
+        AppConstants.PRESET_TAGS;
 
     const List<String> timeLabels = <String>[
       '全部',
@@ -473,25 +457,20 @@ class CustomerPage extends ConsumerWidget {
             _filterChip('全部', selectedTags.isEmpty, () {
               ref.read(customerTagFiltersProvider.notifier).state = <String>{};
             }),
-            ...<String>[...AppConstants.PRESET_TAGS, ...extraTags]
-                .map((String tag) {
+            ...tagOptions.map((String tag) {
               final bool on = selectedTags.contains(tag);
-              return Padding(
-                padding: const EdgeInsets.only(right: 8),
-                child: FilterChip(
-                  label: Text(tag),
-                  selected: on,
-                  visualDensity: VisualDensity.compact,
-                  onSelected: (bool value) {
-                    final Set<String> next = <String>{...selectedTags};
-                    if (value) {
-                      next.add(tag);
-                    } else {
-                      next.remove(tag);
-                    }
-                    ref.read(customerTagFiltersProvider.notifier).state = next;
-                  },
-                ),
+              return TagText(
+                label: tag,
+                selected: on,
+                onTap: () {
+                  final Set<String> next = <String>{...selectedTags};
+                  if (on) {
+                    next.remove(tag);
+                  } else {
+                    next.add(tag);
+                  }
+                  ref.read(customerTagFiltersProvider.notifier).state = next;
+                },
               );
             }),
           ]),

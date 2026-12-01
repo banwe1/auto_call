@@ -50,12 +50,12 @@ class _DialSettingsPageState extends ConsumerState<DialSettingsPage> {
     setState(() => _settings = merged);
   }
 
-  int get _mode => (_settings['mode'] as num?)?.toInt() ?? 0;
-  int get _interval => (_settings['intervalSec'] as num?)?.toInt() ?? 5;
+  int get _mode => (_settings['mode'] as num?)?.toInt() ?? 3; // 双卡交替
+  int get _interval => (_settings['intervalSec'] as num?)?.toInt() ?? 15;
   bool get _autoNext => (_settings['autoNext'] as bool?) ?? true;
   bool get _compat => (_settings['compatMode'] as bool?) ?? false;
   bool get _returnToApp => (_settings['returnToApp'] as bool?) ?? true;
-  int get _remindEvery => (_settings['remindEvery'] as num?)?.toInt() ?? 0;
+  int get _remindEvery => (_settings['remindEvery'] as num?)?.toInt() ?? 10;
 
   List<String> get _prefix1 =>
       ((_settings['prefix1'] as List<dynamic>?) ?? const <dynamic>[])

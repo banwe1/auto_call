@@ -1,5 +1,6 @@
 import 'dart:convert';
 
+import '../constants/AppConstants.dart';
 import '../viewmodels/Customer.dart';
 
 /// 号码在拨号任务中的元数据。
@@ -118,6 +119,26 @@ class NumberMeta {
         .map((String e) => e.trim())
         .where((String e) => e.isNotEmpty)
         .toList();
+  }
+
+  /// 性别：male / female / unknown（未设置视为未知）
+  static String sexOf(Customer customer) {
+    final dynamic value = raw(customer)['sex'];
+    if (value == AppConstants.SEX_MALE || value == AppConstants.SEX_FEMALE) {
+      return value as String;
+    }
+    return AppConstants.SEX_UNKNOWN;
+  }
+
+  /// 设置性别（未知时移除该键，避免无用字段堆积）
+  static void setSex(Customer customer, String sex) {
+    final Map<String, dynamic> data = raw(customer);
+    if (sex == AppConstants.SEX_MALE || sex == AppConstants.SEX_FEMALE) {
+      data['sex'] = sex;
+    } else {
+      data.remove('sex');
+    }
+    _write(customer, data);
   }
 
   /// 是否已收藏（note.fav）

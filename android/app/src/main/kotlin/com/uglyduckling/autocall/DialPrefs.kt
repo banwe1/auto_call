@@ -18,8 +18,9 @@ object DialPrefs {
     private fun prefs(context: Context): SharedPreferences =
         context.applicationContext.getSharedPreferences(NAME, Context.MODE_PRIVATE)
 
+    // 默认双卡交替（用户可在拨号设置里改）
     fun getMode(context: Context): Int =
-        prefs(context).getInt("dial_mode", MODE_FOLLOW)
+        prefs(context).getInt("dial_mode", MODE_ALTERNATE)
 
     fun setMode(context: Context, mode: Int) {
         prefs(context).edit().putInt("dial_mode", mode).apply()
@@ -63,8 +64,9 @@ object DialPrefs {
         prefs(context).edit().putBoolean("compat_mode", value).apply()
     }
 
+    // 默认拨号间隔 15 秒
     fun getIntervalSec(context: Context): Int =
-        prefs(context).getInt("interval_sec", 5)
+        prefs(context).getInt("interval_sec", 15)
 
     fun setIntervalSec(context: Context, value: Int) {
         prefs(context).edit().putInt("interval_sec", value).apply()
@@ -85,8 +87,9 @@ object DialPrefs {
     }
 
     /** 拨打个数提醒：每拨完 N 个自动暂停等待确认（0 = 关闭） */
+    // 默认每拨 10 个暂停提醒
     fun getRemindEvery(context: Context): Int =
-        prefs(context).getInt("remind_every", 0).coerceIn(0, 1000)
+        prefs(context).getInt("remind_every", 10).coerceIn(0, 1000)
 
     fun setRemindEvery(context: Context, value: Int) {
         prefs(context).edit().putInt("remind_every", value.coerceIn(0, 1000)).apply()

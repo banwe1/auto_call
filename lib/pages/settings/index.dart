@@ -25,6 +25,8 @@ class SettingsPage extends ConsumerWidget {
           onTap: () => context.push('/dial-settings')),
       GridItem(AppConstants.LABEL_ACCESSIBILITY, Icons.accessibility_new,
           onTap: () => context.push('/accessibility')),
+      GridItem(AppConstants.LABEL_TAG_MANAGE, Icons.label_outline,
+          onTap: () => context.push('/tag-manage')),
       GridItem(AppConstants.LABEL_BACKEND_ADMIN, Icons.dashboard_customize,
           onTap: () {
         CommonToast.show(

@@ -11,6 +11,7 @@ import '../../services/NumberMeta.dart';
 import '../../viewmodels/BatchProvider.dart';
 import '../../viewmodels/Customer.dart';
 import '../../viewmodels/CustomerProvider.dart';
+import '../customer/AddCustomer.dart';
 import 'DialRunPage.dart';
 
 const Color _accent = Color(0xFF3D7CF6);
@@ -97,6 +98,18 @@ class _CustomerDetailPageState extends ConsumerState<CustomerDetailPage> {
     if (!mounted) return;
     setState(() {});
     CommonToast.success('已标记为${NumberMeta.markLabel(mark)}', context: context);
+
+    // 标记为「客户」后立即进入资料补充页，避免绕回客户列表再编辑
+    if (mark == NumberMeta.markCustomer) {
+      await Navigator.of(context).push(
+        MaterialPageRoute<void>(
+          builder: (BuildContext ctx) =>
+              AddCustomerPage(initialCustomer: _customer),
+        ),
+      );
+      if (!mounted) return;
+      setState(() {});
+    }
   }
 
   @override

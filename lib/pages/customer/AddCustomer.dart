@@ -9,6 +9,8 @@ import '../../services/NumberMeta.dart';
 import '../../viewmodels/Customer.dart';
 import '../../viewmodels/CustomerProvider.dart';
 import '../../components/CommonToast.dart';
+import '../../components/TagText.dart';
+import '../../services/TagLibrary.dart';
 
 class AddCustomerPage extends ConsumerStatefulWidget {
   final Customer? initialCustomer;
@@ -29,14 +31,19 @@ class _AddCustomerPageState extends ConsumerState<AddCustomerPage> {
   final _remarkController = TextEditingController();
 
   String _followStatus = '初访';
+  String _sex = AppConstants.SEX_UNKNOWN;
   int _intentionStars = 1;
   String? _backupPhone;
-  /// 客户标签（预设 + 自定义）
+  /// 客户已选标签
   final List<String> _tags = <String>[];
+
+  /// 可选标签（预设 + 标签库自定义）
+  List<String> _allTags = List<String>.from(AppConstants.PRESET_TAGS);
 
   @override
   void initState() {
     super.initState();
+    _loadTags();
     final customer = widget.initialCustomer;
     if (customer == null) {
       final String? phone = widget.initialPhone;
@@ -49,6 +56,7 @@ class _AddCustomerPageState extends ConsumerState<AddCustomerPage> {
     _nameController.text = customer.name;
     _phoneController.text = customer.phone;
     _followStatus = customer.tag;
+    _sex = NumberMeta.sexOf(customer);
     _intentionStars = customer.rating;
 
     final note = customer.note;
@@ -80,6 +88,12 @@ class _AddCustomerPageState extends ConsumerState<AddCustomerPage> {
     super.dispose();
   }
 
+  /// 姓名必填（不再用电话号码兜底）
+  String? _validateName(String? value) {
+    if ((value ?? '').trim().isEmpty) return '请输入姓名';
+    return null;
+  }
+
   String? _validatePhone(String? value) {
     final phone = (value ?? '').trim();
     if (phone.isEmpty) return '请输入电话号码';
@@ -105,9 +119,14 @@ class _AddCustomerPageState extends ConsumerState<AddCustomerPage> {
     extra['remark'] = remark.isEmpty ? null : remark;
     extra['tags'] = _tags.isEmpty ? null : List<String>.from(_tags);
     extra.remove('industries');
+    if (_sex == AppConstants.SEX_UNKNOWN) {
+      extra.remove('sex');
+    } else {
+      extra['sex'] = _sex;
+    }
 
     final customer = Customer()
-      ..name = name.isEmpty ? phone : name
+      ..name = name
       ..phone = phone
       ..tag = _followStatus
       ..rating = _intentionStars
@@ -156,7 +175,7 @@ class _AddCustomerPageState extends ConsumerState<AddCustomerPage> {
   }
 
   Future<void> _selectFollowStatus() async {
-    final options = ['初访', '跟进中', '有意向', '已成交', '无效'];
+    const List<String> options = AppConstants.FOLLOW_STATUS_OPTIONS;
     final selected = await showModalBottomSheet<String>(
       context: context,
       builder: (context) => SafeArea(
@@ -181,6 +200,57 @@ class _AddCustomerPageState extends ConsumerState<AddCustomerPage> {
     });
   }
 
+  /// 性别显示文案
+  String get _sexLabel {
+    switch (_sex) {
+      case AppConstants.SEX_MALE:
+        return AppConstants.SEX_MALE_LABEL;
+      case AppConstants.SEX_FEMALE:
+        return AppConstants.SEX_FEMALE_LABEL;
+      default:
+        return AppConstants.SEX_UNKNOWN_LABEL;
+    }
+  }
+
+  Future<void> _selectSex() async {
+    const List<String> options = <String>[
+      AppConstants.SEX_MALE,
+      AppConstants.SEX_FEMALE,
+      AppConstants.SEX_UNKNOWN,
+    ];
+    const Map<String, String> labels = <String, String>{
+      AppConstants.SEX_MALE: AppConstants.SEX_MALE_LABEL,
+      AppConstants.SEX_FEMALE: AppConstants.SEX_FEMALE_LABEL,
+      AppConstants.SEX_UNKNOWN: AppConstants.SEX_UNKNOWN_LABEL,
+    };
+    final String? selected = await showModalBottomSheet<String>(
+      context: context,
+      builder: (BuildContext ctx) => SafeArea(
+        child: ListView(
+          shrinkWrap: true,
+          children: options
+              .map(
+                (String e) => ListTile(
+                  title: Text(labels[e] ?? e),
+                  trailing: e == _sex ? const Icon(Icons.check) : null,
+                  onTap: () => Navigator.of(ctx).pop(e),
+                ),
+              )
+              .toList(),
+        ),
+      ),
+    );
+    if (!mounted || selected == null) return;
+    setState(() => _sex = selected);
+  }
+
+  /// 星级的中文显示（一星…五星）
+  String _starLabel(int star) {
+    const List<String> labels = <String>['一星', '二星', '三星', '四星', '五星'];
+    if (star < 1 || star > labels.length) return '$star星';
+    return labels[star - 1];
+  }
+
   Future<void> _selectIntentionStars() async {
     final options = [1, 2, 3, 4, 5];
     final selected = await showModalBottomSheet<int>(
@@ -191,7 +261,7 @@ class _AddCustomerPageState extends ConsumerState<AddCustomerPage> {
           children: options
               .map(
                 (e) => ListTile(
-                  title: Text('$e星'),
+                  title: Text(_starLabel(e)),
                   trailing:
                       e == _intentionStars ? const Icon(Icons.check) : null,
                   onTap: () => Navigator.of(context).pop(e),
@@ -208,12 +278,18 @@ class _AddCustomerPageState extends ConsumerState<AddCustomerPage> {
     });
   }
 
-  /// 自定义标签（不在预设列表中的）
-  List<String> get _customTags => _tags
-      .where((String tag) => !AppConstants.PRESET_TAGS.contains(tag))
-      .toList();
+  /// 加载候选标签 = 标签库（预设 + 自定义）+ 当前客户已有标签。
+  /// 客户已存在但库里没有的标签也保留显示，避免静默丢失历史数据。
+  Future<void> _loadTags() async {
+    final List<String> libraryTags = await TagLibrary.loadAll();
+    if (!mounted) return;
+    setState(() {
+      final Set<String> merged = <String>{...libraryTags, ..._tags};
+      _allTags = merged.toList();
+    });
+  }
 
-  /// 勾选 / 取消预设标签
+  /// 勾选 / 取消标签
   void _toggleTag(String tag, bool selected) {
     setState(() {
       if (selected) {
@@ -230,49 +306,11 @@ class _AddCustomerPageState extends ConsumerState<AddCustomerPage> {
     });
   }
 
-  /// 新增自定义标签（单个输入框）
-  Future<void> _addTag() async {
-    if (_tags.length >= AppConstants.MAX_TAGS_PER_CUSTOMER) {
-      CommonToast.show(AppConstants.MSG_TAG_LIMIT_REACHED, context: context);
-      return;
-    }
-    final controller = TextEditingController();
-    final result = await showDialog<String?>(
-      context: context,
-      builder: (context) {
-        return AlertDialog(
-          title: Text(AppConstants.LABEL_TAG),
-          content: TextField(
-            controller: controller,
-            autofocus: true,
-            maxLength: AppConstants.MAX_TAG_LENGTH,
-            decoration: const InputDecoration(
-              hintText: AppConstants.HINT_INPUT_TAG,
-            ),
-          ),
-          actions: [
-            TextButton(
-              onPressed: () => Navigator.of(context).pop(null),
-              child: const Text(AppConstants.BTN_CANCEL),
-            ),
-            TextButton(
-              onPressed: () =>
-                  Navigator.of(context).pop(controller.text.trim()),
-              child: const Text(AppConstants.BTN_CONFIRM),
-            ),
-          ],
-        );
-      },
-    );
-    controller.dispose();
+  /// 打开标签管理页（新增/删除标签在此进行），返回后刷新候选标签
+  Future<void> _openTagManage() async {
+    await context.push('/tag-manage');
     if (!mounted) return;
-    final String? value = result?.trim();
-    if (value == null || value.isEmpty) return;
-    if (_tags.contains(value)) {
-      CommonToast.show(AppConstants.MSG_TAG_EXISTS, context: context);
-      return;
-    }
-    setState(() => _tags.add(value));
+    await _loadTags();
   }
 
   Widget _sectionTitle(String text) {
@@ -315,6 +353,12 @@ class _AddCustomerPageState extends ConsumerState<AddCustomerPage> {
               label: '姓名',
               controller: _nameController,
               hintText: '请输入姓名',
+              validator: _validateName,
+            ),
+            _actionRow(
+              label: '性别*',
+              value: _sexLabel,
+              onTap: _selectSex,
             ),
             _inputRow(
               label: '电话*',
@@ -342,7 +386,7 @@ class _AddCustomerPageState extends ConsumerState<AddCustomerPage> {
             ),
             _actionRow(
               label: '客户意愿',
-              value: '$_intentionStars星',
+              value: _starLabel(_intentionStars),
               onTap: _selectIntentionStars,
             ),
             _sectionTitle(AppConstants.LABEL_TAGS),
@@ -363,34 +407,23 @@ class _AddCustomerPageState extends ConsumerState<AddCustomerPage> {
                         ),
                       ),
                       TextButton.icon(
-                        onPressed:
-                            _tags.length >= AppConstants.MAX_TAGS_PER_CUSTOMER
-                                ? null
-                                : _addTag,
-                        icon: const Icon(Icons.add_circle_outline, size: 18),
-                        label: const Text('新增'),
+                        onPressed: _openTagManage,
+                        icon: const Icon(Icons.tune, size: 18),
+                        label: const Text('管理'),
                       ),
                     ],
                   ),
                   const SizedBox(height: 4),
                   Wrap(
-                    spacing: 8,
-                    runSpacing: 8,
-                    children: <Widget>[
-                      ...AppConstants.PRESET_TAGS.map(
-                        (String tag) => FilterChip(
-                          label: Text(tag),
-                          selected: _tags.contains(tag),
-                          onSelected: (bool value) => _toggleTag(tag, value),
-                        ),
-                      ),
-                      ..._customTags.map(
-                        (String tag) => InputChip(
-                          label: Text(tag),
-                          onDeleted: () => setState(() => _tags.remove(tag)),
-                        ),
-                      ),
-                    ],
+                    children: _allTags
+                        .map(
+                          (String tag) => TagText(
+                            label: tag,
+                            selected: _tags.contains(tag),
+                            onTap: () => _toggleTag(tag, !_tags.contains(tag)),
+                          ),
+                        )
+                        .toList(),
                   ),
                 ],
               ),

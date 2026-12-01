@@ -7,6 +7,11 @@ final GlobalKey<ScaffoldMessengerState> scaffoldMessengerKey =
 
 /// 通用提示组件封装
 class CommonToast {
+  /// 浮动提示距底部距离：避开底部导航栏与页面底部操作按钮，
+  /// 避免像「已标记为客户」这类提示遮住下面的按钮。
+  static const EdgeInsets _floatingMargin =
+      EdgeInsets.fromLTRB(16, 0, 16, AppConstants.TOAST_BOTTOM_MARGIN);
+
   /// 获取 ScaffoldMessengerState
   static ScaffoldMessengerState? _getMessenger(BuildContext? context) {
     if (context != null) {
@@ -23,6 +28,7 @@ class CommonToast {
         content: Text(message),
         duration: duration ?? const Duration(milliseconds: 1500),
         behavior: SnackBarBehavior.floating,
+        margin: _floatingMargin,
         shape: RoundedRectangleBorder(
           borderRadius: BorderRadius.circular(AppConstants.BORDER_RADIUS),
         ),
@@ -43,6 +49,7 @@ class CommonToast {
         ),
         backgroundColor: AppColors.SUCCESS,
         behavior: SnackBarBehavior.floating,
+        margin: _floatingMargin,
         shape: RoundedRectangleBorder(
           borderRadius: BorderRadius.circular(AppConstants.BORDER_RADIUS),
         ),
@@ -63,6 +70,7 @@ class CommonToast {
         ),
         backgroundColor: AppColors.ERROR,
         behavior: SnackBarBehavior.floating,
+        margin: _floatingMargin,
         shape: RoundedRectangleBorder(
           borderRadius: BorderRadius.circular(AppConstants.BORDER_RADIUS),
         ),
@@ -83,6 +91,7 @@ class CommonToast {
         ),
         backgroundColor: AppColors.WARNING,
         behavior: SnackBarBehavior.floating,
+        margin: _floatingMargin,
         shape: RoundedRectangleBorder(
           borderRadius: BorderRadius.circular(AppConstants.BORDER_RADIUS),
         ),

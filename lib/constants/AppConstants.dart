@@ -69,12 +69,30 @@ class AppConstants {
 
   // 标签（预设 + 自定义）
   static const String LABEL_TAGS = '标签信息';
+  static const String LABEL_TAG_MANAGE = '标签管理';
   static const String LABEL_TAG = '标签';
   static const String HINT_INPUT_TAG = '请输入标签';
   static const String MSG_TAG_LIMIT_REACHED = '最多添加 10 个标签';
   static const String MSG_TAG_TOO_LONG = '标签不能超过 10 个字';
   static const String MSG_TAG_EXISTS = '该标签已存在';
   static const String LABEL_CLEAR_FILTER = '清除筛选';
+
+  /// 标签文字样式（全站统一）
+  static const double TAG_FONT_SIZE = 14.0;
+  static const double TAG_GAP_H = 12.0;
+
+  /// Toast 距底部距离：避开底部导航栏（约 56dp）与页面底部操作按钮
+  static const double TOAST_BOTTOM_MARGIN = 76.0;
+
+  /// 性别选项（存英文枚举，避免中文值变更影响数据）
+  static const String SEX_MALE = 'male';
+  static const String SEX_FEMALE = 'female';
+  static const String SEX_UNKNOWN = 'unknown';
+
+  static const String LABEL_SEX = '性别';
+  static const String SEX_MALE_LABEL = '男';
+  static const String SEX_FEMALE_LABEL = '女';
+  static const String SEX_UNKNOWN_LABEL = '未知';
 
   /// 每个客户最多可选标签数
   static const int MAX_TAGS_PER_CUSTOMER = 10;
