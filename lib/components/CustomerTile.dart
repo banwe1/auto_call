@@ -17,6 +17,14 @@ class CustomerTile extends StatelessWidget {
     this.onLongPress,
   });
 
+  /// 展示用姓名：空或等于手机号时显示「未填写」
+  /// （历史数据里导入的号码会把 name 存成手机号）
+  static String _displayName(Customer customer) {
+    final String name = customer.name.trim();
+    if (name.isEmpty || name == customer.phone.trim()) return '未填写';
+    return name;
+  }
+
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
@@ -54,7 +62,7 @@ class CustomerTile extends StatelessWidget {
             const SizedBox(width: 8),
             // 姓名显示
             Text(
-              '${AppConstants.FIELD_CONTACT}${customer.name}',
+              '${AppConstants.FIELD_CONTACT}${_displayName(customer)}',
               style: TextStyle(
                 color: colorScheme.onSurface,
                 fontWeight: FontWeight.w500,
