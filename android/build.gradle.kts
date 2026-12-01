@@ -1,6 +1,10 @@
 allprojects {
     repositories {
         google()
+        // 镜像：GitHub Actions 走 Google 托管的 Maven Central 镜像更稳，
+        // 可避开 repo.maven.apache.org 对共享 IP 的 429 限流
+        // （charset_converter 自带的 AGP 8.1.0 classpath 依赖曾因此解析失败）
+        maven { url = uri("https://maven-central.storage-download.googleapis.com/maven2/") }
         mavenCentral()
         maven { url = uri("https://storage.flutter-io.cn/download.flutter.io") }
         maven { url = uri("https://maven.aliyun.com/repository/google") }
