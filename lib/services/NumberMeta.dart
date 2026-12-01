@@ -100,6 +100,43 @@ class NumberMeta {
     return null;
   }
 
+  /// 客户标签（预设：到店/已签/微信/外地/春节 + 自定义），存于 note.tags。
+  ///
+  /// 兼容旧数据：note.tags 为空时回退读取旧的 note.industries（原「行业信息」），
+  /// 使历史填写内容不会丢失，统一按标签展示。
+  static List<String> tagsOf(Customer customer) {
+    final Map<String, dynamic> data = raw(customer);
+    final List<String> tags = _stringList(data['tags']);
+    if (tags.isNotEmpty) return tags;
+    return _stringList(data['industries']);
+  }
+
+  static List<String> _stringList(dynamic value) {
+    if (value is! List) return <String>[];
+    return value
+        .whereType<String>()
+        .map((String e) => e.trim())
+        .where((String e) => e.isNotEmpty)
+        .toList();
+  }
+
+  /// 写入标签，并移除旧的 industries 键，避免两处数据并存
+  static void setTags(Customer customer, List<String> tags) {
+    final Map<String, dynamic> data = raw(customer);
+    final List<String> cleaned = <String>[];
+    for (final String tag in tags) {
+      final String value = tag.trim();
+      if (value.isNotEmpty && !cleaned.contains(value)) cleaned.add(value);
+    }
+    if (cleaned.isEmpty) {
+      data.remove('tags');
+    } else {
+      data['tags'] = cleaned;
+    }
+    data.remove('industries');
+    _write(customer, data);
+  }
+
   static bool isDialed(Customer customer) => raw(customer)['dialed'] == true;
 
   static bool isConnected(Customer customer) =>
