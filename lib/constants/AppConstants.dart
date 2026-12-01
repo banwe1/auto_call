@@ -23,8 +23,12 @@ class AppConstants {
   static const double BORDER_RADIUS = 12.0;
   static const double PADDING = 16.0;
 
-  static const String WECHAT_APP_ID = 'wxa02c19b91f566efd';
-  static const String WECHAT_UNIVERSAL_LINK = 'https://example.com/app/';
+  // 安全修复（.clinerules 二-密钥与凭证）：微信 SDK 配置不硬编码在源码中，改为构建期注入
+  //   本地：flutter run --dart-define=WECHAT_APP_ID=wx... --dart-define=WECHAT_UNIVERSAL_LINK=https://...
+  //   CI  ：仓库 Variables（WECHAT_APP_ID / WECHAT_UNIVERSAL_LINK）注入，见 .github/workflows/build-apk.yml
+  static const String WECHAT_APP_ID = String.fromEnvironment('WECHAT_APP_ID');
+  static const String WECHAT_UNIVERSAL_LINK =
+      String.fromEnvironment('WECHAT_UNIVERSAL_LINK');
 
   // 页面标题
   static const String TITLE_DIAL = '自动拨号';
