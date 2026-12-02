@@ -3,6 +3,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../../../components/CustomAppBar.dart';
 import '../../../constants/AppConstants.dart';
 import '../../../viewmodels/ThemeProvider.dart';
+import 'AssistSettingsPage.dart';
 
 /// 无障碍设置页面
 ///
@@ -31,6 +32,22 @@ class AccessibilityPage extends ConsumerWidget {
                     color: theme.colorScheme.onSurface.withValues(alpha: 0.5))),
             trailing: const Icon(Icons.chevron_right),
             onTap: () => _showThemeSelection(context, ref, currentThemeMode),
+          ),
+          const Divider(height: 1, indent: 16),
+          _buildSectionHeader(context, '拨号辅助'),
+          ListTile(
+            title: const Text('拨号辅助功能', style: TextStyle(fontSize: 16)),
+            subtitle: Text(
+              '扬声器 / 录音 / 自动挂断 / 音频输出',
+              style: TextStyle(
+                  color: theme.colorScheme.onSurface.withValues(alpha: 0.5)),
+            ),
+            trailing: const Icon(Icons.chevron_right),
+            onTap: () => Navigator.of(context).push(
+              MaterialPageRoute<void>(
+                builder: (_) => const AssistSettingsPage(),
+              ),
+            ),
           ),
           const Divider(height: 1, indent: 16),
         ],
