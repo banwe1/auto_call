@@ -1,0 +1,107 @@
+name: "CodeQL"
+
+# 仅手动触发：每次 push 后由助手询问是否执行，避免拖慢日常迭代。
+# 注意：CodeQL 不支持 Dart，只覆盖 android/ 下的 Kotlin/Java 原生层与 workflow 文件本身。
+on:
+  workflow_dispatch:
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  security-events: write
+  contents: read
+  packages: read
+  actions: read
+
+jobs:
+  analyze:
+    name: Analyze (${{ matrix.language }})
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - language: actions
+            build-mode: none
+          - language: java-kotlin
+            build-mode: manual
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Initialize CodeQL
+        uses: github/codeql-action/init@v3
+        with:
+          languages: ${{ matrix.language }}
+          build-mode: ${{ matrix.build-mode }}
+
+      # ---------------- 以下仅 java-kotlin 需要 ----------------
+      - name: Set up JDK 17
+        if: matrix.language == 'java-kotlin'
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - name: Set up Flutter 3.38.10
+        if: matrix.language == 'java-kotlin'
+        uses: subosito/flutter-action@v2
+        with:
+          flutter-version: '3.38.10'
+          channel: stable
+          cache: true
+
+      - name: Set up Gradle cache
+        if: matrix.language == 'java-kotlin'
+        uses: gradle/actions/setup-gradle@v4
+
+      - name: Install Android SDK packages
+        if: matrix.language == 'java-kotlin'
+        run: |
+          set +e
+          SDKMANAGER="$ANDROID_SDK_ROOT/cmdline-tools/latest/bin/sdkmanager"
+          if [ ! -x "$SDKMANAGER" ]; then
+            SDKMANAGER=$(find "$ANDROID_SDK_ROOT" -type f -name sdkmanager 2>/dev/null | head -n 1)
+          fi
+          yes | "$SDKMANAGER" --licenses > /dev/null 2>&1
+          "$SDKMANAGER" "platform-tools" "platforms;android-36" "build-tools;36.0.0"
+          exit 0
+
+      # 仓库未提交 gradlew / gradle-wrapper.jar，用 Flutter 模板补齐
+      - name: Ensure Gradle wrapper exists
+        if: matrix.language == 'java-kotlin'
+        run: |
+          set -e
+          if [ ! -f android/gradlew ] || [ ! -f android/gradle/wrapper/gradle-wrapper.jar ]; then
+            cd "$RUNNER_TEMP"
+            flutter create --platforms=android --project-name autocall _tmpl > /dev/null
+            cp _tmpl/android/gradlew _tmpl/android/gradlew.bat "$GITHUB_WORKSPACE/android/"
+            cp _tmpl/android/gradle/wrapper/gradle-wrapper.jar "$GITHUB_WORKSPACE/android/gradle/wrapper/"
+            chmod +x "$GITHUB_WORKSPACE/android/gradlew"
+          fi
+
+      # 海外 runner 访问国内镜像会卡死（历史问题），仅本次构建内删除
+      - name: Strip CN mirrors (overseas runner)
+        if: matrix.language == 'java-kotlin'
+        run: |
+          set -e
+          sed -i 's#gradle-8.14-all.zip#gradle-8.14-bin.zip#' android/gradle/wrapper/gradle-wrapper.properties
+          sed -i '/storage.flutter-io.cn/d' android/build.gradle.kts
+          sed -i '/maven.aliyun.com/d' android/build.gradle.kts
+
+      - name: Flutter pub get
+        if: matrix.language == 'java-kotlin'
+        run: flutter pub get
+
+      - name: Build debug APK for CodeQL
+        if: matrix.language == 'java-kotlin'
+        run: flutter build apk --debug --target-platform android-arm64
+
+      - name: Perform CodeQL Analysis
+        uses: github/codeql-action/analyze@v3
+        with:
+          category: "/language:${{ matrix.language }}"
