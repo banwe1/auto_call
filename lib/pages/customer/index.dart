@@ -313,6 +313,9 @@ class CustomerPage extends ConsumerWidget {
                     onLongPress: () {
                       _showCustomerActions(context, ref, customer);
                     },
+                    onFavoriteToggle: () => ref
+                        .read(customerListProvider.notifier)
+                        .toggleFavorite(customer),
                   );
                 },
               );

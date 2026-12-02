@@ -1,4 +1,5 @@
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import '../services/NumberMeta.dart';
 import '../stores/StorageService.dart';
 import 'Customer.dart';
 
@@ -72,6 +73,21 @@ class CustomerListController extends StateNotifier<AsyncValue<List<Customer>>> {
   Future<void> deleteCustomer(int id) async {
     await _storage.deleteCustomer(id);
     await loadCustomers();
+  }
+
+  /// 切换收藏（note.fav）并原地刷新列表。
+  ///
+  /// 不走 [loadCustomers]：整表回到 loading 会让列表闪一下白屏，
+  /// 而收藏只是单个客户的变化，用同一批对象重建 state 即可触发重绘。
+  Future<void> toggleFavorite(Customer customer) async {
+    NumberMeta.setFavorite(customer, !NumberMeta.isFavorite(customer));
+    await _storage.saveCustomer(customer);
+    final List<Customer>? current = state.valueOrNull;
+    if (current == null) {
+      await loadCustomers();
+      return;
+    }
+    state = AsyncValue.data(List<Customer>.of(current));
   }
 
   Future<void> search(String query) async {
