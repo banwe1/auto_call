@@ -14,6 +14,16 @@ class AppColors {
   static const Color TEAM_SPACE_BLUE = Color(0xFF4A78F0);
   static const Color MEMBER_BTN_DARK = Color(0xFF2D2D3A);
   static const Color VIP_GOLD = Color(0xFFFFD700);
+
+  /// 跟进状态标签配色：初访蓝 / 意向绿 / 报价红 / 成交橙 / 流失黑
+  static const Color FOLLOW_INITIAL = Color(0xFF2196F3);
+  static const Color FOLLOW_INTENT = Color(0xFF4CAF50);
+  static const Color FOLLOW_QUOTE = Color(0xFFF44336);
+  static const Color FOLLOW_DEAL = Color(0xFFFF9800);
+  static const Color FOLLOW_LOST = Color(0xFF000000);
+
+  /// 收藏红心
+  static const Color FAVORITE = Color(0xFFE53935);
 }
 
 /// 全局业务常量与文案配置
@@ -120,6 +130,24 @@ class AppConstants {
     return legacy[raw] ?? raw;
   }
 
+  /// 跟进状态 → 标签配色（无法识别时回退主题蓝）
+  static const Map<String, Color> FOLLOW_STATUS_COLORS = <String, Color>{
+    '初访': AppColors.FOLLOW_INITIAL,
+    '意向': AppColors.FOLLOW_INTENT,
+    '报价': AppColors.FOLLOW_QUOTE,
+    '成交': AppColors.FOLLOW_DEAL,
+    '流失': AppColors.FOLLOW_LOST,
+  };
+
+  /// 取跟进状态标签颜色（入参为原始 tag，内部先做旧数据归一化）
+  static Color followStatusColor(String raw) {
+    return FOLLOW_STATUS_COLORS[normalizeFollowStatus(raw.trim())] ??
+        AppColors.PRIMARY;
+  }
+
+  /// 客户列表时间格式（创建时间）
+  static const String DATE_FORMAT_FULL = 'yyyy年MM月dd日 HH:mm:ss';
+
   /// 预设标签（不可删除，只能勾选/取消）
   static const List<String> PRESET_TAGS = <String>[
     '到店',
@@ -167,6 +195,10 @@ class AppConstants {
   // 字段文本
   static const String FIELD_CONTACT = '联系人：';
   static const String FIELD_PHONE = '电话：';
+
+  // 收藏红心（无障碍读屏文案）
+  static const String LABEL_FAVORITE = '收藏';
+  static const String LABEL_FAVORITE_CANCEL = '取消收藏';
 
   // 字体大小配置
   static const double FONT_SIZE_TITLE = 18.0;

@@ -10,12 +10,20 @@ class CustomerTile extends StatelessWidget {
   final VoidCallback onTap;
   final VoidCallback? onLongPress;
 
+  /// 点击红心切换收藏（为 null 时红心只展示、不可点）
+  final VoidCallback? onFavoriteToggle;
+
   const CustomerTile({
     super.key,
     required this.customer,
     required this.onTap,
     this.onLongPress,
+    this.onFavoriteToggle,
   });
+
+  /// 创建时间格式：yyyy年MM月dd日 HH:mm:ss（DateFormat 构造较重，复用一份）
+  static final DateFormat _createdAtFormat =
+      DateFormat(AppConstants.DATE_FORMAT_FULL);
 
   /// 展示用姓名：空或等于手机号时显示「未填写」
   /// （历史数据里导入的号码会把 name 存成手机号）
@@ -34,6 +42,10 @@ class CustomerTile extends StatelessWidget {
     const int maxVisibleTags = 3;
     final List<String> visibleTags = tags.take(maxVisibleTags).toList();
     final int hiddenTagCount = tags.length - visibleTags.length;
+    // 跟进状态：旧数据归一化后展示，保证文字与配色一致
+    final String followStatus =
+        AppConstants.normalizeFollowStatus(customer.tag.trim());
+    final bool favorite = NumberMeta.isFavorite(customer);
 
     return Card(
       elevation: theme.cardTheme.elevation,
@@ -47,25 +59,54 @@ class CustomerTile extends StatelessWidget {
         contentPadding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
         title: Row(
           children: [
-            // 标签容器
-            Container(
-              padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
-              decoration: BoxDecoration(
-                color: colorScheme.primary,
-                borderRadius: BorderRadius.circular(4),
+            // 跟进状态标签：初访蓝 / 意向绿 / 报价红 / 成交橙 / 流失黑
+            if (followStatus.isNotEmpty) ...<Widget>[
+              Container(
+                padding:
+                    const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+                decoration: BoxDecoration(
+                  color: AppConstants.followStatusColor(customer.tag),
+                  borderRadius: BorderRadius.circular(4),
+                ),
+                child: Text(
+                  followStatus,
+                  style: const TextStyle(color: Colors.white, fontSize: 12),
+                ),
               ),
+              const SizedBox(width: 8),
+            ],
+            // 姓名显示
+            Flexible(
               child: Text(
-                customer.tag,
-                style: const TextStyle(color: Colors.white, fontSize: 12),
+                '${AppConstants.FIELD_CONTACT}${_displayName(customer)}',
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: TextStyle(
+                  color: colorScheme.onSurface,
+                  fontWeight: FontWeight.w500,
+                ),
               ),
             ),
-            const SizedBox(width: 8),
-            // 姓名显示
-            Text(
-              '${AppConstants.FIELD_CONTACT}${_displayName(customer)}',
-              style: TextStyle(
-                color: colorScheme.onSurface,
-                fontWeight: FontWeight.w500,
+            const SizedBox(width: 6),
+            // 收藏红心（note.fav），点击切换
+            Semantics(
+              button: true,
+              label: favorite
+                  ? AppConstants.LABEL_FAVORITE_CANCEL
+                  : AppConstants.LABEL_FAVORITE,
+              child: InkResponse(
+                onTap: onFavoriteToggle,
+                radius: 18,
+                child: Padding(
+                  padding: const EdgeInsets.all(2),
+                  child: Icon(
+                    favorite ? Icons.favorite : Icons.favorite_border,
+                    size: 18,
+                    color: favorite
+                        ? AppColors.FAVORITE
+                        : colorScheme.onSurface.withValues(alpha: 0.3),
+                  ),
+                ),
               ),
             ),
           ],
@@ -115,18 +156,22 @@ class CustomerTile extends StatelessWidget {
             ],
             const SizedBox(height: 2),
             Row(
-              mainAxisAlignment: MainAxisAlignment.spaceBetween,
               children: [
-                // 创建时间
-                Text(
-                  DateFormat('yyyy-MM-dd HH:mm').format(customer.createdAt),
-                  style: TextStyle(
-                    color: colorScheme.onSurface.withValues(alpha: 0.5),
-                    fontSize: 12,
+                // 创建时间：yyyy年MM月dd日 HH:mm:ss
+                Expanded(
+                  child: Text(
+                    _createdAtFormat.format(customer.createdAt),
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: TextStyle(
+                      color: colorScheme.onSurface.withValues(alpha: 0.5),
+                      fontSize: 12,
+                    ),
                   ),
                 ),
-                // 评分星级
+                // 评分星级（右对齐：实心黄 / 空心灰）
                 Row(
+                  mainAxisSize: MainAxisSize.min,
                   children: List.generate(5, (index) {
                     return Icon(
                       index < customer.rating ? Icons.star : Icons.star_border,
