@@ -4,6 +4,14 @@ name: "CodeQL"
 # 注意：CodeQL 不支持 Dart，只覆盖 android/ 下的 Kotlin/Java 原生层与 workflow 文件本身。
 on:
   workflow_dispatch:
+  # 只在原生层变更时自动跑；纯 Dart 改动不触发（CodeQL 也覆盖不到 Dart）
+  push:
+    paths:
+      - 'android/**/*.kt'
+      - 'android/**/*.java'
+      - 'android/**/*.gradle*'
+      - 'android/**/AndroidManifest.xml'
+      - '.github/workflows/codeql.yml'
 
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
