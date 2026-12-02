@@ -51,7 +51,7 @@ jobs:
 
       # 缓存 Gradle 依赖，二次构建会快很多
       - name: Set up Gradle cache
-        uses: gradle/actions/setup-gradle@v4
+        uses: gradle/actions/setup-gradle@ed408507eac070d1f99cc633dbcf757c94c7933a # v4
 
       # 固定 debug 签名（缓存 AGP 自动生成的 debug.keystore）：
       # 这样后续构建签名一致，可直接覆盖安装，不必每次卸载重装
