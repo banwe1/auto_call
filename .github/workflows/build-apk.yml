@@ -44,7 +44,7 @@ jobs:
       # 2) 该版本的官方模板刚好是 Gradle 8.14 + AGP 8.11.1 + Kotlin 2.2.20，
       #    与本项目配置一致（更新的 stable 会强制要求 Gradle >= 9.3.1）
       - name: Set up Flutter 3.38.10
-        uses: subosito/flutter-action@v2
+        uses: subosito/flutter-action@1a449444c387b1966244ae4d4f8c696479add0b2 # v2.23.0
         with:
           flutter-version: '3.38.10'
           cache: true
