@@ -48,3 +48,10 @@ flutter {
 dependencies {
     coreLibraryDesugaring("com.android.tools:desugar_jdk_libs:2.1.4")
 }
+
+// 安全修复（Aikido dependency-lockfiles）：开启 Gradle 依赖锁定，保证构建可复现。
+// 传递依赖版本由 android/app/gradle.lockfile 固定；升级 Flutter 或增删插件后需重新生成：
+//   cd android && ./gradlew :app:dependencies --write-locks
+dependencyLocking {
+    lockAllConfigurations()
+}
