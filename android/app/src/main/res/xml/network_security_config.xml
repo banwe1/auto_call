@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  安全修复（Aikido #29803806）：显式声明 Android 网络安全策略。
+  - 信任锚限定为系统 CA，不接受用户自行安装的根证书（避免中间人抓包）
+  - 全局禁止明文 HTTP，App 现有网络请求（DioRequestUtil）均为 https://
+-->
+<network-security-config>
+    <base-config cleartextTrafficPermitted="false">
+        <trust-anchors>
+            <certificates src="system" />
+        </trust-anchors>
+    </base-config>
+</network-security-config>

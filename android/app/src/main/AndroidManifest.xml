@@ -21,14 +21,22 @@
     <!-- 特定类型的前台服务权限 (Android 14+) -->
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_SPECIAL_USE" />
 
+    <!-- 安全修复（Aikido #29803805）：客户姓名/电话/通话记录属敏感数据，禁止系统自动备份 -->
+    <!-- 安全修复（Aikido #29803806）：挂载网络安全策略，仅信任系统 CA 且禁止明文 HTTP -->
     <application
         android:label="auto_call"
         android:name="${applicationName}"
-        android:icon="@mipmap/ic_launcher">
+        android:icon="@mipmap/ic_launcher"
+        android:allowBackup="false"
+        android:networkSecurityConfig="@xml/network_security_config">
+        <!-- Aikido #29803807（medium，已确认保留）：微信 SDK 回调要求 WXEntryActivity 可被外部唤起，
+             改为 exported="false" 会导致微信登录/分享回调失效 -->
         <activity
             android:name=".wxapi.WXEntryActivity"
             android:exported="true"
             android:launchMode="singleTop" />
+        <!-- Aikido #29803807（medium，已确认保留）：MainActivity 带 MAIN + LAUNCHER，
+             Android 12+ 强制要求 exported="true"，改成 false 会导致桌面无法启动 App -->
         <activity
             android:name=".MainActivity"
             android:exported="true"
