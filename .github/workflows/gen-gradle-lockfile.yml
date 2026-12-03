@@ -1,0 +1,120 @@
+name: Generate Gradle lockfile
+
+# 一次性工具任务：按 android/app/build.gradle.kts 里当前的 dependencyLocking 配置
+# 重新生成 android/app/gradle.lockfile（Aikido open_source 修复配套）。
+#
+# 设计要点：
+# - 只在**本文件自身变更**时触发，绝不影响 codeql / build-apk 的日常构建
+# - 锁定配置已写在仓库的 build.gradle.kts 中（只锁 6 个 variant classpath），
+#   因此这里**不再**临时追加 dependencyLocking，避免又退回 lockAllConfigurations
+# - 产物以 artifact 形式上传，由人下载后连同配置一起提交
+on:
+  push:
+    paths:
+      - '.github/workflows/gen-gradle-lockfile.yml'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  gen:
+    name: Write Gradle locks
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+
+    env:
+      GRADLE_OPTS: >-
+        -Dorg.gradle.internal.http.connectionTimeout=20000
+        -Dorg.gradle.internal.http.socketTimeout=60000
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - name: Set up JDK 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      # 与 build-apk / codeql 保持同一个 Flutter 版本，避免引擎 ABI 版本漂移
+      - name: Set up Flutter 3.38.10
+        uses: subosito/flutter-action@1a449444c387b1966244ae4d4f8c696479add0b2 # v2.23.0
+        with:
+          flutter-version: '3.38.10'
+          cache: true
+
+      - name: Set up Gradle cache
+        uses: gradle/actions/setup-gradle@ed408507eac070d1f99cc633dbcf757c94c7933a # v4
+
+      - name: Install Android SDK packages
+        run: |
+          set +e
+          SDKMANAGER="$ANDROID_SDK_ROOT/cmdline-tools/latest/bin/sdkmanager"
+          if [ ! -x "$SDKMANAGER" ]; then
+            SDKMANAGER=$(find "$ANDROID_SDK_ROOT" -type f -name sdkmanager 2>/dev/null | head -n 1)
+          fi
+          echo "sdkmanager: $SDKMANAGER"
+          yes | "$SDKMANAGER" --licenses > /dev/null 2>&1
+          "$SDKMANAGER" "platform-tools" "platforms;android-36" "build-tools;36.0.0"
+          "$SDKMANAGER" "ndk;28.2.13676358"
+          exit 0
+
+      # 仓库按设计不提交 gradlew / gradle-wrapper.jar，用 Flutter 模板生成（同 build-apk）
+      - name: Ensure Gradle wrapper exists
+        run: |
+          set -e
+          if [ ! -f android/gradlew ] || [ ! -f android/gradle/wrapper/gradle-wrapper.jar ]; then
+            cd "$RUNNER_TEMP"
+            flutter create --platforms=android --project-name autocall _tmpl > /dev/null
+            cp _tmpl/android/gradlew _tmpl/android/gradlew.bat "$GITHUB_WORKSPACE/android/"
+            cp _tmpl/android/gradle/wrapper/gradle-wrapper.jar "$GITHUB_WORKSPACE/android/gradle/wrapper/"
+            chmod +x "$GITHUB_WORKSPACE/android/gradlew"
+          fi
+
+      # settings.gradle.kts 强依赖 local.properties 里的 flutter.sdk，这里手工写入
+      - name: Write local.properties
+        run: |
+          set -e
+          FLUTTER_SDK="$(cd "$(dirname "$(command -v flutter)")/.." && pwd)"
+          echo "flutter.sdk=$FLUTTER_SDK" > android/local.properties
+          echo "sdk.dir=$ANDROID_SDK_ROOT" >> android/local.properties
+
+      # 仅本次 CI 生效（不提交回仓库）：去国内镜像、用 -bin 发行版
+      - name: Speed up CI-only Gradle settings
+        run: |
+          set -e
+          sed -i 's#gradle-8.14-all.zip#gradle-8.14-bin.zip#' android/gradle/wrapper/gradle-wrapper.properties
+          sed -i '/storage.flutter-io.cn/d' android/build.gradle.kts
+          sed -i '/maven.aliyun.com/d' android/build.gradle.kts
+
+      - name: Flutter pub get
+        run: flutter pub get
+
+      - name: Write lockfile
+        run: |
+          set -e
+          cd android
+          ./gradlew :app:dependencies --write-locks --no-daemon --stacktrace
+
+      - name: Show lockfile
+        run: |
+          set -e
+          wc -l android/app/gradle.lockfile || true
+          grep -c '=' android/app/gradle.lockfile || true
+          echo "--- bouncycastle / netty / protobuf / opentelemetry 残留检查 ---"
+          grep -E 'bouncycastle|netty|protobuf-java|opentelemetry' android/app/gradle.lockfile || echo "none"
+
+      - name: Upload lockfile artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: gradle-lockfile
+          path: android/app/gradle.lockfile
+          if-no-files-found: error
+          retention-days: 14
