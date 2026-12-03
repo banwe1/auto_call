@@ -24,6 +24,13 @@ class CallStateWatcher(
     private var phoneStateListener: PhoneStateListener? = null
     private var started = false
 
+    /** 最近一次回调的原始通话状态，用于判断当前是否仍在通话中 */
+    private var lastState = TelephonyManager.CALL_STATE_IDLE
+
+    /** 当前是否处于通话中（非 idle）：手动拨号的长通话需要据此顺延兜底监听 */
+    fun isCallActive(): Boolean =
+        started && lastState != TelephonyManager.CALL_STATE_IDLE
+
     fun start() {
         val tm = telephonyManager ?: return
         if (started) return
@@ -69,6 +76,7 @@ class CallStateWatcher(
     }
 
     private fun handleState(state: Int) {
+        lastState = state
         val name = when (state) {
             TelephonyManager.CALL_STATE_RINGING -> "ringing"
             TelephonyManager.CALL_STATE_OFFHOOK -> "offhook"

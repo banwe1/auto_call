@@ -34,6 +34,9 @@ class DialBridge(
         private const val DIAL_STATUS_CHANNEL = "auto_call/dial_status"
         private const val PERMISSION_REQUEST_CODE = 4201
 
+        /** 手动拨号监听的兜底检查间隔 */
+        private const val MANUAL_TRACK_TIMEOUT_MS = 10 * 60 * 1000L
+
         val DIAL_PERMISSIONS = arrayOf(
             Manifest.permission.CALL_PHONE,
             Manifest.permission.READ_PHONE_STATE,
@@ -54,9 +57,18 @@ class DialBridge(
     /** 手动拨号的通话跟踪（用于写入拨号记录） */
     private var manualWatcher: CallStateWatcher? = null
     private val historyHandler = Handler(Looper.getMainLooper())
-    private val manualStopRunnable = Runnable {
-        manualWatcher?.stop()
-        manualWatcher = null
+    private val manualStopRunnable = object : Runnable {
+        override fun run() {
+            val watcher = manualWatcher ?: return
+            if (watcher.isCallActive()) {
+                // 安全修复（Aikido Deep Review #2，medium）：通话仍在进行时顺延兜底检查，
+                // 避免超过 10 分钟的长通话结束时不写记录
+                historyHandler.postDelayed(this, MANUAL_TRACK_TIMEOUT_MS)
+                return
+            }
+            watcher.stop()
+            manualWatcher = null
+        }
     }
 
     init {
@@ -223,7 +235,6 @@ class DialBridge(
                     extras.putParcelable(TelecomManager.EXTRA_PHONE_ACCOUNT_HANDLE, handle)
                 }
                 telecom.placeCall(Uri.fromParts("tel", number, null), extras)
-                DialStats.recordCall(activity, false, 0, 0)
                 trackManualCall(number)
                 result.success(mapOf("ok" to true, "simIndex" to -1))
             } catch (e: Exception) {
@@ -235,7 +246,6 @@ class DialBridge(
         // 未指定卡：按保存的模式（跟随系统 / 卡1 / 卡2 / 双卡交替，含前缀）
         val pair = SimHelper.placeCall(activity, number, DialPrefs.getMode(activity))
         if (pair.first) {
-            DialStats.recordCall(activity, false, 0, 0)
             trackManualCall(number)
             result.success(mapOf("ok" to true, "simIndex" to pair.second))
         } else {
@@ -244,8 +254,9 @@ class DialBridge(
     }
 
     /**
-     * 手动拨号：跟踪本次通话，挂断后写入拨号记录（含接通状态与通话时长）。
-     * 10 分钟兜底停止，避免用户取消拨号后监听常驻。
+     * 手动拨号：跟踪本次通话，挂断（idle）时写入拨号统计与拨号记录（含接通状态与时长）。
+     * 兜底：每 10 分钟检查一次，通话仍在进行则顺延，避免长通话漏记；
+     * 用户取消拨号（已回到 idle）后监听自动停止。
      */
     private fun trackManualCall(number: String) {
         historyHandler.removeCallbacks(manualStopRunnable)
@@ -253,6 +264,11 @@ class DialBridge(
         manualWatcher = null
         AssistRuntime.onDialStarted(activity)
 
+        // 安全修复（Aikido Deep Review #2，medium）：拨出瞬间不再预记
+        // DialStats.recordCall(false, 0, 0)。原实现让手动拨号在通话结束前就被记成
+        // 「未接通」且时长恒为 0，结束后又没有回填，当天报表里的接通数/通话时长永久偏低。
+        // 现在与自动连拨同口径：通话结束（idle）后按真实结果记录一次。
+        val dialStartedAt = System.currentTimeMillis()
         var sawActive = false
         var watcherRef: CallStateWatcher? = null
 
@@ -270,13 +286,17 @@ class DialBridge(
                     if (wasActive) {
                         val connected = payload["connected"] as? Boolean ?: false
                         val duration = (payload["durationSec"] as? Number)?.toInt() ?: 0
+                        // 与 AutoDialService.onCallEnded 同口径：dialSec = 拨出到挂断的总秒数
+                        val dialSec =
+                            ((System.currentTimeMillis() - dialStartedAt) / 1000L).toInt()
+                        DialStats.recordCall(activity, connected, duration, dialSec)
                         DialHistory.add(
                             activity,
                             DialHistory.Entry(
                                 number = number,
                                 connected = connected,
                                 talkSec = duration,
-                                dialSec = 0,
+                                dialSec = dialSec,
                                 at = System.currentTimeMillis(),
                                 source = DialHistory.SOURCE_MANUAL
                             )
@@ -291,7 +311,7 @@ class DialBridge(
         watcherRef = watcher
         manualWatcher = watcher
         watcher.start()
-        historyHandler.postDelayed(manualStopRunnable, 10 * 60 * 1000L)
+        historyHandler.postDelayed(manualStopRunnable, MANUAL_TRACK_TIMEOUT_MS)
     }
 
     private fun startAutoDial(call: MethodCall, result: MethodChannel.Result) {
