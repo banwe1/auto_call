@@ -189,7 +189,8 @@ jobs:
 
     steps:
       - name: Download APK artifacts
-        uses: actions/download-artifact@v4
+        # 安全修复（Aikido #30613358，high）：GHSA-cxww-7g56-2vh6 修复版本为 4.1.3
+        uses: actions/download-artifact@v4.1.3
         with:
           name: auto_call-apk-v${{ needs.build-apk.outputs.version }}-b${{ github.run_number }}
           path: dist
