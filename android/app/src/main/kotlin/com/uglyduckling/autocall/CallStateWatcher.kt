@@ -14,6 +14,11 @@ import android.telephony.TelephonyManager
  */
 class CallStateWatcher(
     private val context: Context,
+    /**
+     * 期望匹配的被叫号码。自动连拨 / 手动拨号传入后，只在系统通话记录里
+     * 查找与该号码匹配的条目，避免把别的通话结果记到当前号码上。
+     */
+    private val expectedNumber: String? = null,
     private val onEvent: (Map<String, Any?>) -> Unit
 ) {
 
@@ -89,9 +94,13 @@ class CallStateWatcher(
         onEvent(payload)
     }
 
-    /** 查最近 5 分钟内的最后一通外呼记录 */
+    /** 查最近 5 分钟内、与期望号码匹配的一通外呼记录 */
     private fun lastOutgoingCall(): Map<String, Any?>? {
         if (!SimHelper.hasPermission(context, Manifest.permission.READ_CALL_LOG)) return null
+        // 安全修复（Aikido Deep Review #4，medium）：结果必须按号码匹配。
+        // 原实现取「最近 5 分钟最新一条」，若期间有别的号码外呼/来电，
+        // 接通状态与时长会被错记到当前号码上。这里用号码后 8 位归一化比对。
+        val expected = expectedNumber?.filter { it.isDigit() }?.takeLast(8)
         return try {
             val cursor = context.contentResolver.query(
                 CallLog.Calls.CONTENT_URI,
@@ -106,8 +115,12 @@ class CallStateWatcher(
                 CallLog.Calls.DATE + " DESC"
             )
             cursor?.use { c ->
-                if (c.moveToFirst()) {
+                while (c.moveToNext()) {
                     val number = c.getString(0) ?: ""
+                    if (expected != null) {
+                        val digits = number.filter { it.isDigit() }.takeLast(8)
+                        if (digits != expected) continue
+                    }
                     val duration = c.getLong(1)
                     val type = c.getInt(2)
                     val date = c.getLong(3)
@@ -120,6 +133,8 @@ class CallStateWatcher(
                             "connected" to (type == CallLog.Calls.OUTGOING_TYPE && duration > 0)
                         )
                     }
+                    // 记录按时间倒序，越往后越旧：无期望号码时只看最新一条
+                    break
                 }
             }
             null

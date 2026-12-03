@@ -35,6 +35,15 @@ class AutoDialService : Service() {
         private const val NOTIFICATION_ID = 1024
         private const val CALL_TIMEOUT_MS = 90_000L
 
+        /** 超时挂断失败后的重试间隔（安全修复 Aikido Deep Review #5） */
+        private const val HANGUP_RETRY_MS = 15_000L
+
+        /** 超时挂断的最大重试次数，超过后只提示、不再自动推进队列 */
+        private const val HANGUP_RETRY_MAX = 4
+
+        /** 通知正文手机号脱敏（安全修复 Aikido Deep Review #3） */
+        private val PHONE_MASK = Regex("(\\d{3})\\d{4}(\\d{4})")
+
         @Volatile
         var running = false
             private set
@@ -140,6 +149,12 @@ class AutoDialService : Service() {
     private var waitingForApp = false
     private var dialStartedAt = 0L
 
+    /** 本轮拨号结果的自增序号：同一号码多次拨打时供 Flutter 侧去重（Deep Review #6） */
+    private var resultSeq = 0
+
+    /** 超时挂断已重试次数（Deep Review #5） */
+    private var hangupRetries = 0
+
     override fun onBind(intent: Intent?): IBinder? = null
 
     override fun onCreate() {
@@ -204,6 +219,8 @@ class AutoDialService : Service() {
         }
         index = 0
         connectedCount = 0
+        resultSeq = 0
+        hangupRetries = 0
         running = true
         paused = false
         reminder = false
@@ -232,9 +249,12 @@ class AutoDialService : Service() {
 
         val mode = DialPrefs.getMode(this)
         dialStartedAt = System.currentTimeMillis()
-        val result = SimHelper.placeCall(this, phone, mode)
+        // 安全修复（Aikido Deep Review #8，medium）：卡与前缀只解析一次，
+        // 主拨失败时兜底复用同一 target，避免交替模式换卡、前缀二次轮换
+        val target = SimHelper.resolveTarget(this, phone, mode)
+        val result = SimHelper.placeCall(this, target)
         if (!result.first) {
-            fallbackCall(phone, mode)
+            fallbackCall(target)
         }
         statusText =
             if (result.second >= 0) "正在拨打（卡${result.second + 1}）" else "正在拨打"
@@ -244,10 +264,10 @@ class AutoDialService : Service() {
         waitForCallEnd()
     }
 
-    /** placeCall 失败时用 ACTION_CALL 兜底（借无障碍服务启动，避免后台限制） */
-    private fun fallbackCall(phone: String, mode: Int) {
+    /** placeCall 失败时用 ACTION_CALL 兜底（借无障碍服务启动，避免后台限制），复用同一拨号目标 */
+    private fun fallbackCall(target: SimHelper.DialTarget) {
         try {
-            val intent = SimHelper.callIntent(this, phone, mode)
+            val intent = SimHelper.callIntent(this, target)
             intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
             val a11y = AutoDialAccessibilityService.instance
             if (a11y != null) a11y.startActivity(intent) else startActivity(intent)
@@ -260,8 +280,10 @@ class AutoDialService : Service() {
 
     private fun waitForCallEnd() {
         sawActive = false
+        hangupRetries = 0
         callWatcher?.stop()
-        callWatcher = CallStateWatcher(this) { payload ->
+        // 安全修复（Aikido Deep Review #4，medium）：按当前号码匹配通话记录
+        callWatcher = CallStateWatcher(this, currentPhone) { payload ->
             val state = payload["state"] as? String
             when (state) {
                 "offhook", "ringing" -> {
@@ -284,12 +306,33 @@ class AutoDialService : Service() {
         handler.postDelayed(timeoutRunnable, CALL_TIMEOUT_MS)
     }
 
+    /**
+     * 安全修复（Aikido Deep Review #5，medium）：挂断失败时不再提前拨下一通。
+     * 原实现请求挂断后固定 3 秒，只要曾进入通话就 onCallEnded(false, 0)，
+     * 无障碍没点到「挂断」时会在通话进行中拨出下一通（双通话/话费翻倍）。
+     * 现在：3 秒后仍 active 则提示用户并周期性重试挂断，真正收尾由 idle 事件驱动。
+     */
     private val timeoutRunnable = Runnable {
         if (!running) return@Runnable
         AutoDialAccessibilityService.requestHangup()
-        handler.postDelayed({
-            if (running && sawActive) onCallEnded(false, 0)
-        }, 3000L)
+        handler.postDelayed(checkHangupRunnable, 3000L)
+    }
+
+    /** 挂断请求后仍未回到 idle：只重试挂断并提示，绝不推进队列 */
+    private val checkHangupRunnable = Runnable {
+        if (!running || !sawActive) return@Runnable
+        if (hangupRetries >= HANGUP_RETRY_MAX) {
+            statusText = "无法自动挂断，请手动挂断后继续"
+            updateNotification()
+            emit()
+            return@Runnable
+        }
+        hangupRetries++
+        AutoDialAccessibilityService.requestHangup()
+        statusText = "正在等待挂断（第 $hangupRetries 次）"
+        updateNotification()
+        emit()
+        handler.postDelayed(checkHangupRunnable, HANGUP_RETRY_MS)
     }
 
     /** 当前活跃批次（Flutter 侧写入 shared_preferences 的 active_batch_id / _name） */
@@ -306,6 +349,8 @@ class AutoDialService : Service() {
 
     private fun onCallEnded(connected: Boolean, durationSec: Int) {
         handler.removeCallbacks(timeoutRunnable)
+        handler.removeCallbacks(checkHangupRunnable)
+        hangupRetries = 0
         callWatcher?.stop()
         callWatcher = null
         sawActive = false
@@ -334,10 +379,14 @@ class AutoDialService : Service() {
                 source = DialHistory.SOURCE_AUTO
             )
         )
+        // 安全修复（Aikido Deep Review #6，medium）：结果带自增序号，
+        // Flutter 侧据此区分同一号码在批次里的多次拨打（原先按号码去重会漏计）
+        resultSeq++
         lastResult = mapOf(
             "phone" to phone,
             "connected" to connected,
-            "durationSec" to durationSec
+            "durationSec" to durationSec,
+            "seq" to resultSeq
         )
         index++
         statusText = if (connected) "已接通 $durationSec 秒" else "未接通"
@@ -463,6 +512,7 @@ class AutoDialService : Service() {
         handler.removeCallbacksAndMessages(null)
         countingDown = false
         countdown = 0
+        hangupRetries = 0
         callWatcher?.stop()
         callWatcher = null
         sawActive = false
@@ -525,6 +575,8 @@ class AutoDialService : Service() {
                 NotificationManager.IMPORTANCE_LOW
             )
             channel.setShowBadge(false)
+            // 安全修复（Aikido Deep Review #3，medium）：锁屏不显示通知内容
+            channel.lockscreenVisibility = Notification.VISIBILITY_PRIVATE
             val nm = getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
             nm.createNotificationChannel(channel)
         }
@@ -554,7 +606,9 @@ class AutoDialService : Service() {
         val position = (index + 1).coerceAtMost(queue.size)
         return NotificationCompat.Builder(this, CHANNEL_ID)
             .setContentTitle("自动拨号 $position/${queue.size}")
-            .setContentText(text)
+            // 安全修复（Aikido Deep Review #3，medium）：正文号码脱敏 + 锁屏隐藏
+            .setContentText(maskNumber(text))
+            .setVisibility(NotificationCompat.VISIBILITY_PRIVATE)
             .setSmallIcon(android.R.drawable.stat_sys_phone_call)
             .setOngoing(true)
             .setOnlyAlertOnce(true)
@@ -573,4 +627,11 @@ class AutoDialService : Service() {
             // ignore
         }
     }
+
+    /**
+     * 号码脱敏：13800138000 → 138****8000。
+     * 只作用于系统通知正文；EventChannel 传给 Flutter 的 statusText 仍是完整号码。
+     */
+    private fun maskNumber(text: String): String =
+        PHONE_MASK.replace(text, "${'$'}1****${'$'}2")
 }

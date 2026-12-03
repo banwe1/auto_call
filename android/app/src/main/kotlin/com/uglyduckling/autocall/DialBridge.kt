@@ -47,7 +47,7 @@ class DialBridge(
     private val methodChannel = MethodChannel(messenger, METHOD_CHANNEL)
     private val eventChannel = EventChannel(messenger, EVENT_CHANNEL)
     private val dialStatusChannel = EventChannel(messenger, DIAL_STATUS_CHANNEL)
-    private val watcher = CallStateWatcher(activity.applicationContext) { payload ->
+    private val watcher = CallStateWatcher(activity.applicationContext, null) { payload ->
         activity.runOnUiThread { eventSink?.success(payload) }
     }
 
@@ -243,10 +243,13 @@ class DialBridge(
             return
         }
 
-        // 未指定卡：按保存的模式（跟随系统 / 卡1 / 卡2 / 双卡交替，含前缀）
-        val pair = SimHelper.placeCall(activity, number, DialPrefs.getMode(activity))
+        // 未指定卡：按保存的模式（跟随系统 / 卡1 / 卡2 / 双卡交替，含前缀）。
+        // 安全修复（Aikido Deep Review #8，medium）：卡与前缀只解析一次，
+        // 手动拨号跟踪用实际拨出的号码匹配通话记录（Deep Review #4）。
+        val target = SimHelper.resolveTarget(activity, number, DialPrefs.getMode(activity))
+        val pair = SimHelper.placeCall(activity, target)
         if (pair.first) {
-            trackManualCall(number)
+            trackManualCall(number, target.number)
             result.success(mapOf("ok" to true, "simIndex" to pair.second))
         } else {
             result.error("dial_failed", "拨号失败", null)
@@ -258,7 +261,7 @@ class DialBridge(
      * 兜底：每 10 分钟检查一次，通话仍在进行则顺延，避免长通话漏记；
      * 用户取消拨号（已回到 idle）后监听自动停止。
      */
-    private fun trackManualCall(number: String) {
+    private fun trackManualCall(number: String, dialedNumber: String = number) {
         historyHandler.removeCallbacks(manualStopRunnable)
         manualWatcher?.stop()
         manualWatcher = null
@@ -272,7 +275,8 @@ class DialBridge(
         var sawActive = false
         var watcherRef: CallStateWatcher? = null
 
-        val watcher = CallStateWatcher(activity.applicationContext) { payload ->
+        // 安全修复（Aikido Deep Review #4，medium）：手动拨号也按号码匹配通话记录
+        val watcher = CallStateWatcher(activity.applicationContext, dialedNumber) { payload ->
             when (payload["state"] as? String) {
                 "offhook" -> {
                     if (!sawActive) AssistRuntime.onConnected(activity)

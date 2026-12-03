@@ -116,39 +116,61 @@ object SimHelper {
         return if (prefix.isEmpty()) number else prefix + number
     }
 
-    /** 用 TelecomManager.placeCall 直接拨号（后台也可用），返回 (是否成功, 使用卡下标) */
-    fun placeCall(context: Context, number: String, mode: Int): Pair<Boolean, Int> {
-        val tm = context.getSystemService(Context.TELECOM_SERVICE) as? TelecomManager
-            ?: return Pair(false, -1)
-        val list = accounts(context)
+    /**
+     * 一次拨号的解析结果：卡下标（-1 表示交给系统）+ 已拼好前缀的最终号码。
+     * 交替模式与前缀轮换都有副作用，必须在一次拨号里只解析一次并复用。
+     */
+    data class DialTarget(val number: String, val index: Int)
+
+    /**
+     * 安全修复（Aikido Deep Review #8，medium）：解析本次拨号要用的卡与号码。
+     * 主拨（placeCall）与兜底（callIntent）共用同一个 target，
+     * 避免失败回退时重新选卡（交替模式换卡）或再次轮换前缀。
+     */
+    fun resolveTarget(context: Context, number: String, mode: Int): DialTarget {
         val index = resolveIndex(context, mode)
-        val finalNumber = numberWithPrefix(context, number, index)
+        return DialTarget(numberWithPrefix(context, number, index), index)
+    }
+
+    /** 用 TelecomManager.placeCall 直接拨号（后台也可用），返回 (是否成功, 使用卡下标) */
+    fun placeCall(context: Context, target: DialTarget): Pair<Boolean, Int> {
+        val tm = context.getSystemService(Context.TELECOM_SERVICE) as? TelecomManager
+            ?: return Pair(false, target.index)
+        val list = accounts(context)
+        val index = if (target.index in list.indices) target.index else -1
         val extras = android.os.Bundle()
-        if (index >= 0 && index < list.size) {
+        if (index >= 0) {
             extras.putParcelable(TelecomManager.EXTRA_PHONE_ACCOUNT_HANDLE, list[index])
         }
         return try {
-            tm.placeCall(Uri.fromParts("tel", finalNumber, null), extras)
-            Pair(true, index)
+            tm.placeCall(Uri.fromParts("tel", target.number, null), extras)
+            Pair(true, target.index)
         } catch (e: Exception) {
-            Pair(false, index)
+            Pair(false, target.index)
         }
     }
 
-    /** 兜底：ACTION_CALL 意图（含兼容模式 extra） */
-    fun callIntent(context: Context, number: String, mode: Int): Intent {
+    /** 兜底：ACTION_CALL 意图（含兼容模式 extra），复用已解析的 target */
+    fun callIntent(context: Context, target: DialTarget): Intent {
         val list = accounts(context)
-        val index = resolveIndex(context, mode)
-        val finalNumber = numberWithPrefix(context, number, index)
+        val index = if (target.index in list.indices) target.index else -1
         val intent = Intent(Intent.ACTION_CALL)
-        if (index >= 0 && index < list.size) {
+        if (index >= 0) {
             if (DialPrefs.isCompatMode(context)) {
                 for (key in COMPAT_KEYS) intent.putExtra(key, index)
             } else {
                 intent.putExtra(TelecomManager.EXTRA_PHONE_ACCOUNT_HANDLE, list[index])
             }
         }
-        intent.data = Uri.fromParts("tel", finalNumber, null)
+        intent.data = Uri.fromParts("tel", target.number, null)
         return intent
     }
+
+    /** 兼容旧签名：解析后立即拨号（DialBridge 手动拨号使用） */
+    fun placeCall(context: Context, number: String, mode: Int): Pair<Boolean, Int> =
+        placeCall(context, resolveTarget(context, number, mode))
+
+    /** 兼容旧签名：解析后立即构造意图 */
+    fun callIntent(context: Context, number: String, mode: Int): Intent =
+        callIntent(context, resolveTarget(context, number, mode))
 }
