@@ -40,6 +40,10 @@ jobs:
     steps:
       - name: Checkout
         uses: actions/checkout@v4
+        with:
+          # 安全修复（Aikido #29803798）：不把 token 留在 .git/config，
+          # 后续 pub get / Gradle 步骤拿不到凭据，恶意依赖无法借凭据改仓库
+          persist-credentials: false
 
       - name: Initialize CodeQL
         uses: github/codeql-action/init@v3
@@ -57,7 +61,8 @@ jobs:
 
       - name: Set up Flutter 3.38.10
         if: matrix.language == 'java-kotlin'
-        uses: subosito/flutter-action@v2
+        # 安全修复（Aikido #29803803）：第三方 Action 钉 commit SHA，防供应链投毒
+        uses: subosito/flutter-action@1a449444c387b1966244ae4d4f8c696479add0b2 # v2.23.0
         with:
           flutter-version: '3.38.10'
           channel: stable
