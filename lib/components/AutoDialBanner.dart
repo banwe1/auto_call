@@ -14,7 +14,9 @@ class AutoDialBanner extends ConsumerWidget {
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final DialRuntime runtime = ref.watch(dialEngineProvider);
-    if (!runtime.running && runtime.total == 0) {
+    // 安全修复（Aikido Deep Review #10，low）：批次结束（running=false）立即隐藏横幅。
+    // 原条件还要求 total == 0，而原生 stopDialing() 不清 total，导致结束横幅常驻首页
+    if (!runtime.running) {
       return const SizedBox.shrink();
     }
 

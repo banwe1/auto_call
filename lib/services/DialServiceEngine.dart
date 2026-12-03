@@ -68,7 +68,12 @@ class DialServiceEngine extends StateNotifier<DialRuntime> {
   final Ref _ref;
   StreamSubscription<DialStatusEvent>? _subscription;
   String? _batchId;
+
+  /// 旧版原生（lastResult 无 seq）时按号码去重
   String? _lastHandledPhone;
+
+  /// 原生 lastResult 的自增序号，用于区分同一号码的多次拨打
+  int _lastHandledSeq = 0;
 
   /// 当前批次号码缓存：phone -> Customer，拨号结束后回写号码级状态
   final Map<String, Customer> _batchCustomers = <String, Customer>{};
@@ -85,13 +90,24 @@ class DialServiceEngine extends StateNotifier<DialRuntime> {
     }
   }
 
-  Future<void> start({
+  /// 启动自动连拨。返回 false 表示已有其它批次在拨号、本次启动被拒绝。
+  Future<bool> start({
     required DialBatch batch,
     required List<String> phones,
   }) async {
-    if (phones.isEmpty) return;
+    if (phones.isEmpty) return false;
+    // 安全修复（Aikido Deep Review #9，medium）：批次运行中不允许被别的批次（含
+    // 客户详情页的单客户拨号）覆盖原生队列，否则进度与结果会记到错误批次
+    if (!canStartBatch(
+      running: state.running,
+      activeBatchId: _batchId,
+      batchId: batch.id,
+    )) {
+      return false;
+    }
     _batchId = batch.id;
     _lastHandledPhone = null;
+    _lastHandledSeq = 0;
     _batchCustomers.clear();
     final SharedPreferences prefs = await SharedPreferences.getInstance();
     await prefs.setString('active_batch_id', batch.id);
@@ -99,6 +115,18 @@ class DialServiceEngine extends StateNotifier<DialRuntime> {
     await prefs.setString('active_batch_name', batch.name);
     await _loadBatchCustomers(batch.id);
     await DialChannel.startAutoDial(phones);
+    return true;
+  }
+
+  /// 是否允许启动该批次：运行中且属于其它批次时拒绝（安全修复 Deep Review #9）
+  static bool canStartBatch({
+    required bool running,
+    required String? activeBatchId,
+    required String batchId,
+  }) {
+    if (!running) return true;
+    if (activeBatchId == null) return true;
+    return activeBatchId == batchId;
   }
 
   /// 载入批次号码，用于拨号结束后回写「已拨打 / 是否接通 / 时长 / 时间」
@@ -146,8 +174,18 @@ class DialServiceEngine extends StateNotifier<DialRuntime> {
 
     final DialResult? result = event.lastResult;
     if (!updateCounters || result == null || result.phone.isEmpty) return;
-    if (_lastHandledPhone == result.phone) return;
-    _lastHandledPhone = result.phone;
+    if (!shouldApplyDialResult(
+      result,
+      lastSeq: _lastHandledSeq,
+      lastPhone: _lastHandledPhone,
+    )) {
+      return;
+    }
+    if (result.seq > 0) {
+      _lastHandledSeq = result.seq;
+    } else {
+      _lastHandledPhone = result.phone;
+    }
 
     unawaited(_applyResult(result));
   }
@@ -197,3 +235,17 @@ final dialEngineProvider =
     StateNotifierProvider<DialServiceEngine, DialRuntime>(
   (Ref ref) => DialServiceEngine(ref),
 );
+
+/// 拨号结果是否需要落库。
+///
+/// 安全修复（Aikido Deep Review #6，medium）：原生 lastResult 现在带自增
+/// [DialResult.seq]，同一号码在批次里出现多次时每一次结果都会被计数；
+/// 只有旧版原生（无 seq）才退回按号码去重。
+bool shouldApplyDialResult(
+  DialResult result, {
+  required int lastSeq,
+  required String? lastPhone,
+}) {
+  if (result.seq > 0) return result.seq != lastSeq;
+  return result.phone != lastPhone;
+}

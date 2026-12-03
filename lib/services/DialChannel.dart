@@ -72,11 +72,15 @@ class DialResult {
     required this.phone,
     required this.connected,
     required this.durationSec,
+    this.seq = 0,
   });
 
   final String phone;
   final bool connected;
   final int durationSec;
+
+  /// 原生侧自增结果序号：同一号码在批次里多次拨打时用于区分（旧版原生为 0）
+  final int seq;
 
   static DialResult? fromMap(dynamic raw) {
     if (raw is! Map) return null;
@@ -84,6 +88,7 @@ class DialResult {
       phone: (raw['phone'] as String?) ?? '',
       connected: (raw['connected'] as bool?) ?? false,
       durationSec: (raw['durationSec'] as num?)?.toInt() ?? 0,
+      seq: (raw['seq'] as num?)?.toInt() ?? 0,
     );
   }
 }

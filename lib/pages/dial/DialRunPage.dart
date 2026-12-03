@@ -393,7 +393,26 @@ class _DialRunPageState extends ConsumerState<DialRunPage> {
 
   Future<void> _removeNext() async {
     final DialRuntime runtime = ref.read(dialEngineProvider);
+    final String? removedPhone = runtime.nextPhone;
     await DialChannel.removeNext();
+    // 安全修复（Aikido Deep Review #7，medium）：删除「下一个」号码时同步把客户移出批次，
+    // 否则客户仍带原 batchId，下次进入批次又会出现在队列里，且总数与客户数不一致
+    if (removedPhone != null && removedPhone.isNotEmpty) {
+      final Customer? removed = _customerOf(removedPhone);
+      if (removed != null) {
+        NumberMeta.setBatch(removed, '');
+        await ref
+            .read(storageServiceProvider)
+            .updateCustomers(<Customer>[removed]);
+        if (mounted) {
+          setState(() {
+            _customers = _customers
+                .where((Customer e) => e.phone != removedPhone)
+                .toList();
+          });
+        }
+      }
+    }
     if (runtime.total > 0) {
       await ref
           .read(batchServiceProvider)
