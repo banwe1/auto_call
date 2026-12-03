@@ -73,6 +73,9 @@ class AutoDialAccessibilityService : AccessibilityService() {
                     )
                 }
                 service.startActivity(intent)
+                // 安全修复（Aikido #29803807）：登记本次「自家自动回前台」，
+                // MainActivity 据此免去「必须真人触摸才恢复倒计时」的限制，保证连拨不中断
+                AutoDialService.markAutoReturn()
                 true
             } catch (e: Exception) {
                 false

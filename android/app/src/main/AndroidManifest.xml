@@ -37,7 +37,10 @@
              com.jarvan.fluwx.wxapi.FluwxWXEntryActivity），并由该库负责导出与回调处理。
              删除这条无效声明后微信回调能力不变，同时移除了一个可被外部触发的崩溃面。 -->
         <!-- Aikido #29803807（medium，已确认保留）：MainActivity 带 MAIN + LAUNCHER，
-             Android 12+ 强制要求 exported="true"，改成 false 会导致桌面无法启动 App -->
+             Android 12+ 强制要求 exported="true"，改成 false 会导致桌面无法启动 App。
+             已按 remediation 做到「不信任外部输入」：Intent 的 data URI / route /
+             dart_entrypoint 在 onCreate/onNewIntent 里被剥离（提交 3144b01 + 第六轮），
+             且外部拉起无法替用户恢复倒计时（需真人触摸），详见 MainActivity.kt -->
         <activity
             android:name=".MainActivity"
             android:exported="true"

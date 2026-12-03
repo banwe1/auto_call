@@ -11,6 +11,7 @@ import android.os.Build
 import android.os.Handler
 import android.os.IBinder
 import android.os.Looper
+import android.os.SystemClock
 import androidx.core.app.NotificationCompat
 import io.flutter.plugin.common.EventChannel
 import org.json.JSONArray
@@ -43,6 +44,17 @@ class AutoDialService : Service() {
 
         /** 通知正文手机号脱敏（安全修复 Aikido Deep Review #3） */
         private val PHONE_MASK = Regex("(\\d{3})\\d{4}(\\d{4})")
+
+        /** 「自动回前台」标记的有效期（安全修复 Aikido #29803807） */
+        private const val AUTO_RETURN_WINDOW_MS = 10_000L
+
+        /**
+         * 安全修复（Aikido #29803807）：本进程发起「把主界面切到前台」的时刻。
+         * 只由进程内代码（无障碍服务）写入，外部 App 无法伪造；MainActivity 用它区分
+         * 「自家自动回前台」与「外部显式启动」。
+         */
+        @Volatile
+        private var autoReturnAt: Long = 0L
 
         @Volatile
         var running = false
@@ -90,18 +102,74 @@ class AutoDialService : Service() {
         @Volatile
         private var serviceRef: AutoDialService? = null
 
+        /**
+         * 安全修复（Aikido #29803807）：界面已在前台，但需要真人触摸才恢复倒计时。
+         * 只影响提示文案与冻结判定，不改动拨号流程。
+         */
+        @Volatile
+        private var needsTouch = false
+
         /** App 回到前台 → 继续倒计时 */
         fun onAppForeground() {
             appVisible = true
+            needsTouch = false
+            // 安全修复（Aikido #29803807）：标记一旦用完立即作废，避免残留被后续外部拉起复用
+            autoReturnAt = 0L
             serviceRef?.onAppVisible()
         }
 
         /** App 离开前台 → 冻结倒计时 */
         fun onAppBackground() {
             appVisible = false
+            // 安全修复（Aikido #29803807）：离开前台后「等触摸」状态失效，
+            // 文案回落到「回到 App 继续」
+            if (needsTouch) {
+                needsTouch = false
+                serviceRef?.clearTouchHint()
+            }
         }
 
         fun isAppVisible(): Boolean = appVisible
+
+        /**
+         * 安全修复（Aikido #29803807）：供 MainActivity 判断「此刻是否必须由真人回到前台」。
+         * 判据是「倒计时阶段 + App 当前不在前台」，而不是等待标记 waitingForApp——
+         * 后者在 onPause 之后最多 1 秒才置位（下一秒的 tick 才跑），用它会留下绕过窗口。
+         * 其余情况返回 false，调用方走原有逻辑（行为不变）。
+         */
+        fun isWaitingForApp(): Boolean {
+            if (appVisible || !running || paused) return false
+            val ref = serviceRef ?: return false
+            return ref.isCountingDownInternal()
+        }
+
+        /**
+         * 安全修复（Aikido #29803807）：登记「本进程马上要把主界面切到前台」。
+         * 仅由无障碍服务在 startActivity 成功后调用，外部 App 无法伪造。
+         */
+        fun markAutoReturn() {
+            autoReturnAt = SystemClock.elapsedRealtime()
+        }
+
+        /**
+         * 安全修复（Aikido #29803807）：取用一次自动回前台标记（10 秒内有效）。
+         * 返回 false 表示这次回到前台不是自家流程发起，需要真人触摸后才恢复倒计时。
+         */
+        fun consumeAutoReturn(): Boolean {
+            val at = autoReturnAt
+            autoReturnAt = 0L
+            return at != 0L && SystemClock.elapsedRealtime() - at <= AUTO_RETURN_WINDOW_MS
+        }
+
+        /**
+         * 安全修复（Aikido #29803807）：界面已回到前台，但倒计时仍需真人触摸才恢复。
+         * 仅更新提示文案，不改动拨号流程。
+         */
+        fun onAppForegroundNeedsTouch() {
+            needsTouch = true
+            appVisible = false
+            serviceRef?.showTouchHint()
+        }
 
         fun statusMap(): Map<String, Any?> {
             // 服务实例存在时，带上倒计时 / 阶段 / 下一个号码等运行时信息
@@ -174,6 +242,34 @@ class AutoDialService : Service() {
         tick()
     }
 
+    /**
+     * 安全修复（Aikido #29803807）：服务是否正处在倒计时阶段（只读，供 companion 判定）。
+     * 只读 countingDown，不改动任何流程。
+     */
+    private fun isCountingDownInternal(): Boolean = countingDown
+
+    /**
+     * 安全修复（Aikido #29803807）：提示「界面已在前台，但仍需真人触摸才恢复倒计时」。
+     * 只改文案，不动拨号状态。
+     */
+    private fun showTouchHint() {
+        if (!running || paused || !countingDown) return
+        statusText = "已暂停（点一下屏幕继续）"
+        updateNotification()
+        emit()
+    }
+
+    /**
+     * 安全修复（Aikido #29803807）：离开前台后把「等触摸」提示改回「回到 App 继续」。
+     * 只改文案，不动拨号状态。
+     */
+    private fun clearTouchHint() {
+        if (!running || paused || !countingDown || !waitingForApp) return
+        statusText = "已暂停（回到 App 继续）"
+        updateNotification()
+        emit()
+    }
+
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         when (intent?.action) {
             ACTION_START -> startDialing(intent.getStringExtra(EXTRA_QUEUE))
@@ -227,6 +323,9 @@ class AutoDialService : Service() {
         countingDown = false
         waitingForApp = false
         appVisible = true
+        // 安全修复（Aikido #29803807）：新批次开始时复位「等触摸」与自动回前台凭据
+        needsTouch = false
+        autoReturnAt = 0L
         lastResult = null
         startForeground(NOTIFICATION_ID, buildNotification("准备拨号"))
         emit()
@@ -436,7 +535,12 @@ class AutoDialService : Service() {
         if (!appVisible) {
             if (!waitingForApp) {
                 waitingForApp = true
-                statusText = "已暂停（回到 App 继续）"
+                // 安全修复（Aikido #29803807）：界面已在前台、但仍等真人触摸时用另一句提示
+                statusText = if (needsTouch) {
+                    "已暂停（点一下屏幕继续）"
+                } else {
+                    "已暂停（回到 App 继续）"
+                }
                 updateNotification()
                 emit()
             }
