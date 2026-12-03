@@ -744,10 +744,17 @@ class _BatchDetailPageState extends ConsumerState<BatchDetailPage> {
 
     final List<String> phones =
         pending.map((Customer e) => e.phone).toList(growable: false);
-    await ref.read(dialEngineProvider.notifier).start(
+    // 安全修复（Aikido Deep Review #9，medium）：批次运行中不允许启动新批次覆盖
+    final bool started = await ref.read(dialEngineProvider.notifier).start(
           batch: widget.batch,
           phones: phones,
         );
+    if (!started) {
+      if (mounted) {
+        CommonToast.show('当前有拨号任务进行中，请先停止', context: context);
+      }
+      return;
+    }
     if (!mounted) return;
     await Navigator.of(context).push(
       MaterialPageRoute<void>(
