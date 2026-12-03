@@ -135,7 +135,7 @@ object SimHelper {
     /** 用 TelecomManager.placeCall 直接拨号（后台也可用），返回 (是否成功, 使用卡下标) */
     fun placeCall(context: Context, target: DialTarget): Pair<Boolean, Int> {
         val tm = context.getSystemService(Context.TELECOM_SERVICE) as? TelecomManager
-            ?: return Pair(false, target.index)
+            ?: return Pair(false, -1)
         val list = accounts(context)
         val index = if (target.index in list.indices) target.index else -1
         val extras = android.os.Bundle()
