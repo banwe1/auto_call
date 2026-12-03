@@ -29,12 +29,13 @@
         android:icon="@mipmap/ic_launcher"
         android:allowBackup="false"
         android:networkSecurityConfig="@xml/network_security_config">
-        <!-- Aikido #29803807（medium，已确认保留）：微信 SDK 回调要求 WXEntryActivity 可被外部唤起，
-             改为 exported="false" 会导致微信登录/分享回调失效 -->
-        <activity
-            android:name=".wxapi.WXEntryActivity"
-            android:exported="true"
-            android:launchMode="singleTop" />
+        <!-- 安全修复（Aikido #29803807）：这里原先手动声明了 .wxapi.WXEntryActivity（exported="true"），
+             但项目里并不存在该 Activity 类（android/ 下没有任何 wxapi/*.kt/.java），
+             任何第三方 App 显式启动它都会触发 ClassNotFoundException 崩溃。
+             fluwx 5.7.5 自身的 manifest 已用 activity-alias 提供了同名回调入口
+             （name = applicationId + .wxapi.WXEntryActivity，targetActivity 指向
+             com.jarvan.fluwx.wxapi.FluwxWXEntryActivity），并由该库负责导出与回调处理。
+             删除这条无效声明后微信回调能力不变，同时移除了一个可被外部触发的崩溃面。 -->
         <!-- Aikido #29803807（medium，已确认保留）：MainActivity 带 MAIN + LAUNCHER，
              Android 12+ 强制要求 exported="true"，改成 false 会导致桌面无法启动 App -->
         <activity
