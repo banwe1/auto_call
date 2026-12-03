@@ -50,8 +50,14 @@ dependencies {
 }
 
 // 安全修复（Aikido dependency-lockfiles）：开启 Gradle 依赖锁定，保证构建可复现。
-// 传递依赖版本由 android/app/gradle.lockfile 固定；升级 Flutter 或增删插件后需重新生成：
-//   cd android && ./gradlew :app:dependencies --write-locks
+// 传递依赖由 android/app/gradle.lockfile 固定。
+//
+// 为何用 LENIENT 而非默认的 STRICT：Flutter 会按 --target-platform 裁剪引擎 ABI，
+// 锁文件里存在但构建未请求的条目（如 x86_64_release）在 STRICT 下会直接报
+// "Did not resolve ... which is part of the dependency lock state" 并中断构建。
+// LENIENT 仍优先使用锁定版本，只是解析结果不一致时不阻断构建。
+// 需要刷新锁文件时：cd android && ./gradlew :app:dependencies --write-locks
 dependencyLocking {
     lockAllConfigurations()
+    lockMode.set(org.gradle.api.artifacts.dsl.LockMode.LENIENT)
 }
