@@ -1,22 +1,22 @@
 name: Build Android APK
 
-# 触发方式：
-# 1) 在 GitHub 仓库的 Actions 页面手动点击 "Run workflow"
-# 2) 推送代码到 master 分支时自动构建并发布 Release
-# 3) 推送代码到 feature/** 分支时构建 dev 包（只上传 artifact，不发 Release）
+# 触发方式：**仅手动触发**
+# 在 Actions 页面选 "Build Android APK" → "Run workflow"，并选择分支：
+#   - 选 master     → 构建正式包并发布 Release
+#   - 选 feature/** → 构建 dev 包，只上传 artifact
+#
+# 为什么不保留 push 自动触发（2026-12-03 用户要求）：
+# 既定流程是「push → 用户在 Aikido 网页手动发起安全扫描 → 确认合规后才构建」，
+# 自动构建会抢在安全扫描之前跑，违反该强制顺序。
 on:
   workflow_dispatch:
-  push:
-    branches:
-      - master
-      - 'feature/**'
 
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: true
 
 # 安全修复（Aikido Deep Review #1，high）：工作流默认只读。
-# 原先在工作流级别授予 contents: write，而 push 到 feature/** 同样会触发本工作流，
+# 原先在工作流级别授予 contents: write，而 feature 分支上手动运行同样会命中本工作流，
 # 等于任何能推 feature 分支的人都能拿到写 token；再叠加 actions/checkout 默认
 # persist-credentials: true（token 被写进 .git/config），pub 依赖的 build hook
 # 或 Gradle 插件脚本即可借持久化凭据直接 git push 回仓库、篡改 Release。
