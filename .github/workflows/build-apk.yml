@@ -65,17 +65,34 @@ jobs:
           flutter-version: '3.38.10'
           cache: true
 
+      # 固定 debug 签名：keystore 以 base64 存进 Actions Secret，构建时还原到 AGP 的默认位置
+      # （$HOME/.android/debug.keystore，android/app/build.gradle.kts 的 release 用
+      #  signingConfigs.getByName("debug")，AGP 默认就读这个文件）。
+      # 原先用 actions/cache 缓存同一路径从未生效：restore 每次 miss，post 阶段报
+      # "Path Validation Error ... do(es) not exist"，等于每次构建都生成新的 debug key；
+      # 实测 b58 与 b60 的 v2 签名证书不同 → 覆盖安装会 INSTALL_FAILED_UPDATE_INCOMPATIBLE。
+      # keystore 内容见仓库 Secret（alias=androiddebugkey / storepass=keypass=android，AGP debug 默认值）。
+      - name: Restore stable debug keystore
+        env:
+          DEBUG_KEYSTORE_B64: ${{ secrets.ANDROID_DEBUG_KEYSTORE_B64 }}
+        run: |
+          set -e
+          if [ -z "$DEBUG_KEYSTORE_B64" ]; then
+            echo "::warning::secrets.ANDROID_DEBUG_KEYSTORE_B64 未配置：AGP 会生成随机 debug key，签名不稳定"
+            exit 0
+          fi
+          mkdir -p "$HOME/.android"
+          printf '%s' "$DEBUG_KEYSTORE_B64" | base64 -d > "$HOME/.android/debug.keystore"
+          chmod 600 "$HOME/.android/debug.keystore"
+          echo "debug.keystore restored: $(wc -c < "$HOME/.android/debug.keystore") bytes"
+
       # 缓存 Gradle 依赖，二次构建会快很多
       - name: Set up Gradle cache
         uses: gradle/actions/setup-gradle@ed408507eac070d1f99cc633dbcf757c94c7933a # v4
-
-      # 固定 debug 签名（缓存 AGP 自动生成的 debug.keystore）：
-      # 这样后续构建签名一致，可直接覆盖安装，不必每次卸载重装
-      - name: Cache debug keystore (stable signature)
-        uses: actions/cache@v4
         with:
-          path: ~/.android/debug.keystore
-          key: android-debug-keystore-v1
+          # 只生成依赖图快照、不在本 job 提交：本 job 保持 contents: read
+          # （Aikido Deep Review #1 要求的最小权限），提交交给下面的 submit-dependency-graph job
+          dependency-graph: generate
 
       - name: Show toolchain versions
         run: |
@@ -169,6 +186,55 @@ jobs:
           path: build/app/outputs/flutter-apk/*.apk
           if-no-files-found: error
           retention-days: 30
+
+      # Gradle 依赖图快照（setup-gradle 的 dependency-graph=generate 产出），
+      # 交给下面的 submit-dependency-graph job 提交，保证本 job 只读
+      - name: Upload dependency graph report
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: gradle-dependency-graph
+          path: dependency-graph-reports/*.json
+          if-no-files-found: ignore
+          retention-days: 3
+
+  # ---------------- 提交 Gradle 依赖图（唯一需要 contents: write 的地方） ----------------
+  # 单独拆 job 的原因与 publish-release 相同：构建 job 保持只读，避免 feature 分支
+  # 的构建拿到写 token（Aikido Deep Review #1，high）。本 job 不做 checkout。
+  submit-dependency-graph:
+    name: Submit Gradle dependency graph
+    needs: build-apk
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      actions: read # 下载本 run 的依赖图 artifact
+      contents: write # Dependency Submission API 要求写权限（只写依赖图快照）
+
+    steps:
+      - name: Download dependency graph report
+        # 安全修复（Aikido #30613358，high）：GHSA-cxww-7g56-2vh6 修复版本为 4.1.3
+        uses: actions/download-artifact@v4.1.3
+        with:
+          name: gradle-dependency-graph
+          path: dist
+
+      - name: Submit to GitHub dependency graph
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          shopt -s nullglob
+          files=(dist/*.json)
+          if [ ${#files[@]} -eq 0 ]; then
+            echo "没有依赖图快照，跳过提交"
+            exit 0
+          fi
+          for f in "${files[@]}"; do
+            echo "提交 $f"
+            jq -e . "$f" > /dev/null
+            gh api --method POST "repos/${{ github.repository }}/dependency-graph/snapshots" --input "$f" > /dev/null
+          done
+          echo "依赖图提交完成"
 
   # ---------------- 发布到 GitHub Releases（仅 master 分支） ----------------
   # tag / 标题取自 pubspec.yaml 的 version 字段，形如 v0.2.0
