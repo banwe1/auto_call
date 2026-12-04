@@ -39,6 +39,22 @@ android {
             proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
         }
     }
+
+    // 固定签名（2026-12-04）：CI 会把 keystore 还原到 android/app/debug.keystore
+    // （内容来自仓库 Secret ANDROID_DEBUG_KEYSTORE_B64，不入库），这里把默认 debug 签名
+    // 配置的 storeFile 指过去，alias/密码沿用 AGP 的 debug 默认值
+    // （androiddebugkey / android），仓库中不出现任何密钥文件或密码。
+    // 文件不存在时（本地开发）保持 AGP 原有行为：自动生成 ~/.android/debug.keystore。
+    // 背景：原先用 actions/cache 缓存 ~/.android/debug.keystore 从未命中，实测 b58/b60/b61
+    // 三次构建的 v2 签名证书各不相同，覆盖安装会 INSTALL_FAILED_UPDATE_INCOMPATIBLE。
+    signingConfigs {
+        findByName("debug")?.let { debugConfig ->
+            val stableKeystore = file("debug.keystore")
+            if (stableKeystore.exists()) {
+                debugConfig.storeFile = stableKeystore
+            }
+        }
+    }
 }
 
 flutter {
