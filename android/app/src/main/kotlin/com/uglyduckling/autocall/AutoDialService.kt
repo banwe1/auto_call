@@ -417,8 +417,15 @@ class AutoDialService : Service() {
         handler.postDelayed(checkHangupRunnable, 3000L)
     }
 
-    /** 挂断请求后仍未回到 idle：只重试挂断并提示，绝不推进队列 */
-    private val checkHangupRunnable = Runnable {
+    /**
+     * 挂断请求后仍未回到 idle：只重试挂断并提示，绝不推进队列
+     *
+     * 编译修复：该 Runnable 在自身初始化表达式里 postDelayed 自己（第 434 行），
+     * Kotlin 无法递归推断属性类型，报
+     * "Type checking has run into a recursive problem"（CI run 47262759921 / 47253877553）。
+     * 显式声明类型即可，运行时行为不变（lambda 体在属性初始化完成后才执行）。
+     */
+    private val checkHangupRunnable: Runnable = Runnable {
         if (!running || !sawActive) return@Runnable
         if (hangupRetries >= HANGUP_RETRY_MAX) {
             statusText = "无法自动挂断，请手动挂断后继续"
