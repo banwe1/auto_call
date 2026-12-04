@@ -40,6 +40,11 @@ jobs:
       GRADLE_OPTS: >-
         -Dorg.gradle.internal.http.connectionTimeout=20000
         -Dorg.gradle.internal.http.socketTimeout=60000
+      # 依赖图只收真正参与 APK 装配的 variant classpath。
+      # 默认会把 AGP/KGP 的构建期工具配置（classpath、kotlinCompilerClasspath、
+      # _internal-unified-test-platform-* 等）一起写进快照（实测 785 条全是这类 Maven 包），
+      # 与 Aikido open_source 当初那 37 条噪声同源，会变成 Dependabot 告警洪水。
+      DEPENDENCY_GRAPH_INCLUDE_CONFIGURATIONS: '^(debug|profile|release)(Compile|Runtime)Classpath$'
 
     steps:
       - name: Checkout
@@ -65,13 +70,14 @@ jobs:
           flutter-version: '3.38.10'
           cache: true
 
-      # 固定 debug 签名：keystore 以 base64 存进 Actions Secret，构建时还原到 AGP 的默认位置
-      # （$HOME/.android/debug.keystore，android/app/build.gradle.kts 的 release 用
-      #  signingConfigs.getByName("debug")，AGP 默认就读这个文件）。
-      # 原先用 actions/cache 缓存同一路径从未生效：restore 每次 miss，post 阶段报
-      # "Path Validation Error ... do(es) not exist"，等于每次构建都生成新的 debug key；
-      # 实测 b58 与 b60 的 v2 签名证书不同 → 覆盖安装会 INSTALL_FAILED_UPDATE_INCOMPATIBLE。
-      # keystore 内容见仓库 Secret（alias=androiddebugkey / storepass=keypass=android，AGP debug 默认值）。
+      # 固定 debug 签名：keystore 以 base64 存进 Actions Secret，构建前还原到
+      # android/app/debug.keystore（该文件已 gitignore，不入库）；
+      # android/app/build.gradle.kts 里把默认 debug 签名配置的 storeFile 指向它。
+      # 原先用 actions/cache 缓存 ~/.android/debug.keystore 从未生效：restore 每次 miss，
+      # post 阶段报 "Path Validation Error ... do(es) not exist"，等于每次构建都生成新的
+      # debug key；实测 b58 / b60 / b61 的 v2 签名证书各不相同 →
+      # 覆盖安装会 INSTALL_FAILED_UPDATE_INCOMPATIBLE。
+      # keystore 凭据为 AGP debug 默认值（alias=androiddebugkey / storepass=keypass=android）。
       - name: Restore stable debug keystore
         env:
           DEBUG_KEYSTORE_B64: ${{ secrets.ANDROID_DEBUG_KEYSTORE_B64 }}
@@ -81,10 +87,9 @@ jobs:
             echo "::warning::secrets.ANDROID_DEBUG_KEYSTORE_B64 未配置：AGP 会生成随机 debug key，签名不稳定"
             exit 0
           fi
-          mkdir -p "$HOME/.android"
-          printf '%s' "$DEBUG_KEYSTORE_B64" | base64 -d > "$HOME/.android/debug.keystore"
-          chmod 600 "$HOME/.android/debug.keystore"
-          echo "debug.keystore restored: $(wc -c < "$HOME/.android/debug.keystore") bytes"
+          printf '%s' "$DEBUG_KEYSTORE_B64" | base64 -d > android/app/debug.keystore
+          chmod 600 android/app/debug.keystore
+          echo "debug.keystore restored: $(wc -c < android/app/debug.keystore) bytes"
 
       # 缓存 Gradle 依赖，二次构建会快很多
       - name: Set up Gradle cache

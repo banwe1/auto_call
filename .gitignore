@@ -45,6 +45,9 @@ app.*.map.json
 /android/app/profile
 /android/app/release
 
+# 固定签名用的 debug keystore：由 CI 从 Actions Secret 还原，禁止入库
+/android/app/debug.keystore
+
 # Android/Gradle build outputs
 /android/app/build/
 /android/build/
