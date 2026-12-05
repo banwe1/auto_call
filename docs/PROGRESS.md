@@ -1,4 +1,4 @@
-# 开发进度（2026-12-04 · 固定签名 + CI 收口）
+# 开发进度（2026-12-05 · 导入入口 + 运行页「下一个」修复）
 
 ## 一、当前状态
 
@@ -7,17 +7,17 @@
 | 分支 | `feature/local-mode` |
 | 版本 | `0.2.0+2` |
 | 工具链 | Flutter 3.38.10 / Gradle 8.14 / AGP 8.11.1 / Kotlin 2.2.20 / compileSdk 36 |
-| 最新构建 | ✅ `自动拨号v0.2.0-dev-b63.apk`（run `47341743493`，Kotlin 编译恢复 + 固定签名 + 依赖图提交） |
-| 上一个成功构建 | ✅ `自动拨号v0.2.0-dev-b62.apk`（run `47337612398`，签名首次固定） |
+| 最新构建 | ✅ `自动拨号v0.2.0-dev-b65.apk`（run `47506310219`，修复倒计时点「下一个」会多跳一个号码） |
+| 上一个成功构建 | ✅ `自动拨号v0.2.0-dev-b64.apk`（run `47502453367`，系统打开/分享 txt 进入导入向导） |
 | 失败记录 | ❌ run 24（Maven 429）、❌ run 29（3 处 Dart 参数笔误，已修）、❌ 第五~六轮 CodeQL/出包（Kotlin 递归类型推断，`ee88342` 已修） |
-| 本地 APK | `C:\Users\banwe\Downloads\auto_call-apk\b63\自动拨号v0.2.0-dev-b63.apk`（38.15MB，v2 证书已验证） |
-| HEAD | `f2b4186`（固定签名 + Gradle 依赖图 + node24 actions；已推送 `origin/feature/local-mode`） |
+| 本地 APK | `C:\Users\banwe\Downloads\auto_call-apk\b65\自动拨号v0.2.0-dev-b65.apk`（38.16MB，SHA256 `7621236AE01905BFD0F18B6E2FDB7A31945B455CAFE9292A55DBA29CDD0C6A3E`） |
+| HEAD | `3b5c732`（系统打开/分享 txt 导入 + 修复「下一个」跳号；已推送 `origin/feature/local-mode`） |
 | 签名 | CI 固定 debug keystore（Secret `ANDROID_DEBUG_KEYSTORE_B64`）；b62 起可覆盖安装，b58/b60/b61 需先卸载 |
-| 安全扫描 | Aikido **0 条**（`29803807` 必需导出项已加固并忽略）/ CodeQL 绿 / 本地两道门禁 PASS |
+| 安全扫描 | Aikido **0 条**（`29803807` 必需导出项已加固并忽略）；b65 改动网页扫描「未发现问题」/ CodeQL 绿 / 本地两道门禁 PASS |
 | master | 仍为 `v0.1.0`（验收后合并发正式版） |
 | 测试机 | 小米 13（双卡 4 模式 / 无障碍挂断 / 连续拨 已验证通过） |
 
-产物位置：Actions → 对应 run → Artifacts → `auto_call-apk`（zip ≈18.7MB，解压后 apk ≈37.7MB）。
+产物位置：Actions → 对应 run → Artifacts → `auto_call-apk`（zip ≈19.8MB，解压后 apk ≈38.2MB）。
 **下载需要 GitHub 登录**；命令行下载可用本机 GCM 里缓存的 `gho_` token（Plan/Act 均可验证）。
 
 ---
@@ -120,7 +120,8 @@
 
 ## 七、下次开工第一步
 
-1. 安装 `b63\自动拨号v0.2.0-dev-b63.apk`（b58/b60/b61 需先卸载）。优先回归本轮 Kotlin 行为：
+1. 安装 `b65\自动拨号v0.2.0-dev-b65.apk`（b64 可直接覆盖；b58/b60/b61 需先卸载）。优先回归：
+   ⓪ 倒计时中点「下一个」→ 立即拨打「下一个」卡片显示的号码（不再跳号）；通话中点「下一个」= 挂断并拨下一个；重拨仍重拨顶部号码（顶部大号码始终=上次拨打的号码）；
    ① 倒计时中退后台 → 回来显示「已暂停（点一下屏幕继续）」且**不拨下一通**，触摸后恢复；
    ② 挂断且开启「返回 App」→ 无障碍回前台 + 倒计时**自动继续**（不要求触摸）；
    ③ 超时挂断失败 → 停在「请手动挂断后继续」，不推进队列。其余按第五节 13 条回归导入向导与辅助功能
@@ -165,6 +166,8 @@
 | `2fcc458` | ci(build)：Actions Secret 还原 debug keystore + 拆出依赖图提交 job |
 | `021a501` | ci(sign)：签名指向 `android/app/debug.keystore` + 依赖图只收 variant classpath |
 | `f2b4186` | ci：checkout/setup-java 升 v5、setup-gradle 钉 v5.0.2（node24） |
+| `deeb737` | feat(import)：系统打开/分享 txt 文件直接进入导入向导 |
+| `3b5c732` | fix(dial)：倒计时点「下一个」不再多跳一个号码 |
 
 ## 九、常用命令
 
