@@ -629,15 +629,21 @@ class AutoDialService : Service() {
         sawActive = false
     }
 
-    /** 下一个：通话中先挂断当前；倒计时中直接跳过下一个号码 */
+    /**
+     * 下一个：通话中先挂断当前；倒计时/暂停/提醒中「结束倒计时，立即拨打页面显示的『下一个』号码」。
+     * 注意：目标必须是页面「下一个」卡片显示的号码（queue[currentIndex + 1]），
+     * 而不是简单 index += 1——倒计时阶段 index 已指向待拨号码，再加一会多跳一个号，
+     * 导致点「下一个」却拨了「下一个的下一个」。顶部大号码（currentPhone）与重拨不受影响。
+     */
     private fun skipToNext() {
         if (!running) return
+        val nextIndex = if (currentIndex >= 0) currentIndex + 1 else index
         val wasDialing = !countingDown && currentPhone != null
         if (wasDialing) AutoDialAccessibilityService.requestHangup()
         resetPendingCall()
         paused = false
         reminder = false
-        index += 1
+        index = nextIndex
         updateNotification()
         emit()
         step()
