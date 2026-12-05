@@ -22,27 +22,38 @@ class MainActivity : FlutterActivity() {
 
     private var dialBridge: DialBridge? = null
 
+    // 功能：接收「用本 App 打开 / 分享到本 App」的纯文本文件（见 OpenFileBridge.kt）
+    private var openFileBridge: OpenFileBridge? = null
+
     /** 安全修复（Aikido #29803807）：外部拉起后尚未见到真实用户操作 → 暂不恢复倒计时 */
     private var pendingForegroundResume = false
 
     override fun onCreate(savedInstanceState: Bundle?) {
+        // 功能：先复制一份外部 Intent，再清洗原 Intent —— sanitizeLaunchIntent 会清空 VIEW 的
+        // data URI，若不先复制，OpenFileBridge 就拿不到「用本 App 打开」的文件。
+        val incoming = intent?.let { Intent(it) }
         // 安全修复（Aikido #29803807）：冷启动同样可能由任意第三方 App 发起，
         // 先剥离可被当作「入口」的外部输入，再交给 Flutter 引擎
         sanitizeLaunchIntent(intent)
         super.onCreate(savedInstanceState)
+        openFileBridge?.handleIntent(incoming)
     }
 
     override fun onNewIntent(intent: Intent) {
+        // 功能：同样先复制再清洗（singleTop 下 App 已运行也能接新的文件/分享）
+        val incoming = Intent(intent)
         // launchMode=singleTop：同一个实例被再次拉起时，同样按不可信输入清洗。
         // 注意：这里不能重置 pendingForegroundResume —— 若此刻正等真人触摸，
         // 外部再次拉起不应让「等待触摸」的要求失效（onResume 会自己再判定一次）
         sanitizeLaunchIntent(intent)
         super.onNewIntent(intent)
+        openFileBridge?.handleIntent(incoming)
     }
 
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
         super.configureFlutterEngine(flutterEngine)
         dialBridge = DialBridge(this, flutterEngine.dartExecutor.binaryMessenger)
+        openFileBridge = OpenFileBridge(this, flutterEngine.dartExecutor.binaryMessenger)
     }
 
     override fun onRequestPermissionsResult(

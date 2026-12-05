@@ -10,11 +10,17 @@ import 'utils/NotificationService.dart';
 import 'utils/ForegroundServiceManager.dart';
 import 'utils/FluwxInstance.dart';
 import 'viewmodels/ThemeProvider.dart';
+import 'services/IncomingFileChannel.dart';
+import 'services/IncomingFileHandler.dart';
 
 /// 应用启动入口
 void main() async {
   // 确保 Flutter 绑定初始化（异步操作前置条件）
   WidgetsFlutterBinding.ensureInitialized();
+
+  // 功能：接收「用本 App 打开 / 分享到本 App」的纯文本文件（Android）。
+  // 注册推送回调；冷启动竞态在 runApp 后用 getPendingOpenFile 兜底。
+  IncomingFileChannel.setHandler(handleIncomingFile);
 
   // 1. 初始化本地通知服务
   final notificationService = NotificationService();
@@ -53,6 +59,11 @@ void main() async {
       child: const MyApp(),
     ),
   );
+
+  // 冷启动兜底：原生可能在 handler 注册前已收到文件，补拉一次。
+  IncomingFileChannel.getPendingOpenFile().then((IncomingFile? file) {
+    if (file != null) handleIncomingFile(file);
+  });
 }
 
 /// 应用根组件

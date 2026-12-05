@@ -23,6 +23,10 @@ import '../viewmodels/Customer.dart';
 
 // 全局根导航 Key
 final GlobalKey<NavigatorState> _rootNavigatorKey = GlobalKey<NavigatorState>();
+
+/// 公开的根导航 Key，供无 context 场景（如「用本 App 打开文件」）推入页面。
+/// 与 GoRouter 的 navigatorKey 指向同一个 Key，行为与 [Navigator.push] 一致。
+GlobalKey<NavigatorState> get appNavigatorKey => _rootNavigatorKey;
 // 底部导航栏 Shell 导航 Key
 final GlobalKey<NavigatorState> _shellNavigatorKey =
     GlobalKey<NavigatorState>();

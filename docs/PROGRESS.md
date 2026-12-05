@@ -1,4 +1,4 @@
-# 开发进度（2026-11-28 · dev-b33 导入向导 + 辅助功能）
+# 开发进度（2026-12-04 · 固定签名 + CI 收口）
 
 ## 一、当前状态
 
@@ -7,11 +7,13 @@
 | 分支 | `feature/local-mode` |
 | 版本 | `0.2.0+2` |
 | 工具链 | Flutter 3.38.10 / Gradle 8.14 / AGP 8.11.1 / Kotlin 2.2.20 / compileSdk 36 |
-| 最新构建 | ✅ `自动拨号v0.2.0-dev-b33.apk`（run 33，4 步导入向导 + 辅助功能页） |
-| 上一个成功构建 | ✅ `自动拨号v0.2.0-dev-b30.apk`（run 30，四页界面对齐） |
-| 失败记录 | ❌ run 24（Maven 429）、❌ run 29（3 处 Dart 参数笔误，已修） |
-| 本地 APK | `C:\Users\banwe\Downloads\auto_call-apk\自动拨号v0.2.0-dev-b33.apk`（37.68MB，已校验） |
-| HEAD | `35f3913`（拨号记录 + 手动拨号页；已推送 `origin/feature/local-mode`） |
+| 最新构建 | ✅ `自动拨号v0.2.0-dev-b63.apk`（run `47341743493`，Kotlin 编译恢复 + 固定签名 + 依赖图提交） |
+| 上一个成功构建 | ✅ `自动拨号v0.2.0-dev-b62.apk`（run `47337612398`，签名首次固定） |
+| 失败记录 | ❌ run 24（Maven 429）、❌ run 29（3 处 Dart 参数笔误，已修）、❌ 第五~六轮 CodeQL/出包（Kotlin 递归类型推断，`ee88342` 已修） |
+| 本地 APK | `C:\Users\banwe\Downloads\auto_call-apk\b63\自动拨号v0.2.0-dev-b63.apk`（38.15MB，v2 证书已验证） |
+| HEAD | `f2b4186`（固定签名 + Gradle 依赖图 + node24 actions；已推送 `origin/feature/local-mode`） |
+| 签名 | CI 固定 debug keystore（Secret `ANDROID_DEBUG_KEYSTORE_B64`）；b62 起可覆盖安装，b58/b60/b61 需先卸载 |
+| 安全扫描 | Aikido **0 条**（`29803807` 必需导出项已加固并忽略）/ CodeQL 绿 / 本地两道门禁 PASS |
 | master | 仍为 `v0.1.0`（验收后合并发正式版） |
 | 测试机 | 小米 13（双卡 4 模式 / 无障碍挂断 / 连续拨 已验证通过） |
 
@@ -47,6 +49,7 @@
 - **拨号设置页 + 前缀页**：自动下一个 / 间隔 / 拨号卡 / 修复开启 / 挂断后返回
 - **倒计时前台暂停**（`f1aeb2f`）：离开 App 冻结、回到 App 从剩余秒数继续（固定行为，不可关）
 - **每日报表**（`cf18d12` + `1ca6290`）：原生统计落库、全部/本月/上月/自定义 4 tab、中文日期选择器、清空（保留今天）、拨号页统计改为持久化
+- **系统打开/分享 txt 导入**（本次）：`AndroidManifest` 为 `MainActivity` 声明 `text/plain` 的 VIEW（`content://`）+ SEND 意图；新增 `OpenFileBridge.kt` 读取内容并限 2MB（仅文本、仅 `content://`，拒绝 `file://`）；`auto_call/open_file` 通道冷启动补拉 + 热启动推送；Dart 复用 `ImportService.decodeBytes/parseText` 解析后预置号码打开现有导入向导。安全边界沿用 Aikido #29803807「外部入口不信任」思路
 
 ---
 
@@ -111,16 +114,20 @@
 - 号码级状态存在 `Customer.note` 的 JSON 里（不改 Isar 结构），筛选在内存中完成
 - 旧批次（dev-b18 之前导入）的号码没有拨号状态，会全部落在「未拨打」
 - Isar 3.1 在部分 Android 15+（16KB page）设备有兼容风险
-- 仍使用 debug 签名（侧载可用，不可上架）
+- 仍使用 debug 签名（侧载可用，不可上架）；2026-12-04 起 keystore 已固定（Secret `ANDROID_DEBUG_KEYSTORE_B64`），b62 起可覆盖安装
 
 ---
 
 ## 七、下次开工第一步
 
-1. 安装 `自动拨号v0.2.0-dev-b33.apk`，按第五节 13 条验证导入向导与辅助功能
+1. 安装 `b63\自动拨号v0.2.0-dev-b63.apk`（b58/b60/b61 需先卸载）。优先回归本轮 Kotlin 行为：
+   ① 倒计时中退后台 → 回来显示「已暂停（点一下屏幕继续）」且**不拨下一通**，触摸后恢复；
+   ② 挂断且开启「返回 App」→ 无障碍回前台 + 倒计时**自动继续**（不要求触摸）；
+   ③ 超时挂断失败 → 停在「请手动挂断后继续」，不推进队列。其余按第五节 13 条回归导入向导与辅助功能
 2. 开始 **客户页功能**：搜索、筛选（跟进状态/意愿/标签）、批量删除、导出 CSV；「待办」Tab
 3. 之后：通讯录导入 → 黑名单 → OCR 拍照识别 → 个人版清理 → 合并 master 发 `v0.2.0`
 4. 可选优化：让 feature 分支构建也发到 `dev-latest` 预发布 Release，获得**免登录固定直链**
+5. **系统打开/分享 txt 回归**：文件管理器点 `.txt` → 选「自动拨号」→ 导入向导显示「解析到 N 个号码」；微信/浏览器「分享到本 App」同理；冷启动与热启动各测一次；非号码文本应提示「没有解析到有效号码」
 
 ## 八、提交记录
 
@@ -141,6 +148,23 @@
 | `7f11769` | docs：保存 dev-b30 进度 |
 | `467e9e9` | feat(import)：4 步导入向导（导入/归属/去重/汇总） |
 | `bd41796` | feat(assist)：辅助功能页 + 扬声器/录音/自动挂断 |
+| `c5483f6` / `8efb0b7` | fix(security)：Aikido AutoFix 钉扎第三方 Action SHA（用户手动合并 PR） |
+| `ccb2995` | fix(ci)：工作流权限最小化 + 拆分 publish-release（Deep Review #1） |
+| `89fad67` | fix(native)：手动拨号统计改用真实通话结果（Deep Review #2） |
+| `e1f21df` | fix(security)：network_security_config + allowBackup=false + codeql 钉 SHA（#29803803/#29803805/#29803806） |
+| `74fbf47` | fix(ci)：actions/download-artifact → @v4.1.3（#30613358 GHSA） |
+| `2718079` / `b5b63c0` / `55d2fb2` / `e5b4faf` | build(android)：Gradle 依赖锁定（锁文件 + LENIENT） |
+| `54bf7ba` | ci(build-apk)：仅 workflow_dispatch 触发 |
+| `76f6ea3` / `9b41258` | fix(android)：依赖锁定只覆盖 variant classpath + 用 CI 产物替换锁文件 |
+| `3144b01` | fix(android)：不再信任 exported MainActivity 的外部 Intent |
+| `c124e34` | fix(native)：通知脱敏 + 通话结果按号码匹配 + 挂断失败不推进 + 结果 seq + SIM 单次解析（Deep Review #3~#8） |
+| `c2e9245` | fix(dial)：重复号码按 seq 计数 + 删除号码解绑客户 + 批次启动保护 + 横幅条件（#6/#7/#9/#10） |
+| `a2213cb` | fix(native)：TelecomManager 不可用时返回卡下标 -1 |
+| `75067f4` | fix(android)：外部拉起需真人触摸才恢复倒计时 |
+| `ee88342` | fix(native)：`checkHangupRunnable` 显式类型，修复 Kotlin 递归类型推断（第五轮起 CI 全红） |
+| `2fcc458` | ci(build)：Actions Secret 还原 debug keystore + 拆出依赖图提交 job |
+| `021a501` | ci(sign)：签名指向 `android/app/debug.keystore` + 依赖图只收 variant classpath |
+| `f2b4186` | ci：checkout/setup-java 升 v5、setup-gradle 钉 v5.0.2（node24） |
 
 ## 九、常用命令
 
