@@ -62,6 +62,22 @@
                 <action android:name="android.intent.action.MAIN"/>
                 <category android:name="android.intent.category.LAUNCHER"/>
             </intent-filter>
+            <!-- 功能：点击 txt（纯文本）文件时，可用本 App 打开。
+                 这是一个有意开放的外部文本入口：仅声明 text/plain，
+                 由 OpenFileBridge 校验 scheme + 限制大小后再降级为号码导入，
+                 不参与路由、不执行内容，安全边界见 OpenFileBridge.kt。 -->
+            <intent-filter android:label="@string/app_name">
+                <action android:name="android.intent.action.VIEW" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <data android:scheme="content" />
+                <data android:mimeType="text/plain" />
+            </intent-filter>
+            <!-- 功能：在其它应用里「分享 / 发送」纯文本或 txt 文件到本 App 后直接导入。 -->
+            <intent-filter android:label="@string/app_name">
+                <action android:name="android.intent.action.SEND" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <data android:mimeType="text/plain" />
+            </intent-filter>
         </activity>
         <!-- Don't delete the meta-data below.
              This is used by the Flutter tool to generate GeneratedPluginRegistrant.java -->

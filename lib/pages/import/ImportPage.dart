@@ -29,7 +29,14 @@ const Color _pageBg = Color(0xFFF5F6F8);
 /// 3. 去重（本集合 / 数据库 / 通话记录）
 /// 4. 汇总确认 → 导入结束（保存后才返回拨号主页）
 class ImportPage extends ConsumerStatefulWidget {
-  const ImportPage({super.key});
+  const ImportPage({super.key, this.initialEntries, this.sourceName});
+
+  /// 由「用本 App 打开 / 分享到本 App」预置的号码（可选）。
+  /// 为空时保持原有的「从零开始导入」流程。
+  final List<ImportEntry>? initialEntries;
+
+  /// 来源文件名（可选，仅用于提示）
+  final String? sourceName;
 
   @override
   ConsumerState<ImportPage> createState() => _ImportPageState();
@@ -65,6 +72,12 @@ class _ImportPageState extends ConsumerState<ImportPage> {
   @override
   void initState() {
     super.initState();
+    // 功能：若由「用本 App 打开 / 分享到本 App」进入，先预置已解析的号码，
+    // 用户进来就能看到「解析到 N 个号码」，继续走归属/去重/汇总。
+    final List<ImportEntry>? initial = widget.initialEntries;
+    if (initial != null && initial.isNotEmpty) {
+      _entries.addAll(initial);
+    }
     ImportSettings.load().then((int value) {
       if (mounted) setState(() => _parseType = value);
     });
