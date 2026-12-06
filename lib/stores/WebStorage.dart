@@ -27,10 +27,12 @@ class StorageService {
   Future<void> saveCustomer(Customer customer) async {
     final p = await prefs;
     final List<Customer> customers = await getAllCustomers();
-    
+
     // Simple mock of Isar's autoIncrement
     if (customer.id == 0) {
-      customer.id = customers.isEmpty ? 1 : customers.map((e) => e.id).reduce((a, b) => a > b ? a : b) + 1;
+      customer.id = customers.isEmpty
+          ? 1
+          : customers.map((e) => e.id).reduce((a, b) => a > b ? a : b) + 1;
     }
 
     final index = customers.indexWhere((e) => e.id == customer.id);
@@ -39,8 +41,9 @@ class StorageService {
     } else {
       customers.add(customer);
     }
-    
-    await p.setString('customers', json.encode(customers.map((e) => _toMap(e)).toList()));
+
+    await p.setString(
+        'customers', json.encode(customers.map((e) => _toMap(e)).toList()));
   }
 
   /// 批量保存（导入场景）
@@ -61,9 +64,7 @@ class StorageService {
   /// 按批次查询号码
   Future<List<Customer>> getCustomersByBatch(String batchId) async {
     final List<Customer> all = await getAllCustomers();
-    return all
-        .where((Customer e) => (e.note ?? '').contains(batchId))
-        .toList();
+    return all.where((Customer e) => (e.note ?? '').contains(batchId)).toList();
   }
 
   /// 删除某批次的全部号码
@@ -81,16 +82,18 @@ class StorageService {
     final p = await prefs;
     final List<Customer> customers = await getAllCustomers();
     customers.removeWhere((e) => e.id == id);
-    await p.setString('customers', json.encode(customers.map((e) => _toMap(e)).toList()));
+    await p.setString(
+        'customers', json.encode(customers.map((e) => _toMap(e)).toList()));
   }
 
   Future<List<Customer>> searchCustomers(String query) async {
     final List<Customer> customers = await getAllCustomers();
     final lowerQuery = query.toLowerCase();
-    return customers.where((e) => 
-      e.name.toLowerCase().contains(lowerQuery) || 
-      e.phone.contains(query)
-    ).toList();
+    return customers
+        .where((e) =>
+            e.name.toLowerCase().contains(lowerQuery) ||
+            e.phone.contains(query))
+        .toList();
   }
 
   // Helpers for Web (since we can't use Isar's generated code on Web due to the ID error)

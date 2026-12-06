@@ -49,21 +49,20 @@ class CustomerTile extends StatelessWidget {
 
     return Card(
       elevation: theme.cardTheme.elevation,
-      margin: const EdgeInsets.symmetric(
-          horizontal: 10, vertical: 6),
+      margin: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
       child: ListTile(
         onTap: onTap,
         onLongPress: onLongPress,
         dense: true,
         visualDensity: VisualDensity.compact,
-        contentPadding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+        contentPadding:
+            const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
         title: Row(
           children: [
             // 跟进状态标签：初访蓝 / 意向绿 / 报价红 / 成交橙 / 流失黑
             if (followStatus.isNotEmpty) ...<Widget>[
               Container(
-                padding:
-                    const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+                padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
                 decoration: BoxDecoration(
                   color: AppConstants.followStatusColor(customer.tag),
                   borderRadius: BorderRadius.circular(4),
@@ -118,7 +117,8 @@ class CustomerTile extends StatelessWidget {
             // 电话显示
             Text(
               '${AppConstants.FIELD_PHONE}${customer.phone}',
-              style: TextStyle(color: colorScheme.onSurface.withValues(alpha: 0.7)),
+              style: TextStyle(
+                  color: colorScheme.onSurface.withValues(alpha: 0.7)),
             ),
             if (visibleTags.isNotEmpty) ...<Widget>[
               const SizedBox(height: 6),

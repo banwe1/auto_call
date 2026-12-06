@@ -8,7 +8,8 @@ final batchServiceProvider = Provider<BatchService>((Ref ref) {
 
 /// 批次列表状态
 class BatchController extends StateNotifier<AsyncValue<List<DialBatch>>> {
-  BatchController(this._service) : super(const AsyncValue<List<DialBatch>>.loading()) {
+  BatchController(this._service)
+      : super(const AsyncValue<List<DialBatch>>.loading()) {
     refresh();
   }
 

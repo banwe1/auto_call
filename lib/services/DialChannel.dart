@@ -154,8 +154,7 @@ class DialStatusEvent {
 class DialChannel {
   static const MethodChannel _method = MethodChannel('auto_call/dial');
   static const EventChannel _events = EventChannel('auto_call/call_state');
-  static const EventChannel _dialStatus =
-      EventChannel('auto_call/dial_status');
+  static const EventChannel _dialStatus = EventChannel('auto_call/dial_status');
 
   static Future<bool> hasPermissions() async {
     try {
@@ -199,7 +198,8 @@ class DialChannel {
   /// 无障碍服务是否已开启（系统设置里）
   static Future<bool> isAccessibilityEnabled() async {
     try {
-      return await _method.invokeMethod<bool>('isAccessibilityEnabled') ?? false;
+      return await _method.invokeMethod<bool>('isAccessibilityEnabled') ??
+          false;
     } catch (_) {
       return false;
     }
@@ -208,7 +208,8 @@ class DialChannel {
   /// 无障碍服务是否已连接（真正可用）
   static Future<bool> isAccessibilityConnected() async {
     try {
-      return await _method.invokeMethod<bool>('isAccessibilityConnected') ?? false;
+      return await _method.invokeMethod<bool>('isAccessibilityConnected') ??
+          false;
     } catch (_) {
       return false;
     }
@@ -234,7 +235,8 @@ class DialChannel {
 
   static Stream<CallStateEvent> callState() {
     return _events.receiveBroadcastStream().map(
-          (dynamic event) => CallStateEvent.fromMap(event as Map<dynamic, dynamic>),
+          (dynamic event) =>
+              CallStateEvent.fromMap(event as Map<dynamic, dynamic>),
         );
   }
 
@@ -300,7 +302,8 @@ class DialChannel {
   }
 
   static Future<void> setDialSettings(Map<String, dynamic> values) async {
-    await _method.invokeMethod<Map<dynamic, dynamic>>('setDialSettings', values);
+    await _method.invokeMethod<Map<dynamic, dynamic>>(
+        'setDialSettings', values);
   }
 
   // ---------- 辅助功能设置 ----------

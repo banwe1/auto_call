@@ -283,9 +283,8 @@ class _BatchDetailPageState extends ConsumerState<BatchDetailPage> {
   }
 
   Widget _buildEmpty() {
-    final String text = _segment == _Segment.pending
-        ? '没有未拨打的号码'
-        : '没有符合条件的已拨打号码';
+    final String text =
+        _segment == _Segment.pending ? '没有未拨打的号码' : '没有符合条件的已拨打号码';
     return Center(
       child: Text(text, style: const TextStyle(color: _textSub)),
     );
@@ -432,8 +431,7 @@ class _BatchDetailPageState extends ConsumerState<BatchDetailPage> {
             _bottomEntry(Icons.flight_takeoff, '辅助', onTap: () {
               Navigator.of(context).push(
                 MaterialPageRoute<void>(
-                  builder: (BuildContext context) =>
-                      const AssistSettingsPage(),
+                  builder: (BuildContext context) => const AssistSettingsPage(),
                 ),
               );
             }),

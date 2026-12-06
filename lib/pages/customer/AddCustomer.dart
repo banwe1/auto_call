@@ -39,6 +39,7 @@ class _AddCustomerPageState extends ConsumerState<AddCustomerPage> {
   String _sex = AppConstants.SEX_UNKNOWN;
   int _intentionStars = 1;
   String? _backupPhone;
+
   /// 客户已选标签
   final List<String> _tags = <String>[];
 
@@ -122,9 +123,8 @@ class _AddCustomerPageState extends ConsumerState<AddCustomerPage> {
 
     // 保留 note 里已有的键（批次归属、拨号状态、情况标记等），只更新客户资料
     final existing = widget.initialCustomer;
-    final Map<String, dynamic> extra = existing == null
-        ? <String, dynamic>{}
-        : NumberMeta.raw(existing);
+    final Map<String, dynamic> extra =
+        existing == null ? <String, dynamic>{} : NumberMeta.raw(existing);
     extra['backupPhone'] = _backupPhone;
     extra['remark'] = remark.isEmpty ? null : remark;
     extra['tags'] = _tags.isEmpty ? null : List<String>.from(_tags);

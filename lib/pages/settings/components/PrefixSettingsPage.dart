@@ -76,7 +76,8 @@ class _PrefixSettingsPageState extends State<PrefixSettingsPage> {
             ),
             TextButton(
               onPressed: () => Navigator.of(ctx).pop(controller.text.trim()),
-              child: const Text('确定', style: TextStyle(color: Color(0xFF3D7CF6))),
+              child:
+                  const Text('确定', style: TextStyle(color: Color(0xFF3D7CF6))),
             ),
           ],
         );
@@ -185,7 +186,8 @@ class _PrefixSettingsPageState extends State<PrefixSettingsPage> {
               child: const Row(
                 mainAxisAlignment: MainAxisAlignment.center,
                 children: <Widget>[
-                  Icon(Icons.add_circle_outline, size: 18, color: Color(0xFF666666)),
+                  Icon(Icons.add_circle_outline,
+                      size: 18, color: Color(0xFF666666)),
                   SizedBox(width: 6),
                   Text(
                     '添加前缀',

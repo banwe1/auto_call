@@ -43,9 +43,9 @@ class AssistSettings {
           (map['unansweredSec'] as num?)?.toInt() ?? fallback.unansweredSec,
       hangupAnswered:
           (map['hangupAnswered'] as bool?) ?? fallback.hangupAnswered,
-      answeredSec: (map['answeredSec'] as num?)?.toInt() ?? fallback.answeredSec,
-      callStateSync:
-          (map['callStateSync'] as bool?) ?? fallback.callStateSync,
+      answeredSec:
+          (map['answeredSec'] as num?)?.toInt() ?? fallback.answeredSec,
+      callStateSync: (map['callStateSync'] as bool?) ?? fallback.callStateSync,
     );
   }
 

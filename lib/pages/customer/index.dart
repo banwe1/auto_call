@@ -212,8 +212,7 @@ class CustomerPage extends ConsumerWidget {
               TextButton.icon(
                 onPressed: () {
                   final bool next = !ref.read(customerFilterVisibleProvider);
-                  ref.read(customerFilterVisibleProvider.notifier).state =
-                      next;
+                  ref.read(customerFilterVisibleProvider.notifier).state = next;
                 },
                 icon: const Icon(Icons.filter_list, size: 18),
                 label: Text(activeFilterCount == 0
@@ -417,8 +416,8 @@ class CustomerPage extends ConsumerWidget {
     final DateTimeRange? range = ref.watch(customerTimeRangeProvider);
 
     // 标签候选：标签库（预设 + 标签管理页维护的自定义标签）
-    final List<String> tagOptions = ref.watch(tagLibraryProvider).valueOrNull ??
-        AppConstants.PRESET_TAGS;
+    final List<String> tagOptions =
+        ref.watch(tagLibraryProvider).valueOrNull ?? AppConstants.PRESET_TAGS;
 
     const List<String> timeLabels = <String>[
       '全部',

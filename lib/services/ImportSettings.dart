@@ -22,8 +22,7 @@ class ImportSettings {
     await prefs.setInt(_key, value);
   }
 
-  static String label(int value) =>
-      value == modeMobile11 ? '仅限11位手机号' : '没有限制';
+  static String label(int value) => value == modeMobile11 ? '仅限11位手机号' : '没有限制';
 
   /// 是否允许固话（喂给 ImportService 的 allowLandline）
   static bool allowLandline(int value) => value == modeUnlimited;

@@ -124,7 +124,8 @@ class DialPage extends ConsumerWidget {
       child: Column(
         mainAxisAlignment: MainAxisAlignment.center,
         children: <Widget>[
-          Icon(Icons.inbox, size: 72, color: Colors.grey.withValues(alpha: 0.4)),
+          Icon(Icons.inbox,
+              size: 72, color: Colors.grey.withValues(alpha: 0.4)),
           const SizedBox(height: 12),
           const Text('还没有导入号码', style: TextStyle(color: _textSub)),
           const SizedBox(height: 16),
@@ -193,8 +194,8 @@ class DialPage extends ConsumerWidget {
                         if (batch.pinned)
                           const Padding(
                             padding: EdgeInsets.only(left: 6),
-                            child: Icon(Icons.push_pin,
-                                size: 16, color: _accent),
+                            child:
+                                Icon(Icons.push_pin, size: 16, color: _accent),
                           ),
                         const Spacer(),
                         Text(
@@ -211,7 +212,8 @@ class DialPage extends ConsumerWidget {
                         const SizedBox(width: 4),
                         Text(
                           '接通量：${batch.connected}',
-                          style: const TextStyle(fontSize: 14, color: _textMain),
+                          style:
+                              const TextStyle(fontSize: 14, color: _textMain),
                         ),
                         const SizedBox(width: 18),
                         const Icon(Icons.chat_bubble_outline,
@@ -219,7 +221,8 @@ class DialPage extends ConsumerWidget {
                         const SizedBox(width: 4),
                         Text(
                           '客户量：${batch.customer}',
-                          style: const TextStyle(fontSize: 14, color: _textMain),
+                          style:
+                              const TextStyle(fontSize: 14, color: _textMain),
                         ),
                       ],
                     ),
@@ -302,7 +305,9 @@ class DialPage extends ConsumerWidget {
       ),
     );
     if (confirmed != true) return;
-    await ref.read(customerListProvider.notifier).deleteBatchCustomers(batch.id);
+    await ref
+        .read(customerListProvider.notifier)
+        .deleteBatchCustomers(batch.id);
     await ref.read(batchProvider.notifier).delete(batch.id);
     if (context.mounted) {
       CommonToast.show('已删除批次「${batch.name}」', context: context);

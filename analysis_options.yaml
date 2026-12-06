@@ -4,6 +4,10 @@ analyzer:
     - android/**
     - ios/**
     - web/**
+  errors:
+    # Flutter 3.50 起 package:flutter/material.dart 等被标记弃用并指向 material_ui，
+    # 全量迁移属独立专项（需回归测试），此处先忽略该提示以免阻塞门禁。
+    deprecated_member_use: ignore
 include: package:flutter_lints/flutter.yaml
 
 linter:

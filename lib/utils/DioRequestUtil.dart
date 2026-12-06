@@ -32,13 +32,15 @@ class DioRequestUtil {
       },
       onResponse: (response, handler) {
         if (kDebugMode) {
-          print('RESPONSE[${response.statusCode}] => PATH: ${response.requestOptions.path}');
+          print(
+              'RESPONSE[${response.statusCode}] => PATH: ${response.requestOptions.path}');
         }
         return handler.next(response);
       },
       onError: (DioException e, handler) {
         if (kDebugMode) {
-          print('ERROR[${e.response?.statusCode}] => PATH: ${e.requestOptions.path}');
+          print(
+              'ERROR[${e.response?.statusCode}] => PATH: ${e.requestOptions.path}');
         }
         // Handle global error here
         String errorMessage = _handleDioError(e);
@@ -58,13 +60,20 @@ class DioRequestUtil {
       case DioExceptionType.badResponse:
         int? statusCode = error.response?.statusCode;
         switch (statusCode) {
-          case 400: return '错误请求';
-          case 401: return '未授权，请登录';
-          case 403: return '拒绝访问';
-          case 404: return '请求错误,未找到该资源';
-          case 500: return '服务器内部错误';
-          case 503: return '服务不可用';
-          default: return '网络响应错误($statusCode)';
+          case 400:
+            return '错误请求';
+          case 401:
+            return '未授权，请登录';
+          case 403:
+            return '拒绝访问';
+          case 404:
+            return '请求错误,未找到该资源';
+          case 500:
+            return '服务器内部错误';
+          case 503:
+            return '服务不可用';
+          default:
+            return '网络响应错误($statusCode)';
         }
       case DioExceptionType.cancel:
         return '请求已取消';
@@ -76,19 +85,26 @@ class DioRequestUtil {
   }
 
   // Generic Request methods
-  Future<Response<T>> get<T>(String path, {Map<String, dynamic>? queryParameters, Options? options}) {
+  Future<Response<T>> get<T>(String path,
+      {Map<String, dynamic>? queryParameters, Options? options}) {
     return dio.get<T>(path, queryParameters: queryParameters, options: options);
   }
 
-  Future<Response<T>> post<T>(String path, {dynamic data, Map<String, dynamic>? queryParameters, Options? options}) {
-    return dio.post<T>(path, data: data, queryParameters: queryParameters, options: options);
+  Future<Response<T>> post<T>(String path,
+      {dynamic data, Map<String, dynamic>? queryParameters, Options? options}) {
+    return dio.post<T>(path,
+        data: data, queryParameters: queryParameters, options: options);
   }
 
-  Future<Response<T>> put<T>(String path, {dynamic data, Map<String, dynamic>? queryParameters, Options? options}) {
-    return dio.put<T>(path, data: data, queryParameters: queryParameters, options: options);
+  Future<Response<T>> put<T>(String path,
+      {dynamic data, Map<String, dynamic>? queryParameters, Options? options}) {
+    return dio.put<T>(path,
+        data: data, queryParameters: queryParameters, options: options);
   }
 
-  Future<Response<T>> delete<T>(String path, {dynamic data, Map<String, dynamic>? queryParameters, Options? options}) {
-    return dio.delete<T>(path, data: data, queryParameters: queryParameters, options: options);
+  Future<Response<T>> delete<T>(String path,
+      {dynamic data, Map<String, dynamic>? queryParameters, Options? options}) {
+    return dio.delete<T>(path,
+        data: data, queryParameters: queryParameters, options: options);
   }
 }

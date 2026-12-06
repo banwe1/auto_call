@@ -15,7 +15,6 @@ const Color _accent = Color(0xFF3D7CF6);
 const Color _blueDeep = Color(0xFF2C4A9A);
 const Color _blueSoft = Color(0xFF4A62A8);
 const Color _textMain = Color(0xFF333333);
-const Color _textSub = Color(0xFF999999);
 const Color _pageBg = Color(0xFFF5F6F8);
 const Color _green = Color(0xFF23B26D);
 const Color _red = Color(0xFFE23B2E);
@@ -131,9 +130,8 @@ class _DialRunPageState extends ConsumerState<DialRunPage> {
       'reminder',
     }.contains(runtime.phase);
     final int rawIndex = afterCurrent ? runtime.index : runtime.index + 1;
-    final int displayIndex = runtime.total == 0
-        ? 0
-        : rawIndex.clamp(1, runtime.total).toInt();
+    final int displayIndex =
+        runtime.total == 0 ? 0 : rawIndex.clamp(1, runtime.total).toInt();
 
     final DialResult? last = runtime.lastResult;
     String stateText = '待拨打';
@@ -321,9 +319,7 @@ class _DialRunPageState extends ConsumerState<DialRunPage> {
     if (current == null) return;
     if (NumberMeta.markOf(current) == mark) return;
     NumberMeta.setMark(current, mark);
-    await ref
-        .read(storageServiceProvider)
-        .updateCustomers(<Customer>[current]);
+    await ref.read(storageServiceProvider).updateCustomers(<Customer>[current]);
     if (mark == NumberMeta.markCustomer) {
       await ref
           .read(batchProvider.notifier)
@@ -447,12 +443,12 @@ class _DialRunPageState extends ConsumerState<DialRunPage> {
           const Spacer(),
           GestureDetector(
             onTap: () => ref.read(dialEngineProvider.notifier).pause(),
-            child: Column(
+            child: const Column(
               mainAxisSize: MainAxisSize.min,
               children: <Widget>[
-                const Icon(Icons.pause, size: 22, color: _accent),
-                const SizedBox(height: 2),
-                const Text('暂停', style: TextStyle(fontSize: 12, color: _accent)),
+                Icon(Icons.pause, size: 22, color: _accent),
+                SizedBox(height: 2),
+                Text('暂停', style: TextStyle(fontSize: 12, color: _accent)),
               ],
             ),
           ),

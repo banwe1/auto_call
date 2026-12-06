@@ -19,7 +19,8 @@ class GridItem extends StatelessWidget {
       onTap: onTap ??
           () {
             // 默认未实现提示
-            CommonToast.show('$label ${AppConstants.MSG_NOT_IMPLEMENTED}', context: context);
+            CommonToast.show('$label ${AppConstants.MSG_NOT_IMPLEMENTED}',
+                context: context);
           },
       child: Column(
         mainAxisAlignment: MainAxisAlignment.center,

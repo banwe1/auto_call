@@ -49,7 +49,8 @@ class AutoDialBanner extends ConsumerWidget {
                   '正在拨号 $displayIndex/${runtime.total}',
                   maxLines: 1,
                   overflow: TextOverflow.ellipsis,
-                  style: const TextStyle(fontSize: 13, color: Color(0xFF333333)),
+                  style:
+                      const TextStyle(fontSize: 13, color: Color(0xFF333333)),
                 ),
               ),
               Text(

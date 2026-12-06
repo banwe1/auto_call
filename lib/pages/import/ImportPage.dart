@@ -92,9 +92,8 @@ class _ImportPageState extends ConsumerState<ImportPage> {
 
   bool get _allowLandline => ImportSettings.allowLandline(_parseType);
 
-  String get _batchName => _newTask
-      ? _titleController.text.trim()
-      : (_selectedBatch?.name ?? '');
+  String get _batchName =>
+      _newTask ? _titleController.text.trim() : (_selectedBatch?.name ?? '');
 
   // ---------------- 退出确认 ----------------
 
@@ -268,8 +267,7 @@ class _ImportPageState extends ConsumerState<ImportPage> {
                   children: <Widget>[
                     Icon(Icons.delete_outline, size: 22, color: _textSub),
                     SizedBox(height: 2),
-                    Text('清空',
-                        style: TextStyle(fontSize: 11, color: _textSub)),
+                    Text('清空', style: TextStyle(fontSize: 11, color: _textSub)),
                   ],
                 ),
               ),
@@ -712,8 +710,7 @@ class _ImportPageState extends ConsumerState<ImportPage> {
     if (_dedupeDb && result.isNotEmpty) {
       final List<Customer> all =
           await ref.read(storageServiceProvider).getAllCustomers();
-      final Set<String> existing =
-          all.map((Customer c) => c.phone).toSet();
+      final Set<String> existing = all.map((Customer c) => c.phone).toSet();
       final List<ImportEntry> kept = <ImportEntry>[];
       for (final ImportEntry entry in result) {
         if (existing.contains(entry.phone)) {
@@ -821,9 +818,7 @@ class _ImportPageState extends ConsumerState<ImportPage> {
         customers.add(customer);
       }
 
-      await ref
-          .read(customerListProvider.notifier)
-          .importCustomers(customers);
+      await ref.read(customerListProvider.notifier).importCustomers(customers);
       await ref.read(batchProvider.notifier).refresh();
 
       if (!mounted) return;

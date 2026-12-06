@@ -74,7 +74,8 @@ class _DailyReportPageState extends ConsumerState<DailyReportPage> {
                 setState(() => _tab = i);
               },
               child: Container(
-                padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 7),
+                padding:
+                    const EdgeInsets.symmetric(horizontal: 18, vertical: 7),
                 decoration: BoxDecoration(
                   color: _tab == i ? _accent : const Color(0xFFF2F3F5),
                   borderRadius: BorderRadius.circular(16),
@@ -128,9 +129,7 @@ class _DailyReportPageState extends ConsumerState<DailyReportPage> {
           );
         }
         return ListView(
-          children: stats.days
-              .map((DayStat day) => _buildCard(day))
-              .toList(),
+          children: stats.days.map((DayStat day) => _buildCard(day)).toList(),
         );
     }
   }
@@ -350,8 +349,7 @@ class _DailyReportPageState extends ConsumerState<DailyReportPage> {
                       CommonToast.show('结束时间不能早于开始时间', context: ctx2);
                       return;
                     }
-                    Navigator.of(ctx2)
-                        .pop(DateTimeRange(start: s, end: e));
+                    Navigator.of(ctx2).pop(DateTimeRange(start: s, end: e));
                   },
                   child: const Text('确定', style: TextStyle(color: _accent)),
                 ),

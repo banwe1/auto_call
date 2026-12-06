@@ -42,11 +42,10 @@ class ProfilePage extends ConsumerWidget {
                   '头像',
                   trailing: CircleAvatar(
                     radius: 18,
-                    backgroundImage: user.avatar != null 
-                        ? NetworkImage(user.avatar!) 
-                        : null,
-                    child: user.avatar == null 
-                        ? const Icon(Icons.person, size: 24, color: Colors.grey) 
+                    backgroundImage:
+                        user.avatar != null ? NetworkImage(user.avatar!) : null,
+                    child: user.avatar == null
+                        ? const Icon(Icons.person, size: 24, color: Colors.grey)
                         : null,
                   ),
                   onTap: () {
@@ -78,7 +77,8 @@ class ProfilePage extends ConsumerWidget {
                 ),
                 _buildInfoRow(
                   '会员有效期',
-                  value: user.membershipExpiry ?? AppConstants.LABEL_MEMBER_EXPIRED,
+                  value: user.membershipExpiry ??
+                      AppConstants.LABEL_MEMBER_EXPIRED,
                   showArrow: false,
                 ),
               ],
@@ -110,8 +110,10 @@ class ProfilePage extends ConsumerWidget {
                 ),
                 const SizedBox(height: 16),
                 TextButton(
-                  onPressed: () => CommonToast.show('注销账号流程开发中', context: context),
-                  child: const Text('注销账号', style: TextStyle(color: Colors.grey, fontSize: 14)),
+                  onPressed: () =>
+                      CommonToast.show('注销账号流程开发中', context: context),
+                  child: const Text('注销账号',
+                      style: TextStyle(color: Colors.grey, fontSize: 14)),
                 ),
               ],
             ),
@@ -121,7 +123,8 @@ class ProfilePage extends ConsumerWidget {
     );
   }
 
-  Widget _buildInfoRow(String label, {
+  Widget _buildInfoRow(
+    String label, {
     String? value,
     Widget? trailing,
     VoidCallback? onTap,
@@ -137,15 +140,18 @@ class ProfilePage extends ConsumerWidget {
         ),
         child: Row(
           children: [
-            Text(label, style: const TextStyle(fontSize: 15, color: Colors.black87)),
+            Text(label,
+                style: const TextStyle(fontSize: 15, color: Colors.black87)),
             const Spacer(),
             if (value != null)
-              Text(value, style: const TextStyle(fontSize: 14, color: Colors.grey)),
+              Text(value,
+                  style: const TextStyle(fontSize: 14, color: Colors.grey)),
             if (trailing != null) trailing,
             if (showArrow)
               const Padding(
                 padding: EdgeInsets.only(left: 8),
-                child: Icon(Icons.arrow_forward_ios, size: 14, color: Colors.grey),
+                child:
+                    Icon(Icons.arrow_forward_ios, size: 14, color: Colors.grey),
               ),
           ],
         ),

@@ -35,8 +35,8 @@ class IncomingFileChannel {
   /// 冷启动：拉取原生已暂存的文件（取到后原生会清空，避免重复导入）
   static Future<IncomingFile?> getPendingOpenFile() async {
     try {
-      final Map<dynamic, dynamic>? map =
-          await _channel.invokeMapMethod<dynamic, dynamic>('getPendingOpenFile');
+      final Map<dynamic, dynamic>? map = await _channel
+          .invokeMapMethod<dynamic, dynamic>('getPendingOpenFile');
       return _parse(map);
     } catch (_) {
       return null;

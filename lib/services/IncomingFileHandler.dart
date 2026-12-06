@@ -53,7 +53,8 @@ Future<void> handleIncomingFile(IncomingFile file) async {
 }
 
 /// 导航器在冷启动首帧前可能尚未挂载，等一帧再推入导入向导。
-void _openImport(List<ImportEntry> entries, String sourceName, {int attempt = 0}) {
+void _openImport(List<ImportEntry> entries, String sourceName,
+    {int attempt = 0}) {
   WidgetsBinding.instance.addPostFrameCallback((_) {
     final NavigatorState? nav = appNavigatorKey.currentState;
     if (nav == null) {

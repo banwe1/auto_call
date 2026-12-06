@@ -7,8 +7,7 @@ import '../../services/ImportService.dart';
 const Color _accent = Color(0xFF3D7CF6);
 const Color _textSub = Color(0xFF999999);
 
-const String _hintText =
-    '支持一次导入多个电话号码，每行只能输入一个电话号码，格式错误将无法导入成功。\n\n'
+const String _hintText = '支持一次导入多个电话号码，每行只能输入一个电话号码，格式错误将无法导入成功。\n\n'
     '例如：\n'
     '13111111111\n'
     '13111111112\n'

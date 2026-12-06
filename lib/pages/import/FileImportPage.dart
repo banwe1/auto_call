@@ -40,8 +40,7 @@ class _FileImportPageState extends State<FileImportPage> {
       final String name = file.name.toLowerCase();
       if (name.endsWith('.xls') || name.endsWith('.xlsx')) {
         if (mounted) {
-          CommonToast.show('暂不支持表格文件，请另存为 txt / csv 后再导入',
-              context: context);
+          CommonToast.show('暂不支持表格文件，请另存为 txt / csv 后再导入', context: context);
         }
         return;
       }
@@ -207,7 +206,6 @@ class _FileImportPageState extends State<FileImportPage> {
       style: TextStyle(fontSize: 15, height: 1.6, color: color),
     );
   }
-
 }
 
 /// 表格示意（第一行标题用红框标出）

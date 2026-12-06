@@ -79,8 +79,7 @@ class _AssistSettingsPageState extends ConsumerState<AssistSettingsPage> {
                 _switchRow(
                   '未接通自动挂断',
                   _settings.hangupUnanswered,
-                  (bool v) =>
-                      _save(<String, dynamic>{'hangupUnanswered': v}),
+                  (bool v) => _save(<String, dynamic>{'hangupUnanswered': v}),
                 ),
                 if (_settings.hangupUnanswered) ...<Widget>[
                   const SizedBox(height: 1),

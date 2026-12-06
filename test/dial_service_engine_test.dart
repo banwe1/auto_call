@@ -84,7 +84,8 @@ void main() {
         connected: false,
         durationSec: 0,
       );
-      expect(shouldApplyDialResult(legacy, lastSeq: 0, lastPhone: null), isTrue);
+      expect(
+          shouldApplyDialResult(legacy, lastSeq: 0, lastPhone: null), isTrue);
       expect(
         shouldApplyDialResult(legacy, lastSeq: 0, lastPhone: legacy.phone),
         isFalse,

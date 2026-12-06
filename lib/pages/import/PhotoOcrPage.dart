@@ -5,7 +5,6 @@ import '../../components/CustomAppBar.dart';
 
 const Color _accent = Color(0xFF3D7CF6);
 const Color _textMain = Color(0xFF333333);
-const Color _textSub = Color(0xFF999999);
 
 /// 拍照识别（占位：OCR 暂未实现，页面与图标保留）
 class PhotoOcrPage extends StatelessWidget {
@@ -77,7 +76,8 @@ class PhotoOcrPage extends StatelessWidget {
                       borderRadius: BorderRadius.circular(4),
                     ),
                   ),
-                  onPressed: () => CommonToast.show('拍照识别暂未实现', context: context),
+                  onPressed: () =>
+                      CommonToast.show('拍照识别暂未实现', context: context),
                   child: const Text('导入', style: TextStyle(fontSize: 18)),
                 ),
               ),

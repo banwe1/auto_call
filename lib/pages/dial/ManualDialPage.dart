@@ -309,8 +309,7 @@ class _ManualDialPageState extends ConsumerState<ManualDialPage> {
           for (final List<String> row in rows)
             Row(
               children: <Widget>[
-                for (final String key in row)
-                  Expanded(child: _buildKey(key)),
+                for (final String key in row) Expanded(child: _buildKey(key)),
               ],
             ),
         ],

@@ -40,7 +40,7 @@ class CustomerDetailPage extends ConsumerStatefulWidget {
 }
 
 class _CustomerDetailPageState extends ConsumerState<CustomerDetailPage> {
-  late Customer _customer = widget.customer;
+  late final Customer _customer = widget.customer;
   late final TextEditingController _remarkController =
       TextEditingController(text: NumberMeta.remarkOf(widget.customer) ?? '');
   bool _changed = false;
@@ -236,7 +236,8 @@ class _CustomerDetailPageState extends ConsumerState<CustomerDetailPage> {
                       ),
                     ),
                     onSubmitted: _saveRemark,
-                    onEditingComplete: () => _saveRemark(_remarkController.text),
+                    onEditingComplete: () =>
+                        _saveRemark(_remarkController.text),
                   ),
                 ),
               ],
@@ -309,9 +310,8 @@ class _CustomerDetailPageState extends ConsumerState<CustomerDetailPage> {
 
   Widget _buildLastCallCard() {
     final DateTime? at = NumberMeta.dialedAtOf(_customer);
-    final String timeText = at == null
-        ? '—'
-        : DateFormat('yyyy年MM月dd日 HH:mm:ss').format(at);
+    final String timeText =
+        at == null ? '—' : DateFormat('yyyy年MM月dd日 HH:mm:ss').format(at);
     return Container(
       width: double.infinity,
       color: Colors.white,
@@ -392,9 +392,9 @@ class _CustomerDetailPageState extends ConsumerState<CustomerDetailPage> {
         // 任务内未拨打号码：走自动拨号服务（会回写拨打结果）
         // 安全修复（Aikido Deep Review #9，medium）：批次运行中不允许被单客户拨号覆盖
         final bool started = await ref.read(dialEngineProvider.notifier).start(
-              batch: widget.batch,
-              phones: <String>[_customer.phone],
-            );
+          batch: widget.batch,
+          phones: <String>[_customer.phone],
+        );
         if (!started) {
           if (mounted) {
             CommonToast.show('当前有拨号任务进行中，请先停止', context: context);
@@ -405,8 +405,7 @@ class _CustomerDetailPageState extends ConsumerState<CustomerDetailPage> {
         if (!mounted) return;
         await Navigator.of(context).push(
           MaterialPageRoute<void>(
-            builder: (BuildContext context) =>
-                DialRunPage(batch: widget.batch),
+            builder: (BuildContext context) => DialRunPage(batch: widget.batch),
           ),
         );
         if (mounted) Navigator.of(context).pop(true);

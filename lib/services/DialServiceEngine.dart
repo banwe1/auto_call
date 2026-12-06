@@ -132,8 +132,9 @@ class DialServiceEngine extends StateNotifier<DialRuntime> {
   /// 载入批次号码，用于拨号结束后回写「已拨打 / 是否接通 / 时长 / 时间」
   Future<void> _loadBatchCustomers(String batchId) async {
     try {
-      final List<Customer> list =
-          await _ref.read(customerListProvider.notifier).customersOfBatch(batchId);
+      final List<Customer> list = await _ref
+          .read(customerListProvider.notifier)
+          .customersOfBatch(batchId);
       _batchCustomers
         ..clear()
         ..addEntries(
