@@ -56,3 +56,12 @@ app.*.map.json
 /devtools_options.yaml
 # Widget Preview related
 .widget_preview/
+
+# 个人记录 / 内部文档 / AI 工具配置（2026-12-07 起不入库，仅保留在本地）
+# 说明：这些是本地工作记忆与过程记录，不随仓库公开；历史提交中的旧版本不受影响
+.serena/
+docs/
+.clinerules/
+# 备份文件一律不入库
+*.bak
+*.bak-*
