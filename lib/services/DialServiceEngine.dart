@@ -211,15 +211,29 @@ class DialServiceEngine extends StateNotifier<DialRuntime> {
       if (_batchCustomers.isEmpty) await _loadBatchCustomers(batchId);
       final Customer? customer = _batchCustomers[result.phone];
       if (customer == null) return;
+      final storage = _ref.read(storageServiceProvider);
+      final DateTime dialedAt = DateTime.now();
       NumberMeta.recordDialResult(
         customer,
         connected: result.connected,
         durationSec: result.durationSec,
-        dialedAt: DateTime.now(),
+        dialedAt: dialedAt,
       );
-      await _ref
-          .read(storageServiceProvider)
-          .updateCustomers(<Customer>[customer]);
+      await storage.updateCustomers(<Customer>[customer]);
+
+      // 批量任务生成的电话1/电话2号码记录，通过 profileId 回写原客户：
+      // 客户列表/资料页的联络时间、上次通话、拨号次数取两个号码中最近一次。
+      final int? profileId = int.tryParse(NumberMeta.profileIdOf(customer));
+      if (profileId == null) return;
+      final Customer? profile = await storage.getCustomerById(profileId);
+      if (profile == null) return;
+      NumberMeta.recordDialResult(
+        profile,
+        connected: result.connected,
+        durationSec: result.durationSec,
+        dialedAt: dialedAt,
+      );
+      await storage.updateCustomers(<Customer>[profile]);
     } catch (_) {
       // 回写失败不影响拨号流程
     }

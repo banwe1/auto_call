@@ -59,6 +59,12 @@ class BatchController extends StateNotifier<AsyncValue<List<DialBatch>>> {
     );
     await refresh();
   }
+
+  /// 批量加入号码后同步任务总数
+  Future<void> setTotal(String id, int total) async {
+    await _service.setTotal(id, total);
+    await refresh();
+  }
 }
 
 final batchProvider =

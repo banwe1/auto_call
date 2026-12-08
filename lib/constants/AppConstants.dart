@@ -155,15 +155,31 @@ class AppConstants {
   static const String LABEL_CONTACT_TIME = '联络时间';
   static const String LABEL_INTERVAL_DAYS = '间隔（天）';
   static const String LABEL_NEXT_CONTACT = '下次联络';
-  static const String LABEL_LAST_CALL = '上次通话时间';
+  static const String LABEL_LAST_CALL = '上次通话';
   static const String LABEL_LAST_RECORD = '最后一条跟进记录';
   static const String LABEL_FOLLOW_RECORDS = '跟进记录';
+  static const String LABEL_PHONE1_RECORDS = '电话1跟进记录';
+  static const String LABEL_PHONE2_RECORDS = '电话2跟进记录';
+  static const String LABEL_REMARK = '备注';
   static const String LABEL_ADD_RECORD = '添加记录';
   static const String HINT_RECORD_INPUT = '请输入跟进内容';
   static const String MSG_DELETE_RECORD_CONFIRM = '删除该项目吗？';
+  static const String MSG_PHONE2_NOT_FILLED = '未填写电话2';
   static const int DEFAULT_INTERVAL_DAYS = 30;
   static const int MAX_INTERVAL_DAYS = 3650;
   static const String LABEL_DAYS_SUFFIX = '天';
+
+  /// 客户列表批量加入自动拨号任务
+  static const String LABEL_BATCH_SELECT = '批量选择';
+  static const String LABEL_SELECT_ALL_CURRENT = '全选当前';
+  static const String LABEL_ADD_TO_DIAL_TASK = '加入自动拨号任务';
+  static const String LABEL_INCLUDE_PHONE2 = '同时加入电话2（如有）';
+  static const String LABEL_SELECTED_COUNT = '已选';
+  static const String MSG_SELECT_CUSTOMER_FIRST = '请先选择客户';
+  static const String MSG_NO_PHONE_TO_ADD = '没有可加入的号码';
+  static const String LABEL_NEW_TASK = '新建任务';
+  static const String LABEL_EXISTING_TASK = '加入已有任务';
+  static const String LABEL_TASK_NAME = '任务名称';
 
   /// 客户资料字段
   static const String LABEL_PLOT = '楼盘';

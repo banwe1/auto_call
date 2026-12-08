@@ -34,6 +34,7 @@ class CustomerDraft {
     this.remark,
     this.contactAt,
     this.records = const <CustomerDraftRecord>[],
+    this.records2 = const <CustomerDraftRecord>[],
   });
 
   final String phone;
@@ -53,6 +54,9 @@ class CustomerDraft {
   /// 为空时用导入时间
   final DateTime? contactAt;
   final List<CustomerDraftRecord> records;
+
+  /// 电话2 的跟进记录（旧 13 列表格没有此列，按空处理）
+  final List<CustomerDraftRecord> records2;
 }
 
 /// xlsx 解析结果
@@ -114,6 +118,7 @@ class CustomerXlsxService {
     '备注',
     '跟进记录',
     '客户类型',
+    '电话2跟进记录',
   ];
 
   static final DateFormat _dateFormat = DateFormat('yyyy/M/d H:mm:ss');
@@ -192,6 +197,9 @@ class CustomerXlsxService {
     final String records = NumberMeta.recordsOf(customer)
         .map((FollowRecord e) => '${_dateFormat.format(e.at)}：${e.text}')
         .join('\n');
+    final String records2 = NumberMeta.recordsOf(customer, phoneSlot: 2)
+        .map((FollowRecord e) => '${_dateFormat.format(e.at)}：${e.text}')
+        .join('\n');
 
     sheet.appendRow(<CellValue?>[
       DateTimeCellValue.fromDateTime(contactAt),
@@ -207,6 +215,7 @@ class CustomerXlsxService {
       TextCellValue(NumberMeta.remarkOf(customer) ?? ''),
       TextCellValue(records),
       TextCellValue(NumberMeta.typeOf(customer)),
+      TextCellValue(records2),
     ]);
 
     // A 联络时间 / C 下次联络（=A+B 公式）都显示为 yyyy/m/d h:mm:ss
@@ -366,6 +375,9 @@ class CustomerXlsxService {
       case '跟进':
       case '记录':
         return 'records';
+      case '电话2跟进记录':
+      case '电话2记录':
+        return 'records2';
       case '客户类型':
       case '类型':
         return 'type';
@@ -413,6 +425,7 @@ class CustomerXlsxService {
       remark: _nullableText(_cellText(cell('remark'))),
       contactAt: contactAt,
       records: _parseRecords(_cellText(cell('records'))),
+      records2: _parseRecords(_cellText(cell('records2'))),
     );
   }
 
@@ -581,6 +594,16 @@ class CustomerXlsxService {
     if (draft.remark != null) extra['remark'] = draft.remark;
     if (draft.records.isNotEmpty) {
       extra['records'] = draft.records
+          .map(
+            (CustomerDraftRecord e) => FollowRecord(
+              at: e.at ?? fallbackNow,
+              text: e.text,
+            ).toJson(),
+          )
+          .toList();
+    }
+    if (draft.records2.isNotEmpty) {
+      extra['records2'] = draft.records2
           .map(
             (CustomerDraftRecord e) => FollowRecord(
               at: e.at ?? fallbackNow,

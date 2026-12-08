@@ -37,6 +37,12 @@ class StorageService {
     });
   }
 
+  /// 按 id 查询单个客户（任务号码回写原客户时使用）
+  Future<Customer?> getCustomerById(int id) async {
+    final db = await isar;
+    return db.customers.get(id);
+  }
+
   /// 批量保存（导入场景，单事务写入，避免逐条事务开销）
   Future<void> saveCustomers(List<Customer> customers) async {
     if (customers.isEmpty) return;

@@ -89,6 +89,22 @@ class NumberMeta {
 
   static bool hasBatch(Customer customer) => batchIdOf(customer).isNotEmpty;
 
+  /// 任务号码关联的原客户 ID（只有批量加入任务生成的号码记录才有）
+  static String profileIdOf(Customer customer) {
+    final dynamic value = raw(customer)['profileId'];
+    return value is String ? value.trim() : '';
+  }
+
+  /// 是否是为批量拨号任务生成的号码记录（不是独立客户）
+  static bool isTaskNumber(Customer customer) =>
+      profileIdOf(customer).isNotEmpty;
+
+  /// 任务号码槽位：1=电话1，2=电话2；普通记录默认 1
+  static int phoneSlotOf(Customer customer) {
+    final dynamic value = raw(customer)['phoneSlot'];
+    return value is num && value.toInt() == 2 ? 2 : 1;
+  }
+
   static String? remarkOf(Customer customer) {
     final dynamic value = raw(customer)['remark'];
     if (value is String && value.trim().isNotEmpty) return value.trim();
@@ -220,6 +236,9 @@ class NumberMeta {
   /// 导入的任务号码在未标记前不会进入客户列表——
   /// 「没有联系，怎么会成为客户」。
   static bool isCustomer(Customer customer) {
+    // 批量任务生成的号码记录只是拨号快照，不是独立客户；
+    // 它通过 note.profileId 关联回原客户，避免客户列表出现重复行。
+    if (isTaskNumber(customer)) return false;
     final int mark = markOf(customer);
     if (mark == markCustomer) return true;
     if (mark == markUseless) return false;
@@ -282,6 +301,18 @@ class NumberMeta {
     return value is String ? value.trim() : '';
   }
 
+  /// 写入一个纯文本字段；空字符串时移除该键
+  static void setText(Customer customer, String key, String value) {
+    final String text = value.trim();
+    final Map<String, dynamic> data = raw(customer);
+    if (text.isEmpty) {
+      data.remove(key);
+    } else {
+      data[key] = text;
+    }
+    _write(customer, data);
+  }
+
   /// 联络时间（note.contactAt）；未记录时返回 null
   static DateTime? contactAtOf(Customer customer) {
     final dynamic value = raw(customer)['contactAt'];
@@ -329,9 +360,11 @@ class NumberMeta {
     _write(customer, data);
   }
 
-  /// 跟进记录（按时间升序存储；展示时可反向取最新在前）
-  static List<FollowRecord> recordsOf(Customer customer) {
-    final dynamic rawList = raw(customer)['records'];
+  /// 跟进记录（按时间升序存储；展示时可反向取最新在前）。
+  ///
+  /// [phoneSlot] 1=电话1（note.records），2=电话2（note.records2）。
+  static List<FollowRecord> recordsOf(Customer customer, {int phoneSlot = 1}) {
+    final dynamic rawList = raw(customer)[_recordsKey(phoneSlot)];
     if (rawList is! List) return <FollowRecord>[];
     final List<FollowRecord> records = <FollowRecord>[];
     for (final dynamic item in rawList) {
@@ -342,49 +375,128 @@ class NumberMeta {
     return records;
   }
 
-  /// 最近一条跟进记录（时间最新）
-  static FollowRecord? lastRecordOf(Customer customer) {
-    final List<FollowRecord> records = recordsOf(customer);
+  static String _recordsKey(int phoneSlot) =>
+      phoneSlot == 2 ? 'records2' : 'records';
+
+  /// 指定号码最近一条跟进记录
+  static FollowRecord? lastRecordOf(Customer customer, {int phoneSlot = 1}) {
+    final List<FollowRecord> records =
+        recordsOf(customer, phoneSlot: phoneSlot);
     return records.isEmpty ? null : records.last;
   }
 
-  /// 新增一条跟进记录（时间默认当前时间，App 端不可修改）
-  static void addRecord(Customer customer, String text, {DateTime? at}) {
-    final String content = text.trim();
-    if (content.isEmpty) return;
-    final List<FollowRecord> records = recordsOf(customer)
-      ..add(FollowRecord(at: at ?? DateTime.now(), text: content));
-    records.sort((FollowRecord a, FollowRecord b) => a.at.compareTo(b.at));
-    _writeRecords(customer, records);
+  /// 电话1、电话2 中最新的一条跟进记录
+  static FollowRecord? latestRecordOf(Customer customer) {
+    final FollowRecord? first = lastRecordOf(customer, phoneSlot: 1);
+    final FollowRecord? second = lastRecordOf(customer, phoneSlot: 2);
+    if (first == null) return second;
+    if (second == null) return first;
+    return second.at.isAfter(first.at) ? second : first;
   }
 
-  static void setRecords(Customer customer, List<FollowRecord> records) {
+  /// 最新一条记录来自哪个号码槽位（没有记录时返回 1）
+  static int latestRecordSlotOf(Customer customer) {
+    final FollowRecord? first = lastRecordOf(customer, phoneSlot: 1);
+    final FollowRecord? second = lastRecordOf(customer, phoneSlot: 2);
+    if (second == null) return 1;
+    if (first == null) return 2;
+    return second.at.isAfter(first.at) ? 2 : 1;
+  }
+
+  /// 新增一条跟进记录（时间默认当前时间，App 端不可修改）
+  static void addRecord(
+    Customer customer,
+    String text, {
+    DateTime? at,
+    int phoneSlot = 1,
+  }) {
+    final String content = text.trim();
+    if (content.isEmpty) return;
+    final DateTime recordAt = at ?? DateTime.now();
+    final List<FollowRecord> records = recordsOf(customer, phoneSlot: phoneSlot)
+      ..add(FollowRecord(at: recordAt, text: content));
+    records.sort((FollowRecord a, FollowRecord b) => a.at.compareTo(b.at));
+    _writeRecords(customer, records, phoneSlot: phoneSlot);
+    _touchContactAt(customer, recordAt);
+  }
+
+  static void setRecords(
+    Customer customer,
+    List<FollowRecord> records, {
+    int phoneSlot = 1,
+  }) {
     final List<FollowRecord> sorted = List<FollowRecord>.of(records)
       ..sort((FollowRecord a, FollowRecord b) => a.at.compareTo(b.at));
-    _writeRecords(customer, sorted);
+    _writeRecords(customer, sorted, phoneSlot: phoneSlot);
+    if (sorted.isNotEmpty) _touchContactAt(customer, sorted.last.at);
   }
 
   /// 删除指定记录（按时间 + 内容匹配）；返回是否删除成功
-  static bool removeRecord(Customer customer, FollowRecord record) {
-    final List<FollowRecord> records = recordsOf(customer);
+  static bool removeRecord(
+    Customer customer,
+    FollowRecord record, {
+    int phoneSlot = 1,
+  }) {
+    final List<FollowRecord> records =
+        recordsOf(customer, phoneSlot: phoneSlot);
     final int index = records.indexWhere(
       (FollowRecord e) => e.at == record.at && e.text == record.text,
     );
     if (index < 0) return false;
+    final bool wasContact = contactAtOf(customer) == record.at;
     records.removeAt(index);
-    _writeRecords(customer, records);
+    _writeRecords(customer, records, phoneSlot: phoneSlot);
+    // 删掉的正好是联络时间时，回退到剩余记录 / 最近通话中最新的一次
+    if (wasContact) {
+      final DateTime? latest = _latestInteractionOf(customer);
+      final Map<String, dynamic> data = raw(customer);
+      if (latest == null) {
+        data.remove('contactAt');
+      } else {
+        data['contactAt'] = latest.toIso8601String();
+      }
+      _write(customer, data);
+    }
     return true;
   }
 
-  static void _writeRecords(Customer customer, List<FollowRecord> records) {
+  static void _writeRecords(
+    Customer customer,
+    List<FollowRecord> records, {
+    int phoneSlot = 1,
+  }) {
     final Map<String, dynamic> data = raw(customer);
+    final String key = _recordsKey(phoneSlot);
     if (records.isEmpty) {
-      data.remove('records');
+      data.remove(key);
     } else {
-      data['records'] =
+      data[key] =
           records.map((FollowRecord e) => e.toJson()).toList(growable: false);
     }
     _write(customer, data);
+  }
+
+  /// 联络时间只向更晚的时间推进
+  static void _touchContactAt(Customer customer, DateTime at) {
+    final DateTime? current = contactAtOf(customer);
+    if (current != null && !at.isAfter(current)) return;
+    final Map<String, dynamic> data = raw(customer);
+    data['contactAt'] = at.toIso8601String();
+    _write(customer, data);
+  }
+
+  /// 最近一次互动 = 最近通话 / 电话1记录 / 电话2记录 中最新时间
+  static DateTime? _latestInteractionOf(Customer customer) {
+    final List<DateTime> times = <DateTime>[];
+    final DateTime? dialedAt = dialedAtOf(customer);
+    if (dialedAt != null) times.add(dialedAt);
+    final FollowRecord? first = lastRecordOf(customer, phoneSlot: 1);
+    if (first != null) times.add(first.at);
+    final FollowRecord? second = lastRecordOf(customer, phoneSlot: 2);
+    if (second != null) times.add(second.at);
+    if (times.isEmpty) return null;
+    times.sort();
+    return times.last;
   }
 
   // ---------------- 写 ----------------
@@ -428,6 +540,10 @@ class NumberMeta {
     data['dialedAt'] = stamp;
     data['dialCount'] = ((data['dialCount'] as num?)?.toInt() ?? 0) + 1;
     data['dialTimes'] = times;
+    final DateTime? currentContact = contactAtOf(customer);
+    if (currentContact == null || dialedAt.isAfter(currentContact)) {
+      data['contactAt'] = stamp;
+    }
     _write(customer, data);
   }
 

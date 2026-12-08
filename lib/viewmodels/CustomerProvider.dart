@@ -90,6 +90,26 @@ class CustomerListController extends StateNotifier<AsyncValue<List<Customer>>> {
     state = AsyncValue.data(List<Customer>.of(current));
   }
 
+  /// 原地更新一个客户，避免整表重新 loading 造成闪白。
+  ///
+  /// 客户资料页的字段是即时保存的，保存后只需要替换当前对象。
+  Future<void> updateCustomerInPlace(Customer customer) async {
+    await _storage.updateCustomers(<Customer>[customer]);
+    final List<Customer>? current = state.valueOrNull;
+    if (current == null) {
+      await loadCustomers();
+      return;
+    }
+    final List<Customer> list = List<Customer>.of(current);
+    final int index = list.indexWhere((Customer e) => e.id == customer.id);
+    if (index >= 0) {
+      list[index] = customer;
+    } else {
+      list.add(customer);
+    }
+    state = AsyncValue.data(list);
+  }
+
   Future<void> search(String query) async {
     if (query.isEmpty) {
       await loadCustomers();

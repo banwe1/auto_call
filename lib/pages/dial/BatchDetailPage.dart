@@ -4,6 +4,7 @@ import 'package:intl/intl.dart';
 
 import '../../components/CommonToast.dart';
 import '../../components/CustomAppBar.dart';
+import '../../constants/AppConstants.dart';
 import '../../services/BatchService.dart';
 import '../../services/DialChannel.dart';
 import '../../services/DialServiceEngine.dart';
@@ -118,6 +119,14 @@ class _BatchDetailPageState extends ConsumerState<BatchDetailPage> {
     final String raw = customer.name.trim();
     if (raw.isEmpty || raw == customer.phone.trim()) return '无';
     return raw;
+  }
+
+  /// 批量任务生成的号码记录标注电话1/电话2；老任务/导入号码仍显示「电话」。
+  String _phoneLabelOf(Customer customer) {
+    if (!NumberMeta.isTaskNumber(customer)) return '电话';
+    return NumberMeta.phoneSlotOf(customer) == 2
+        ? AppConstants.LABEL_PHONE2
+        : AppConstants.LABEL_PHONE1;
   }
 
   // ---------------- 构建 ----------------
@@ -315,9 +324,9 @@ class _BatchDetailPageState extends ConsumerState<BatchDetailPage> {
                 text: _nameOf(customer),
                 style: const TextStyle(fontSize: 16, color: _textMain),
               ),
-              const TextSpan(
-                text: '    电话：',
-                style: TextStyle(fontSize: 16, color: _textMain),
+              TextSpan(
+                text: '    ${_phoneLabelOf(customer)}：',
+                style: const TextStyle(fontSize: 16, color: _textMain),
               ),
               TextSpan(
                 text: customer.phone,

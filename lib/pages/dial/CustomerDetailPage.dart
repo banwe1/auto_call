@@ -3,6 +3,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:intl/intl.dart';
 
 import '../../components/CommonToast.dart';
+import '../../constants/AppConstants.dart';
 import '../../services/BatchService.dart';
 import '../../services/DialChannel.dart';
 import '../../services/DialServiceEngine.dart';
@@ -62,6 +63,13 @@ class _CustomerDetailPageState extends ConsumerState<CustomerDetailPage> {
 
   int get _count30 => NumberMeta.dialCount30Of(_customer);
 
+  String get _phoneLabel {
+    if (!NumberMeta.isTaskNumber(_customer)) return '电话';
+    return NumberMeta.phoneSlotOf(_customer) == 2
+        ? AppConstants.LABEL_PHONE2
+        : AppConstants.LABEL_PHONE1;
+  }
+
   Future<void> _saveRemark(String value) async {
     final String text = value.trim();
     if (text == (NumberMeta.remarkOf(_customer) ?? '')) return;
@@ -99,8 +107,10 @@ class _CustomerDetailPageState extends ConsumerState<CustomerDetailPage> {
     setState(() {});
     CommonToast.success('已标记为${NumberMeta.markLabel(mark)}', context: context);
 
-    // 标记为「客户」后立即进入资料补充页，避免绕回客户列表再编辑
-    if (mark == NumberMeta.markCustomer) {
+    // 标记为「客户」后立即进入资料补充页，避免绕回客户列表再编辑。
+    // 批量任务生成的号码记录已关联原客户，不再重复进入编辑页。
+    if (mark == NumberMeta.markCustomer &&
+        !NumberMeta.isTaskNumber(_customer)) {
       await Navigator.of(context).push(
         MaterialPageRoute<void>(
           builder: (BuildContext ctx) =>
@@ -199,7 +209,7 @@ class _CustomerDetailPageState extends ConsumerState<CustomerDetailPage> {
                   children: <Widget>[
                     Expanded(
                       child: Text(
-                        '电话：${_customer.phone}',
+                        '$_phoneLabel：${_customer.phone}',
                         style:
                             const TextStyle(fontSize: 17, color: Colors.white),
                       ),

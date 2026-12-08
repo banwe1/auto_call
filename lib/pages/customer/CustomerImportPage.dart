@@ -195,7 +195,8 @@ class _CustomerImportPageState extends ConsumerState<CustomerImportPage> {
       child: const Text(
         '支持 xlsx 表格导入：一个工作表对应一个客户标签（工作表名即标签）。\n\n'
         '列：联络时间、间隔（天）、下次联络（导入忽略）、姓名、楼盘、房号、'
-        '性别、面积、电话1、电话2、备注、跟进记录、客户类型（A~E）。\n\n'
+        '性别、面积、电话1、电话2、备注、跟进记录、客户类型（A~E）、'
+        '电话2跟进记录。\n\n'
         '未填联络时间按导入时间；未填间隔按 0；电话1 缺失或无效的行会被跳过。',
         style: TextStyle(fontSize: 14, height: 1.6, color: _textMain),
       ),

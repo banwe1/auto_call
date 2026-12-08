@@ -7,9 +7,13 @@ import '../../components/CommonToast.dart';
 import '../../components/CustomAppBar.dart';
 import '../../components/CustomerTile.dart';
 import '../../constants/AppConstants.dart';
+import '../../services/BatchService.dart';
+import '../../services/CustomerBatchService.dart';
 import '../../services/CustomerXlsxService.dart';
+import '../../services/DialServiceEngine.dart';
 import '../../services/NumberMeta.dart';
 import '../../utils/CallUtils.dart';
+import '../../viewmodels/BatchProvider.dart';
 import '../../viewmodels/Customer.dart';
 import '../../viewmodels/CustomerProvider.dart';
 import '../../viewmodels/TagProvider.dart';
@@ -63,11 +67,21 @@ final customerSortFieldProvider =
 final customerSortAscProvider = StateProvider<bool>((ref) => true);
 
 /// 客户管理页面
-class CustomerPage extends ConsumerWidget {
+class CustomerPage extends ConsumerStatefulWidget {
   const CustomerPage({super.key});
 
   @override
-  Widget build(BuildContext context, WidgetRef ref) {
+  ConsumerState<CustomerPage> createState() => _CustomerPageState();
+}
+
+class _CustomerPageState extends ConsumerState<CustomerPage> {
+  bool _selecting = false;
+  final Set<int> _selectedIds = <int>{};
+  List<Customer> _visibleSnapshot = <Customer>[];
+
+  @override
+  Widget build(BuildContext context) {
+    final WidgetRef ref = this.ref;
     final AsyncValue<List<Customer>> customerState =
         ref.watch(customerListProvider);
     final List<Customer> allCustomers =
@@ -227,6 +241,7 @@ class CustomerPage extends ConsumerWidget {
                   .toList();
               final List<Customer> sorted = <Customer>[...visible]
                 ..sort((Customer a, Customer b) => _compare(a, b, field, asc));
+              _visibleSnapshot = sorted;
 
               if (sorted.isEmpty) {
                 final bool filtered = keyword.isNotEmpty ||
@@ -240,10 +255,21 @@ class CustomerPage extends ConsumerWidget {
                   final Customer customer = sorted[index];
                   return CustomerTile(
                     customer: customer,
-                    onTap: () =>
-                        context.push('/customer/profile', extra: customer),
-                    onLongPress: () =>
-                        _showCustomerActions(context, ref, customer),
+                    selected:
+                        _selecting ? _selectedIds.contains(customer.id) : null,
+                    onSelectChanged: _selecting
+                        ? (bool value) => _toggleSelect(customer)
+                        : null,
+                    onTap: () {
+                      if (_selecting) {
+                        _toggleSelect(customer);
+                        return;
+                      }
+                      context.push('/customer/profile', extra: customer);
+                    },
+                    onLongPress: _selecting
+                        ? null
+                        : () => _showCustomerActions(context, ref, customer),
                   );
                 },
               );
@@ -253,6 +279,7 @@ class CustomerPage extends ConsumerWidget {
                 Center(child: Text('${AppConstants.MSG_LOADING_ERROR}$error')),
           ),
         ),
+        if (_selecting) _buildSelectionBar(context, ref),
       ],
     );
   }
@@ -266,16 +293,32 @@ class CustomerPage extends ConsumerWidget {
     return Container(
       color: Colors.white,
       padding: const EdgeInsets.fromLTRB(12, 2, 12, 2),
-      child: Align(
-        alignment: Alignment.centerLeft,
-        child: TextButton.icon(
-          onPressed: () => _showSortSheet(context, ref),
-          icon: const Icon(Icons.sort, size: 18),
-          label: Text(
-            '${AppConstants.LABEL_SORT}：${_sortFieldLabels[field]} ${asc ? '↑' : '↓'}',
-            style: const TextStyle(fontSize: 14),
+      child: Row(
+        children: <Widget>[
+          TextButton.icon(
+            onPressed: () => _showSortSheet(context, ref),
+            icon: const Icon(Icons.sort, size: 18),
+            label: Text(
+              '${AppConstants.LABEL_SORT}：${_sortFieldLabels[field]} ${asc ? '↑' : '↓'}',
+              style: const TextStyle(fontSize: 14),
+            ),
           ),
-        ),
+          const Spacer(),
+          TextButton(
+            onPressed: () {
+              setState(() {
+                _selecting = !_selecting;
+                _selectedIds.clear();
+              });
+            },
+            child: Text(
+              _selecting
+                  ? AppConstants.BTN_CANCEL
+                  : AppConstants.LABEL_BATCH_SELECT,
+              style: const TextStyle(fontSize: 14),
+            ),
+          ),
+        ],
       ),
     );
   }
@@ -479,6 +522,269 @@ class CustomerPage extends ConsumerWidget {
     );
   }
 
+  Widget _buildSelectionBar(BuildContext context, WidgetRef ref) {
+    final List<Customer> visible = _visibleSnapshot;
+    final bool allSelected = visible.isNotEmpty &&
+        visible.every((Customer e) => _selectedIds.contains(e.id));
+    return SafeArea(
+      top: false,
+      child: Container(
+        color: Colors.white,
+        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+        child: Row(
+          children: <Widget>[
+            Text(
+              '${AppConstants.LABEL_SELECTED_COUNT} ${_selectedIds.length} 个',
+              style: const TextStyle(fontSize: 14),
+            ),
+            TextButton(
+              onPressed: () => _toggleSelectAll(visible),
+              child: Text(
+                allSelected ? '取消全选' : AppConstants.LABEL_SELECT_ALL_CURRENT,
+              ),
+            ),
+            const Spacer(),
+            FilledButton(
+              onPressed: _selectedIds.isEmpty ? null : _addSelectedToTask,
+              child: const Text(AppConstants.LABEL_ADD_TO_DIAL_TASK),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  void _toggleSelect(Customer customer) {
+    setState(() {
+      if (!_selectedIds.add(customer.id)) {
+        _selectedIds.remove(customer.id);
+      }
+    });
+  }
+
+  void _toggleSelectAll(List<Customer> visible) {
+    setState(() {
+      final bool allSelected = visible.isNotEmpty &&
+          visible.every((Customer e) => _selectedIds.contains(e.id));
+      if (allSelected) {
+        _selectedIds.removeAll(visible.map((Customer e) => e.id));
+      } else {
+        _selectedIds.addAll(visible.map((Customer e) => e.id));
+      }
+    });
+  }
+
+  Future<void> _addSelectedToTask() async {
+    if (ref.read(dialEngineProvider).running) {
+      CommonToast.show('当前有拨号任务进行中，请先停止', context: context);
+      return;
+    }
+    final List<Customer> selected =
+        (ref.read(customerListProvider).valueOrNull ?? const <Customer>[])
+            .where((Customer c) => _selectedIds.contains(c.id))
+            .toList();
+    if (selected.isEmpty) {
+      CommonToast.show(AppConstants.MSG_SELECT_CUSTOMER_FIRST,
+          context: context);
+      return;
+    }
+    final _BatchAddRequest? request = await _showBatchAddSheet(selected);
+    if (request == null || !mounted) return;
+
+    final List<DialBatch> batches =
+        ref.read(batchProvider).valueOrNull ?? const <DialBatch>[];
+    DialBatch? target;
+    if (request.batchId != null) {
+      for (final DialBatch batch in batches) {
+        if (batch.id == request.batchId) {
+          target = batch;
+          break;
+        }
+      }
+    }
+
+    final List<Customer> existing = target == null
+        ? <Customer>[]
+        : await ref
+            .read(customerListProvider.notifier)
+            .customersOfBatch(target.id);
+    final Set<String> existingPhones =
+        existing.map((Customer e) => e.phone).toSet();
+
+    bool created = false;
+    if (target == null) {
+      target = await ref.read(batchProvider.notifier).create(
+            name: request.name ?? '客户任务',
+            total: 0,
+          );
+      created = true;
+    }
+
+    final BatchAddResult result = CustomerBatchService.build(
+      customers: selected,
+      batchId: target.id,
+      batchName: target.name,
+      now: DateTime.now(),
+      includePhone2: request.includePhone2,
+      existingPhones: existingPhones,
+    );
+    if (result.added == 0) {
+      if (created) {
+        await ref.read(batchProvider.notifier).delete(target.id);
+      }
+      if (mounted) {
+        CommonToast.show(AppConstants.MSG_NO_PHONE_TO_ADD, context: context);
+      }
+      return;
+    }
+
+    await ref
+        .read(customerListProvider.notifier)
+        .importCustomers(result.records);
+    await ref.read(batchProvider.notifier).setTotal(
+          target.id,
+          (created ? 0 : target.total) + result.added,
+        );
+    if (!mounted) return;
+    setState(() {
+      _selecting = false;
+      _selectedIds.clear();
+    });
+    CommonToast.success('已加入 ${result.added} 个号码', context: context);
+  }
+
+  Future<_BatchAddRequest?> _showBatchAddSheet(
+    List<Customer> selected,
+  ) async {
+    final TextEditingController nameController = TextEditingController(
+      text: '客户任务 ${DateFormat('yyyy/MM/dd HH:mm').format(DateTime.now())}',
+    );
+    final List<DialBatch> batches =
+        ref.read(batchProvider).valueOrNull ?? const <DialBatch>[];
+    String? batchId;
+    bool includePhone2 = true;
+
+    final _BatchAddRequest? result =
+        await showModalBottomSheet<_BatchAddRequest>(
+      context: context,
+      isScrollControlled: true,
+      showDragHandle: true,
+      builder: (BuildContext sheetContext) {
+        return StatefulBuilder(
+          builder: (BuildContext context, StateSetter setLocal) {
+            final int preview = CustomerBatchService.countAvailable(
+              customers: selected,
+              includePhone2: includePhone2,
+            );
+            return SafeArea(
+              child: Padding(
+                padding: EdgeInsets.fromLTRB(
+                  16,
+                  0,
+                  16,
+                  16 + MediaQuery.of(context).viewInsets.bottom,
+                ),
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: <Widget>[
+                    const Padding(
+                      padding: EdgeInsets.symmetric(vertical: 8),
+                      child: Text(
+                        AppConstants.LABEL_ADD_TO_DIAL_TASK,
+                        style: TextStyle(
+                          fontSize: 17,
+                          fontWeight: FontWeight.bold,
+                        ),
+                      ),
+                    ),
+                    DropdownButtonFormField<String>(
+                      initialValue: '__new__',
+                      decoration: const InputDecoration(
+                        labelText: '加入目标',
+                        isDense: true,
+                      ),
+                      items: <DropdownMenuItem<String>>[
+                        const DropdownMenuItem<String>(
+                          value: '__new__',
+                          child: Text(AppConstants.LABEL_NEW_TASK),
+                        ),
+                        ...batches.map(
+                          (DialBatch batch) => DropdownMenuItem<String>(
+                            value: batch.id,
+                            child: Text(
+                              '${AppConstants.LABEL_EXISTING_TASK}：${batch.name}',
+                              overflow: TextOverflow.ellipsis,
+                            ),
+                          ),
+                        ),
+                      ],
+                      onChanged: (String? value) {
+                        setLocal(() {
+                          batchId = value == '__new__' ? null : value;
+                        });
+                      },
+                    ),
+                    if (batchId == null) ...<Widget>[
+                      const SizedBox(height: 8),
+                      TextField(
+                        controller: nameController,
+                        decoration: const InputDecoration(
+                          labelText: AppConstants.LABEL_TASK_NAME,
+                          isDense: true,
+                        ),
+                      ),
+                    ],
+                    CheckboxListTile(
+                      contentPadding: EdgeInsets.zero,
+                      value: includePhone2,
+                      onChanged: (bool? value) =>
+                          setLocal(() => includePhone2 = value ?? true),
+                      title: const Text(AppConstants.LABEL_INCLUDE_PHONE2),
+                    ),
+                    Text(
+                      '客户 ${selected.length} 个，共加入 $preview 个号码',
+                      style: const TextStyle(
+                        fontSize: 14,
+                        color: AppColors.TEXT_SECONDARY,
+                      ),
+                    ),
+                    const SizedBox(height: 12),
+                    Row(
+                      children: <Widget>[
+                        Expanded(
+                          child: OutlinedButton(
+                            onPressed: () => Navigator.of(sheetContext).pop(),
+                            child: const Text(AppConstants.BTN_CANCEL),
+                          ),
+                        ),
+                        const SizedBox(width: 10),
+                        Expanded(
+                          child: FilledButton(
+                            onPressed: () => Navigator.of(sheetContext).pop(
+                              _BatchAddRequest(
+                                batchId: batchId,
+                                name: nameController.text.trim(),
+                                includePhone2: includePhone2,
+                              ),
+                            ),
+                            child: const Text(AppConstants.BTN_CONFIRM),
+                          ),
+                        ),
+                      ],
+                    ),
+                  ],
+                ),
+              ),
+            );
+          },
+        );
+      },
+    );
+    nameController.dispose();
+    return result;
+  }
+
   void _toggleSearch(WidgetRef ref) {
     final bool next = !ref.read(customerSearchVisibleProvider);
     ref.read(customerSearchVisibleProvider.notifier).state = next;
@@ -666,4 +972,18 @@ class _CustomerSearchBarState extends State<_CustomerSearchBar> {
       ),
     );
   }
+}
+
+/// 批量加入任务的弹窗返回值
+class _BatchAddRequest {
+  const _BatchAddRequest({
+    required this.batchId,
+    required this.name,
+    required this.includePhone2,
+  });
+
+  /// null 表示新建任务
+  final String? batchId;
+  final String? name;
+  final bool includePhone2;
 }

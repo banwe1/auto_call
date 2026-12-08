@@ -55,4 +55,47 @@ void main() {
     expect(AppConstants.normalizeCustomerType(''), 'E');
     expect(AppConstants.normalizeCustomerType('Z'), 'E');
   });
+
+  test('电话1/电话2 跟进记录相互隔离，最新记录取两者较晚', () {
+    final Customer customer = _customer();
+    NumberMeta.addRecord(customer, '电话1记录', at: DateTime(2026, 1, 1, 9));
+    NumberMeta.addRecord(
+      customer,
+      '电话2记录',
+      at: DateTime(2026, 1, 2, 9),
+      phoneSlot: 2,
+    );
+
+    expect(NumberMeta.recordsOf(customer).length, 1);
+    expect(NumberMeta.recordsOf(customer).first.text, '电话1记录');
+    expect(NumberMeta.recordsOf(customer, phoneSlot: 2).length, 1);
+    expect(NumberMeta.lastRecordOf(customer)!.text, '电话1记录');
+    expect(NumberMeta.lastRecordOf(customer, phoneSlot: 2)!.text, '电话2记录');
+    expect(NumberMeta.latestRecordOf(customer)!.text, '电话2记录');
+    expect(NumberMeta.latestRecordSlotOf(customer), 2);
+    expect(NumberMeta.contactAtOf(customer), DateTime(2026, 1, 2, 9));
+  });
+
+  test('任务号码通过 profileId 关联原客户，不进入客户列表', () {
+    final Customer customer = _customer(
+      note: '{"profileId":"1","phoneSlot":2,"batchId":"b1"}',
+    );
+    expect(NumberMeta.profileIdOf(customer), '1');
+    expect(NumberMeta.phoneSlotOf(customer), 2);
+    expect(NumberMeta.isTaskNumber(customer), isTrue);
+    expect(NumberMeta.isCustomer(customer), isFalse);
+  });
+
+  test('拨打结果同步联络时间', () {
+    final Customer customer = _customer();
+    NumberMeta.recordDialResult(
+      customer,
+      connected: true,
+      durationSec: 90,
+      dialedAt: DateTime(2026, 1, 3, 10),
+    );
+    expect(NumberMeta.contactAtOf(customer), DateTime(2026, 1, 3, 10));
+    expect(NumberMeta.dialCountOf(customer), 1);
+    expect(NumberMeta.durationSecOf(customer), 90);
+  });
 }
