@@ -82,6 +82,17 @@ class StorageService {
     });
   }
 
+  /// 批量删除客户（按 id，一次事务）
+  Future<void> deleteCustomers(List<int> ids) async {
+    if (ids.isEmpty) return;
+    final db = await isar;
+    await db.writeTxn(() async {
+      for (final int id in ids) {
+        await db.customers.delete(id);
+      }
+    });
+  }
+
   Future<List<Customer>> searchCustomers(String query) async {
     final db = await isar;
     return await db.customers

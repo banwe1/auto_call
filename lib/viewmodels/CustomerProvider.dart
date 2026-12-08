@@ -75,6 +75,21 @@ class CustomerListController extends StateNotifier<AsyncValue<List<Customer>>> {
     await loadCustomers();
   }
 
+  /// 批量删除客户并原地刷新列表，避免整表 loading 闪白。
+  Future<void> deleteCustomers(List<int> ids) async {
+    if (ids.isEmpty) return;
+    await _storage.deleteCustomers(ids);
+    final List<Customer>? current = state.valueOrNull;
+    if (current == null) {
+      await loadCustomers();
+      return;
+    }
+    final Set<int> idSet = ids.toSet();
+    state = AsyncValue.data(
+      current.where((Customer e) => !idSet.contains(e.id)).toList(),
+    );
+  }
+
   /// 切换收藏（note.fav）并原地刷新列表。
   ///
   /// 不走 [loadCustomers]：整表回到 loading 会让列表闪一下白屏，
@@ -94,20 +109,24 @@ class CustomerListController extends StateNotifier<AsyncValue<List<Customer>>> {
   ///
   /// 客户资料页的字段是即时保存的，保存后只需要替换当前对象。
   Future<void> updateCustomerInPlace(Customer customer) async {
-    await _storage.updateCustomers(<Customer>[customer]);
+    await updateCustomersInPlace(<Customer>[customer]);
+  }
+
+  /// 批量原地更新客户（批量改类型/标签/间隔时使用）。
+  Future<void> updateCustomersInPlace(List<Customer> customers) async {
+    if (customers.isEmpty) return;
+    await _storage.updateCustomers(customers);
     final List<Customer>? current = state.valueOrNull;
     if (current == null) {
       await loadCustomers();
       return;
     }
-    final List<Customer> list = List<Customer>.of(current);
-    final int index = list.indexWhere((Customer e) => e.id == customer.id);
-    if (index >= 0) {
-      list[index] = customer;
-    } else {
-      list.add(customer);
-    }
-    state = AsyncValue.data(list);
+    final Map<int, Customer> byId = <int, Customer>{
+      for (final Customer customer in customers) customer.id: customer,
+    };
+    state = AsyncValue.data(
+      current.map((Customer e) => byId[e.id] ?? e).toList(growable: false),
+    );
   }
 
   Future<void> search(String query) async {

@@ -6,6 +6,7 @@ import 'package:intl/intl.dart';
 import '../../components/CommonToast.dart';
 import '../../components/CustomAppBar.dart';
 import '../../components/CustomerTile.dart';
+import '../../components/CustomerTypeBadge.dart';
 import '../../constants/AppConstants.dart';
 import '../../services/BatchService.dart';
 import '../../services/CustomerBatchService.dart';
@@ -279,7 +280,7 @@ class _CustomerPageState extends ConsumerState<CustomerPage> {
                 Center(child: Text('${AppConstants.MSG_LOADING_ERROR}$error')),
           ),
         ),
-        if (_selecting) _buildSelectionBar(context, ref),
+        if (_selecting) _buildSelectionBar(context),
       ],
     );
   }
@@ -522,7 +523,7 @@ class _CustomerPageState extends ConsumerState<CustomerPage> {
     );
   }
 
-  Widget _buildSelectionBar(BuildContext context, WidgetRef ref) {
+  Widget _buildSelectionBar(BuildContext context) {
     final List<Customer> visible = _visibleSnapshot;
     final bool allSelected = visible.isNotEmpty &&
         visible.every((Customer e) => _selectedIds.contains(e.id));
@@ -530,7 +531,7 @@ class _CustomerPageState extends ConsumerState<CustomerPage> {
       top: false,
       child: Container(
         color: Colors.white,
-        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+        padding: const EdgeInsets.fromLTRB(10, 6, 10, 8),
         child: Row(
           children: <Widget>[
             Text(
@@ -544,9 +545,10 @@ class _CustomerPageState extends ConsumerState<CustomerPage> {
               ),
             ),
             const Spacer(),
-            FilledButton(
-              onPressed: _selectedIds.isEmpty ? null : _addSelectedToTask,
-              child: const Text(AppConstants.LABEL_ADD_TO_DIAL_TASK),
+            FilledButton.icon(
+              onPressed: _selectedIds.isEmpty ? null : _showBatchActions,
+              icon: const Icon(Icons.tune, size: 18),
+              label: const Text(AppConstants.LABEL_BATCH_OPERATION),
             ),
           ],
         ),
@@ -572,6 +574,310 @@ class _CustomerPageState extends ConsumerState<CustomerPage> {
         _selectedIds.addAll(visible.map((Customer e) => e.id));
       }
     });
+  }
+
+  List<Customer> _selectedCustomers() {
+    final List<Customer> all =
+        ref.read(customerListProvider).valueOrNull ?? const <Customer>[];
+    return all
+        .where((Customer customer) => _selectedIds.contains(customer.id))
+        .toList();
+  }
+
+  Future<void> _showBatchActions() async {
+    final List<Customer> selected = _selectedCustomers();
+    if (selected.isEmpty) {
+      CommonToast.show(AppConstants.MSG_SELECT_CUSTOMER_FIRST,
+          context: context);
+      return;
+    }
+    final _BatchAction? action = await showModalBottomSheet<_BatchAction>(
+      context: context,
+      isScrollControlled: true,
+      showDragHandle: true,
+      builder: (BuildContext sheetContext) {
+        return SafeArea(
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: <Widget>[
+              Padding(
+                padding: const EdgeInsets.fromLTRB(18, 2, 18, 8),
+                child: Align(
+                  alignment: Alignment.centerLeft,
+                  child: Text(
+                    '${AppConstants.LABEL_BATCH_OPERATION} '
+                    '${AppConstants.LABEL_BATCH_MENU_SEPARATOR} '
+                    '${AppConstants.LABEL_SELECTED_COUNT} ${selected.length} 个',
+                    style: const TextStyle(
+                      fontSize: 17,
+                      fontWeight: FontWeight.bold,
+                    ),
+                  ),
+                ),
+              ),
+              const Divider(height: 1),
+              _batchMenuTile(
+                icon: Icons.delete_outline,
+                title: AppConstants.LABEL_BATCH_DELETE_CUSTOMERS,
+                subtitle: AppConstants.LABEL_BATCH_DELETE_SUBTITLE,
+                danger: true,
+                onTap: () =>
+                    Navigator.of(sheetContext).pop(_BatchAction.delete),
+              ),
+              const Divider(height: 1),
+              _batchMenuTile(
+                icon: Icons.category_outlined,
+                title: AppConstants.LABEL_BATCH_SET_TYPE,
+                subtitle: AppConstants.LABEL_BATCH_TYPE_SUBTITLE,
+                onTap: () => Navigator.of(sheetContext).pop(_BatchAction.type),
+              ),
+              _batchMenuTile(
+                icon: Icons.event_repeat,
+                title: AppConstants.LABEL_BATCH_SET_INTERVAL,
+                subtitle: AppConstants.LABEL_BATCH_INTERVAL_SUBTITLE,
+                onTap: () =>
+                    Navigator.of(sheetContext).pop(_BatchAction.interval),
+              ),
+              _batchMenuTile(
+                icon: Icons.sell_outlined,
+                title: AppConstants.LABEL_BATCH_SET_LABEL,
+                subtitle: AppConstants.LABEL_BATCH_LABEL_SUBTITLE,
+                onTap: () => Navigator.of(sheetContext).pop(_BatchAction.label),
+              ),
+              _batchMenuTile(
+                icon: Icons.playlist_add,
+                title: AppConstants.LABEL_BATCH_JOIN_DIAL,
+                subtitle: AppConstants.LABEL_BATCH_JOIN_SUBTITLE,
+                accent: true,
+                onTap: () => Navigator.of(sheetContext).pop(_BatchAction.join),
+              ),
+              const SizedBox(height: 8),
+            ],
+          ),
+        );
+      },
+    );
+    if (action == null || !mounted) return;
+    switch (action) {
+      case _BatchAction.delete:
+        await _batchDeleteSelected(selected);
+        break;
+      case _BatchAction.type:
+        await _batchSetType(selected);
+        break;
+      case _BatchAction.interval:
+        await _batchSetInterval(selected);
+        break;
+      case _BatchAction.label:
+        await _batchSetLabel(selected);
+        break;
+      case _BatchAction.join:
+        await _addSelectedToTask();
+        break;
+    }
+  }
+
+  Widget _batchMenuTile({
+    required IconData icon,
+    required String title,
+    required String subtitle,
+    required VoidCallback onTap,
+    bool danger = false,
+    bool accent = false,
+  }) {
+    final Color color = danger
+        ? AppColors.ERROR
+        : accent
+            ? AppColors.PRIMARY
+            : AppColors.TEXT_PRIMARY;
+    return ListTile(
+      leading: Icon(icon, color: color),
+      title: Text(
+        title,
+        style: TextStyle(
+          fontSize: 15,
+          color: color,
+          fontWeight: FontWeight.w600,
+        ),
+      ),
+      subtitle: Text(
+        subtitle,
+        style: const TextStyle(fontSize: 12, color: AppColors.TEXT_SECONDARY),
+      ),
+      trailing: Icon(Icons.chevron_right, size: 20, color: color),
+      onTap: onTap,
+    );
+  }
+
+  Future<void> _batchSetType(List<Customer> selected) async {
+    final String? type = await showModalBottomSheet<String>(
+      context: context,
+      isScrollControlled: true,
+      showDragHandle: true,
+      builder: (BuildContext sheetContext) {
+        return SafeArea(
+          child: ListView(
+            shrinkWrap: true,
+            children: <Widget>[
+              const Padding(
+                padding: EdgeInsets.fromLTRB(18, 4, 18, 8),
+                child: Text(
+                  AppConstants.LABEL_BATCH_SET_TYPE,
+                  style: TextStyle(fontSize: 17, fontWeight: FontWeight.bold),
+                ),
+              ),
+              ...AppConstants.CUSTOMER_TYPES.map(
+                (String type) => ListTile(
+                  leading: CustomerTypeBadge(type: type, fontSize: 13),
+                  title: Text('$type 类'),
+                  onTap: () => Navigator.of(sheetContext).pop(type),
+                ),
+              ),
+              const SizedBox(height: 8),
+            ],
+          ),
+        );
+      },
+    );
+    if (type == null || !mounted) return;
+    for (final Customer customer in selected) {
+      NumberMeta.setType(customer, type);
+    }
+    await ref
+        .read(customerListProvider.notifier)
+        .updateCustomersInPlace(selected);
+    if (!mounted) return;
+    CommonToast.success(
+      AppConstants.msgBatchTypeUpdated(selected.length),
+      context: context,
+    );
+  }
+
+  Future<void> _batchSetInterval(List<Customer> selected) async {
+    final int? days = await showModalBottomSheet<int>(
+      context: context,
+      isScrollControlled: true,
+      showDragHandle: true,
+      builder: (BuildContext sheetContext) {
+        return SafeArea(
+          child: ListView(
+            shrinkWrap: true,
+            children: <Widget>[
+              const Padding(
+                padding: EdgeInsets.fromLTRB(18, 4, 18, 8),
+                child: Text(
+                  AppConstants.LABEL_BATCH_SET_INTERVAL,
+                  style: TextStyle(fontSize: 17, fontWeight: FontWeight.bold),
+                ),
+              ),
+              ...AppConstants.BATCH_INTERVAL_CHOICES.map(
+                (int days) => ListTile(
+                  leading: const Icon(Icons.event_repeat),
+                  title: Text('$days${AppConstants.LABEL_DAYS_SUFFIX}'),
+                  onTap: () => Navigator.of(sheetContext).pop(days),
+                ),
+              ),
+              const SizedBox(height: 8),
+            ],
+          ),
+        );
+      },
+    );
+    if (days == null || !mounted) return;
+    for (final Customer customer in selected) {
+      NumberMeta.setContactPlan(customer, intervalDays: days);
+    }
+    await ref
+        .read(customerListProvider.notifier)
+        .updateCustomersInPlace(selected);
+    if (!mounted) return;
+    CommonToast.success(
+      AppConstants.msgBatchIntervalUpdated(selected.length),
+      context: context,
+    );
+  }
+
+  Future<void> _batchSetLabel(List<Customer> selected) async {
+    final List<String> libraryTags =
+        ref.read(tagLibraryProvider).valueOrNull ?? AppConstants.PRESET_TAGS;
+    final List<String> labels = _buildLabelOptions(libraryTags, selected);
+    final String? label = await showModalBottomSheet<String>(
+      context: context,
+      isScrollControlled: true,
+      showDragHandle: true,
+      builder: (BuildContext sheetContext) {
+        return SafeArea(
+          child: ListView(
+            shrinkWrap: true,
+            children: <Widget>[
+              const Padding(
+                padding: EdgeInsets.fromLTRB(18, 4, 18, 8),
+                child: Text(
+                  AppConstants.LABEL_BATCH_SET_LABEL,
+                  style: TextStyle(fontSize: 17, fontWeight: FontWeight.bold),
+                ),
+              ),
+              ...labels.map(
+                (String value) => ListTile(
+                  leading: const Icon(Icons.sell_outlined),
+                  title: Text(value),
+                  onTap: () => Navigator.of(sheetContext).pop(value),
+                ),
+              ),
+              const SizedBox(height: 8),
+            ],
+          ),
+        );
+      },
+    );
+    if (label == null || !mounted) return;
+    for (final Customer customer in selected) {
+      NumberMeta.setLabel(customer, label);
+    }
+    await ref
+        .read(customerListProvider.notifier)
+        .updateCustomersInPlace(selected);
+    if (!mounted) return;
+    CommonToast.success(
+      AppConstants.msgBatchLabelUpdated(selected.length),
+      context: context,
+    );
+  }
+
+  Future<void> _batchDeleteSelected(List<Customer> selected) async {
+    final bool? confirmed = await showDialog<bool>(
+      context: context,
+      builder: (BuildContext dialogContext) => AlertDialog(
+        title: const Text(AppConstants.LABEL_BATCH_DELETE_CUSTOMERS),
+        content: Text(AppConstants.msgBatchDeleteConfirm(selected.length)),
+        actions: <Widget>[
+          TextButton(
+            onPressed: () => Navigator.of(dialogContext).pop(false),
+            child: const Text(AppConstants.BTN_CANCEL),
+          ),
+          TextButton(
+            onPressed: () => Navigator.of(dialogContext).pop(true),
+            child: const Text(
+              '删除',
+              style: TextStyle(color: AppColors.ERROR),
+            ),
+          ),
+        ],
+      ),
+    );
+    if (confirmed != true || !mounted) return;
+    await ref
+        .read(customerListProvider.notifier)
+        .deleteCustomers(selected.map((Customer e) => e.id).toList());
+    if (!mounted) return;
+    setState(() {
+      _selecting = false;
+      _selectedIds.clear();
+    });
+    CommonToast.success(
+      AppConstants.msgBatchDeleted(selected.length),
+      context: context,
+    );
   }
 
   Future<void> _addSelectedToTask() async {
@@ -973,6 +1279,9 @@ class _CustomerSearchBarState extends State<_CustomerSearchBar> {
     );
   }
 }
+
+/// 批量操作菜单项
+enum _BatchAction { delete, type, interval, label, join }
 
 /// 批量加入任务的弹窗返回值
 class _BatchAddRequest {

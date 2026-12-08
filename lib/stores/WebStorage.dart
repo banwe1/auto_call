@@ -95,6 +95,17 @@ class StorageService {
         'customers', json.encode(customers.map((e) => _toMap(e)).toList()));
   }
 
+  /// 批量删除客户（按 id）
+  Future<void> deleteCustomers(List<int> ids) async {
+    if (ids.isEmpty) return;
+    final Set<int> idSet = ids.toSet();
+    final p = await prefs;
+    final List<Customer> customers = await getAllCustomers();
+    customers.removeWhere((e) => idSet.contains(e.id));
+    await p.setString(
+        'customers', json.encode(customers.map((e) => _toMap(e)).toList()));
+  }
+
   Future<List<Customer>> searchCustomers(String query) async {
     final List<Customer> customers = await getAllCustomers();
     final lowerQuery = query.toLowerCase();

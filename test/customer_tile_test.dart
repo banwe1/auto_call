@@ -49,6 +49,7 @@ void main() {
 
     expect(find.byType(CustomerTypeBadge), findsOneWidget);
     expect(find.text('A'), findsOneWidget);
+    expect(find.text('联系人:金地张三'), findsOneWidget);
     expect(find.textContaining('金地'), findsOneWidget);
     expect(find.textContaining('13800138000'), findsOneWidget);
     expect(find.textContaining('13900139000'), findsOneWidget);
@@ -63,7 +64,7 @@ void main() {
     );
     expect(
       CustomerTile.lastCallText(customer),
-      '上次通话：1分30秒/2026/12/08 11:00:00',
+      '上次通话:1分30秒/2026/12/08 11:00:00',
     );
   });
 
@@ -72,7 +73,7 @@ void main() {
     await tester.pumpWidget(
       _wrap(CustomerTile(customer: customer, onTap: () {})),
     );
-    expect(find.textContaining('电话2：'), findsNothing);
+    expect(find.textContaining('电话2:'), findsNothing);
     expect(NumberMeta.backupPhoneOf(customer), isNull);
   });
 

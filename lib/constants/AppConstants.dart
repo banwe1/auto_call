@@ -181,6 +181,32 @@ class AppConstants {
   static const String LABEL_EXISTING_TASK = '加入已有任务';
   static const String LABEL_TASK_NAME = '任务名称';
 
+  /// 客户资料页空值占位（仅空值占位显示下划线）
+  static const String LABEL_EMPTY_VALUE = '未填写';
+  static const String LABEL_ADD_PHONE2 = '添加号码';
+
+  /// 客户列表批量操作菜单
+  static const String LABEL_BATCH_OPERATION = '批量操作';
+  static const String LABEL_BATCH_DELETE_CUSTOMERS = '删除选中客户';
+  static const String LABEL_BATCH_SET_TYPE = '客户类型设置';
+  static const String LABEL_BATCH_SET_INTERVAL = '联络间隔设置';
+  static const String LABEL_BATCH_SET_LABEL = '客户标签修改';
+  static const String LABEL_BATCH_JOIN_DIAL = '加入拨号任务';
+  static const String LABEL_BATCH_DELETE_SUBTITLE = '不可撤销';
+  static const String LABEL_BATCH_TYPE_SUBTITLE = '统一设为 A~E';
+  static const String LABEL_BATCH_INTERVAL_SUBTITLE = '统一设为 7/15/30 天';
+  static const String LABEL_BATCH_LABEL_SUBTITLE = '统一设为同一标签';
+  static const String LABEL_BATCH_JOIN_SUBTITLE = '可选同时加入电话2';
+  static const String LABEL_BATCH_MENU_SEPARATOR = '·';
+  static const List<int> BATCH_INTERVAL_CHOICES = <int>[7, 15, 30];
+
+  static String msgBatchDeleteConfirm(int count) =>
+      '确定删除选中的 $count 个客户吗？此操作不可撤销。';
+  static String msgBatchDeleted(int count) => '已删除 $count 个客户';
+  static String msgBatchTypeUpdated(int count) => '已修改 $count 个客户的类型';
+  static String msgBatchIntervalUpdated(int count) => '已修改 $count 个客户的间隔';
+  static String msgBatchLabelUpdated(int count) => '已修改 $count 个客户的标签';
+
   /// 客户资料字段
   static const String LABEL_PLOT = '楼盘';
   static const String LABEL_ROOM = '房号';

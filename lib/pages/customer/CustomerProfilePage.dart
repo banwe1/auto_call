@@ -63,8 +63,13 @@ class _CustomerProfilePageState extends ConsumerState<CustomerProfilePage> {
 
   String get _displayName {
     final String name = _customer.name.trim();
-    if (name.isEmpty || name == _customer.phone.trim()) return '未填写';
+    if (_isNameMissing) return AppConstants.LABEL_EMPTY_VALUE;
     return name;
+  }
+
+  bool get _isNameMissing {
+    final String name = _customer.name.trim();
+    return name.isEmpty || name == _customer.phone.trim();
   }
 
   String get _sexLabel {
@@ -187,7 +192,8 @@ class _CustomerProfilePageState extends ConsumerState<CustomerProfilePage> {
   Future<void> _editName() async {
     final String? value = await _editText(
       title: AppConstants.LABEL_CONTACT_NAME,
-      initial: _displayName == '未填写' ? '' : _customer.name,
+      initial:
+          _displayName == AppConstants.LABEL_EMPTY_VALUE ? '' : _customer.name,
       hint: '请输入姓名',
       validator: (String text) => text.isEmpty ? '请输入姓名' : null,
     );
@@ -373,8 +379,11 @@ class _CustomerProfilePageState extends ConsumerState<CustomerProfilePage> {
                   _buildPlanCard(),
                   const SizedBox(height: 10),
                   _buildRecordSection(1),
-                  const SizedBox(height: 10),
-                  _buildRecordSection(2),
+                  if ((NumberMeta.backupPhoneOf(_customer) ?? '')
+                      .isNotEmpty) ...<Widget>[
+                    const SizedBox(height: 10),
+                    _buildRecordSection(2),
+                  ],
                 ],
               ),
             ),
@@ -388,7 +397,11 @@ class _CustomerProfilePageState extends ConsumerState<CustomerProfilePage> {
   Widget _buildHeader() {
     final String type = NumberMeta.typeOf(_customer);
     final String label = NumberMeta.labelOf(_customer);
+    final String plot = NumberMeta.plotOf(_customer);
+    final String room = NumberMeta.roomOf(_customer);
+    final String area = NumberMeta.areaOf(_customer);
     final String? phone2 = NumberMeta.backupPhoneOf(_customer);
+    final bool phone2Missing = phone2 == null || phone2.isEmpty;
     final DateTime? lastCall = NumberMeta.dialedAtOf(_customer);
     final String remark = NumberMeta.remarkOf(_customer) ?? '';
     final int lastDuration = lastCall == null
@@ -483,36 +496,37 @@ class _CustomerProfilePageState extends ConsumerState<CustomerProfilePage> {
                   ),
                   const SizedBox(height: 10),
                   Wrap(
-                    spacing: 10,
+                    spacing: 0,
                     runSpacing: 4,
                     crossAxisAlignment: WrapCrossAlignment.center,
                     children: <Widget>[
                       const Text(
-                        '联系人：',
+                        '联系人:',
                         style: TextStyle(fontSize: 17, color: Colors.white),
                       ),
                       _headerValue(
-                        NumberMeta.plotOf(_customer).isEmpty
-                            ? '未填写'
-                            : NumberMeta.plotOf(_customer),
-                        () {
+                        plot.isEmpty ? AppConstants.LABEL_EMPTY_VALUE : plot,
+                        underline: plot.isEmpty,
+                        onTap: () {
                           _editField('plot', AppConstants.LABEL_PLOT, '请输入楼盘');
                         },
                       ),
                       _headerValue(
-                        NumberMeta.roomOf(_customer).isEmpty
-                            ? '未填写'
-                            : NumberMeta.roomOf(_customer),
-                        () {
+                        room.isEmpty ? AppConstants.LABEL_EMPTY_VALUE : room,
+                        underline: room.isEmpty,
+                        onTap: () {
                           _editField('room', AppConstants.LABEL_ROOM, '请输入房号');
                         },
                       ),
-                      _headerValue(_displayName, _editName),
                       _headerValue(
-                        NumberMeta.areaOf(_customer).isEmpty
-                            ? '未填写'
-                            : NumberMeta.areaOf(_customer),
-                        () {
+                        _displayName,
+                        underline: _isNameMissing,
+                        onTap: _editName,
+                      ),
+                      _headerValue(
+                        area.isEmpty ? AppConstants.LABEL_EMPTY_VALUE : area,
+                        underline: area.isEmpty,
+                        onTap: () {
                           _editField('area', AppConstants.LABEL_AREA, '请输入面积');
                         },
                       ),
@@ -525,15 +539,19 @@ class _CustomerProfilePageState extends ConsumerState<CustomerProfilePage> {
                         child: _phoneValue(
                           AppConstants.LABEL_PHONE1,
                           _customer.phone,
-                          () => _editPhone(1),
+                          underline: _customer.phone.trim().isEmpty,
+                          onTap: () => _editPhone(1),
                         ),
                       ),
                       const SizedBox(width: 12),
                       Expanded(
                         child: _phoneValue(
                           AppConstants.LABEL_PHONE2,
-                          phone2 == null || phone2.isEmpty ? '未填写' : phone2,
-                          () => _editPhone(2),
+                          phone2Missing
+                              ? AppConstants.LABEL_ADD_PHONE2
+                              : phone2,
+                          underline: phone2Missing,
+                          onTap: () => _editPhone(2),
                         ),
                       ),
                     ],
@@ -541,7 +559,7 @@ class _CustomerProfilePageState extends ConsumerState<CustomerProfilePage> {
                   if (lastCall != null) ...<Widget>[
                     const SizedBox(height: 8),
                     Text(
-                      '${AppConstants.LABEL_LAST_CALL}：'
+                      '${AppConstants.LABEL_LAST_CALL}:'
                       '${formatDuration(lastDuration)}/${_format(lastCall)}',
                       style: const TextStyle(
                         fontSize: 13,
@@ -553,8 +571,8 @@ class _CustomerProfilePageState extends ConsumerState<CustomerProfilePage> {
                   InkWell(
                     onTap: _editRemark,
                     child: Text(
-                      '${AppConstants.LABEL_REMARK}：'
-                      '${remark.isEmpty ? '未填写' : remark}',
+                      '${AppConstants.LABEL_REMARK}:'
+                      '${remark.isEmpty ? AppConstants.LABEL_EMPTY_VALUE : remark}',
                       maxLines: 1,
                       overflow: TextOverflow.ellipsis,
                       style: const TextStyle(
@@ -572,33 +590,44 @@ class _CustomerProfilePageState extends ConsumerState<CustomerProfilePage> {
     );
   }
 
-  Widget _headerValue(String text, VoidCallback onTap) {
+  Widget _headerValue(
+    String text, {
+    required bool underline,
+    required VoidCallback onTap,
+  }) {
     return InkWell(
       onTap: onTap,
       child: Text(
         text,
-        style: const TextStyle(
+        style: TextStyle(
           fontSize: 17,
           color: Colors.white,
-          decoration: TextDecoration.underline,
-          decorationColor: Color(0x66FFFFFF),
+          decoration:
+              underline ? TextDecoration.underline : TextDecoration.none,
+          decorationColor: const Color(0x66FFFFFF),
         ),
       ),
     );
   }
 
-  Widget _phoneValue(String label, String value, VoidCallback onTap) {
+  Widget _phoneValue(
+    String label,
+    String value, {
+    required bool underline,
+    required VoidCallback onTap,
+  }) {
     return InkWell(
       onTap: onTap,
       child: Text(
-        '$label：$value',
+        '$label:$value',
         maxLines: 1,
         overflow: TextOverflow.ellipsis,
-        style: const TextStyle(
+        style: TextStyle(
           fontSize: 16,
           color: Colors.white,
-          decoration: TextDecoration.underline,
-          decorationColor: Color(0x66FFFFFF),
+          decoration:
+              underline ? TextDecoration.underline : TextDecoration.none,
+          decorationColor: const Color(0x66FFFFFF),
         ),
       ),
     );
@@ -783,28 +812,52 @@ class _CustomerProfilePageState extends ConsumerState<CustomerProfilePage> {
   }
 
   Widget _buildBottomButton() {
+    final String? phone2 = NumberMeta.backupPhoneOf(_customer);
+    final bool hasPhone2 = phone2 != null && phone2.isNotEmpty;
     return SafeArea(
       top: false,
       child: Container(
         color: Colors.white,
         padding: const EdgeInsets.fromLTRB(14, 10, 14, 12),
-        child: SizedBox(
-          height: 48,
-          width: double.infinity,
-          child: ElevatedButton.icon(
-            style: ElevatedButton.styleFrom(
-              backgroundColor: _accent,
-              foregroundColor: Colors.white,
-              elevation: 0,
-              shape: RoundedRectangleBorder(
-                borderRadius: BorderRadius.circular(6),
-              ),
-            ),
-            icon: const Icon(Icons.call, size: 20),
-            label: const Text('拨打电话', style: TextStyle(fontSize: 18)),
-            onPressed: _busy ? null : _dial,
+        child: hasPhone2
+            ? Row(
+                children: <Widget>[
+                  Expanded(
+                    child: _dialButton(
+                      '${AppConstants.LABEL_PHONE1}拨打',
+                      () => _dial(1),
+                    ),
+                  ),
+                  const SizedBox(width: 10),
+                  Expanded(
+                    child: _dialButton(
+                      '${AppConstants.LABEL_PHONE2}拨打',
+                      () => _dial(2),
+                    ),
+                  ),
+                ],
+              )
+            : _dialButton('拨打电话', () => _dial(1)),
+      ),
+    );
+  }
+
+  Widget _dialButton(String label, VoidCallback onPressed) {
+    return SizedBox(
+      height: 48,
+      width: double.infinity,
+      child: ElevatedButton.icon(
+        style: ElevatedButton.styleFrom(
+          backgroundColor: _accent,
+          foregroundColor: Colors.white,
+          elevation: 0,
+          shape: RoundedRectangleBorder(
+            borderRadius: BorderRadius.circular(6),
           ),
         ),
+        icon: const Icon(Icons.call, size: 20),
+        label: Text(label, style: const TextStyle(fontSize: 18)),
+        onPressed: _busy ? null : onPressed,
       ),
     );
   }
@@ -888,8 +941,15 @@ class _CustomerProfilePageState extends ConsumerState<CustomerProfilePage> {
     CommonToast.success('已删除跟进记录', context: context);
   }
 
-  Future<void> _dial() async {
+  Future<void> _dial(int slot) async {
     if (_busy) return;
+    final String number = slot == 2
+        ? (NumberMeta.backupPhoneOf(_customer) ?? '')
+        : _customer.phone.trim();
+    if (number.isEmpty) {
+      CommonToast.show(AppConstants.MSG_PHONE2_NOT_FILLED, context: context);
+      return;
+    }
     await _saveInterval(_intervalController.text);
     if (!mounted) return;
     setState(() => _busy = true);
@@ -898,7 +958,7 @@ class _CustomerProfilePageState extends ConsumerState<CustomerProfilePage> {
       await _persist();
       if (!mounted) return;
       setState(() {});
-      await CallUtils.makeCall(context, _customer.phone);
+      await CallUtils.makeCall(context, number);
     } finally {
       if (mounted) setState(() => _busy = false);
     }

@@ -39,7 +39,9 @@ class CustomerTile extends StatelessWidget {
   /// 展示用姓名：空或等于手机号时显示「未填写」
   static String _displayName(Customer customer) {
     final String name = customer.name.trim();
-    if (name.isEmpty || name == customer.phone.trim()) return '未填写';
+    if (name.isEmpty || name == customer.phone.trim()) {
+      return AppConstants.LABEL_EMPTY_VALUE;
+    }
     return name;
   }
 
@@ -50,7 +52,7 @@ class CustomerTile extends StatelessWidget {
     final int duration = NumberMeta.isConnected(customer)
         ? NumberMeta.durationSecOf(customer)
         : 0;
-    return '${AppConstants.LABEL_LAST_CALL}：'
+    return '${AppConstants.LABEL_LAST_CALL}:'
         '${formatDuration(duration)}/${_dateTimeFormat.format(at)}';
   }
 
@@ -76,13 +78,13 @@ class CustomerTile extends StatelessWidget {
       if (area.isNotEmpty) area,
     ];
     final List<String> phoneParts = <String>[
-      '${AppConstants.LABEL_PHONE1}：${customer.phone}',
-      if (backupPhone != null) '${AppConstants.LABEL_PHONE2}：$backupPhone',
+      '${AppConstants.LABEL_PHONE1}:${customer.phone}',
+      if (backupPhone != null) '${AppConstants.LABEL_PHONE2}:$backupPhone',
     ];
     final String recordText = lastRecord == null
         ? ''
-        : '${AppConstants.LABEL_LAST_RECORD}：'
-            '${recordSlot == 2 ? '${AppConstants.LABEL_PHONE2}：' : ''}'
+        : '${AppConstants.LABEL_LAST_RECORD}:'
+            '${recordSlot == 2 ? '${AppConstants.LABEL_PHONE2}:' : ''}'
             '${lastRecord.text}';
 
     return Card(
@@ -121,8 +123,8 @@ class CustomerTile extends StatelessWidget {
                   const SizedBox(width: 8),
                   Expanded(
                     child: _line(
-                      '${AppConstants.LABEL_CONTACT_NAME}：'
-                      '${contactParts.join('    ')}',
+                      '${AppConstants.LABEL_CONTACT_NAME}:'
+                      '${contactParts.join('')}',
                       colorScheme.onSurface,
                       15,
                       FontWeight.w500,
@@ -139,7 +141,7 @@ class CustomerTile extends StatelessWidget {
               if (remark.isNotEmpty) ...<Widget>[
                 const SizedBox(height: 4),
                 _line(
-                  '${AppConstants.LABEL_REMARK}：$remark',
+                  '${AppConstants.LABEL_REMARK}:$remark',
                   _subColor(colorScheme),
                   13,
                 ),
