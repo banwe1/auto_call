@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:intl/intl.dart';
 
+import '../../constants/AppConstants.dart';
 import '../../components/CommonToast.dart';
 import '../../components/CustomAppBar.dart';
 import '../../services/BatchService.dart';
@@ -807,7 +808,7 @@ class _ImportPageState extends ConsumerState<ImportPage> {
               ? entry.name!
               : entry.phone
           ..phone = entry.phone
-          ..tag = '初访'
+          ..tag = AppConstants.DEFAULT_LABEL
           ..rating = 1
           ..createdAt = now;
         NumberMeta.setBatch(customer, batch.id, batchName: batch.name);

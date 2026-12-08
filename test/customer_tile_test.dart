@@ -2,24 +2,18 @@ import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 import 'package:auto_call/components/CustomerTile.dart';
+import 'package:auto_call/components/CustomerTypeBadge.dart';
 import 'package:auto_call/constants/AppConstants.dart';
 import 'package:auto_call/viewmodels/Customer.dart';
 
-/// 构造一个测试用客户（字段与 Isar 模型一致）
-Customer _customer({
-  String tag = '初访',
-  int rating = 3,
-  String? note,
-}) {
-  return Customer()
-    ..id = 1
-    ..name = '张三'
-    ..phone = '13800138000'
-    ..tag = tag
-    ..createdAt = DateTime(2026, 12, 2, 9, 5, 7)
-    ..rating = rating
-    ..note = note;
-}
+Customer _customer({String? note}) => Customer()
+  ..id = 1
+  ..name = '张三'
+  ..phone = '13800138000'
+  ..tag = '客户'
+  ..createdAt = DateTime(2026, 12, 8, 9, 5, 7)
+  ..rating = 1
+  ..note = note;
 
 Widget _wrap(Widget child) {
   return MaterialApp(
@@ -29,120 +23,48 @@ Widget _wrap(Widget child) {
 }
 
 void main() {
-  group('跟进状态配色', () {
-    test('五个新选项各用自己的颜色', () {
-      expect(AppConstants.followStatusColor('初访'), AppColors.FOLLOW_INITIAL);
-      expect(AppConstants.followStatusColor('意向'), AppColors.FOLLOW_INTENT);
-      expect(AppConstants.followStatusColor('报价'), AppColors.FOLLOW_QUOTE);
-      expect(AppConstants.followStatusColor('成交'), AppColors.FOLLOW_DEAL);
-      expect(AppConstants.followStatusColor('流失'), AppColors.FOLLOW_LOST);
-    });
-
-    test('旧数据归一化后取同色', () {
-      expect(AppConstants.followStatusColor('已成交'), AppColors.FOLLOW_DEAL);
-      expect(AppConstants.followStatusColor('无效'), AppColors.FOLLOW_LOST);
-      expect(AppConstants.followStatusColor('跟进中'), AppColors.FOLLOW_INTENT);
-    });
-
-    test('无法识别的状态回退主题蓝', () {
-      expect(AppConstants.followStatusColor(''), AppColors.PRIMARY);
-      expect(AppConstants.followStatusColor('别的状态'), AppColors.PRIMARY);
-    });
+  test('客户类型配色：A 红 / B 橙 / C 蓝 / D 绿 / E 黑', () {
+    expect(AppConstants.customerTypeColor('A'), AppColors.TYPE_A);
+    expect(AppConstants.customerTypeColor('B'), AppColors.TYPE_B);
+    expect(AppConstants.customerTypeColor('C'), AppColors.TYPE_C);
+    expect(AppConstants.customerTypeColor('D'), AppColors.TYPE_D);
+    expect(AppConstants.customerTypeColor('E'), AppColors.TYPE_E);
+    expect(AppConstants.customerTypeColor('未知'), AppColors.TYPE_E);
   });
 
-  testWidgets('状态标签按跟进状态配色并显示归一化文案', (WidgetTester tester) async {
+  testWidgets('卡片显示类型徽标、电话1/电话2、备注、上次通话、最后一条跟进', (WidgetTester tester) async {
     await tester.pumpWidget(
       _wrap(
         CustomerTile(
-          customer: _customer(tag: '已成交'),
+          customer: _customer(
+            note: '{"type":"A","plot":"金地","backupPhone":"13900139000",'
+                '"remark":"重点客户","dialedAt":"2026-12-08T11:00:00.000",'
+                '"records":[{"at":"2026-12-08T10:30:00.000","text":"已加微信"}]}',
+          ),
           onTap: () {},
         ),
       ),
     );
 
-    // 旧数据「已成交」显示为「成交」，颜色为成交橙
-    expect(find.text('成交'), findsOneWidget);
-    final Container chip = tester.widget<Container>(
-      find
-          .ancestor(of: find.text('成交'), matching: find.byType(Container))
-          .first,
-    );
-    expect((chip.decoration! as BoxDecoration).color, AppColors.FOLLOW_DEAL);
+    expect(find.byType(CustomerTypeBadge), findsOneWidget);
+    expect(find.text('A'), findsOneWidget);
+    expect(find.textContaining('金地'), findsOneWidget);
+    expect(find.textContaining('13800138000'), findsOneWidget);
+    expect(find.textContaining('13900139000'), findsOneWidget);
+    expect(find.textContaining('重点客户'), findsOneWidget);
+    expect(find.textContaining('2026/12/08 11:00:00'), findsOneWidget);
+    expect(find.textContaining('已加微信'), findsOneWidget);
   });
 
-  testWidgets('创建时间格式为 yyyy年MM月dd日 HH:mm:ss', (WidgetTester tester) async {
+  testWidgets('空字段不显示备注 / 上次通话 / 最后一条跟进', (WidgetTester tester) async {
     await tester.pumpWidget(
       _wrap(
-        CustomerTile(
-          customer: _customer(),
-          onTap: () {},
-        ),
+        CustomerTile(customer: _customer(note: '{"type":"E"}'), onTap: () {}),
       ),
     );
 
-    expect(find.text('2026年12月02日 09:05:07'), findsOneWidget);
-  });
-
-  testWidgets('未收藏为空心灰心，收藏后变红心', (WidgetTester tester) async {
-    await tester.pumpWidget(
-      _wrap(
-        CustomerTile(
-          customer: _customer(),
-          onTap: () {},
-        ),
-      ),
-    );
-
-    expect(find.byIcon(Icons.favorite_border), findsOneWidget);
-    expect(find.byIcon(Icons.favorite), findsNothing);
-
-    await tester.pumpWidget(
-      _wrap(
-        CustomerTile(
-          customer: _customer(note: '{"fav":true}'),
-          onTap: () {},
-        ),
-      ),
-    );
-    await tester.pump();
-
-    expect(find.byIcon(Icons.favorite), findsOneWidget);
-    final Icon heart = tester.widget<Icon>(find.byIcon(Icons.favorite));
-    expect(heart.color, AppColors.FAVORITE);
-  });
-
-  testWidgets('点击红心触发回调，且不触发整行 onTap', (WidgetTester tester) async {
-    int favoriteTaps = 0;
-    int rowTaps = 0;
-
-    await tester.pumpWidget(
-      _wrap(
-        CustomerTile(
-          customer: _customer(note: '{"fav":true}'),
-          onTap: () => rowTaps++,
-          onFavoriteToggle: () => favoriteTaps++,
-        ),
-      ),
-    );
-
-    await tester.tap(find.byIcon(Icons.favorite));
-    await tester.pump();
-
-    expect(favoriteTaps, 1);
-    expect(rowTaps, 0);
-  });
-
-  testWidgets('星级数量跟随 rating', (WidgetTester tester) async {
-    await tester.pumpWidget(
-      _wrap(
-        CustomerTile(
-          customer: _customer(rating: 3),
-          onTap: () {},
-        ),
-      ),
-    );
-
-    expect(find.byIcon(Icons.star), findsNWidgets(3));
-    expect(find.byIcon(Icons.star_border), findsNWidgets(2));
+    expect(find.textContaining('备注'), findsNothing);
+    expect(find.textContaining('上次通话时间'), findsNothing);
+    expect(find.textContaining('最后一条跟进记录'), findsNothing);
   });
 }

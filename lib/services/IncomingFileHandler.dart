@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 
 import '../components/CommonToast.dart';
+import '../pages/customer/CustomerImportPage.dart';
 import '../pages/import/ImportPage.dart';
 import '../routes/AppRouter.dart';
 import 'IncomingFileChannel.dart';
@@ -33,6 +34,13 @@ Future<void> handleIncomingFile(IncomingFile file) async {
   // 这里按签名 + 短时间窗去重，避免重复弹出导入向导。
   if (_isDuplicate(file)) return;
 
+  // xlsx 客户资料：直接进入「导入客户」流程（工作表名 = 客户标签）
+  final String lowerName = file.name.toLowerCase();
+  if (lowerName.endsWith('.xlsx') || lowerName.endsWith('.xls')) {
+    _openCustomerImport(file);
+    return;
+  }
+
   final int parseType = await ImportSettings.load();
   final bool allowLandline = ImportSettings.allowLandline(parseType);
 
@@ -50,6 +58,25 @@ Future<void> handleIncomingFile(IncomingFile file) async {
   }
 
   _openImport(result.entries, file.name);
+}
+
+/// 打开「导入客户」页并预置表格字节（分享/打开 xlsx 时）
+void _openCustomerImport(IncomingFile file, {int attempt = 0}) {
+  WidgetsBinding.instance.addPostFrameCallback((_) {
+    final NavigatorState? nav = appNavigatorKey.currentState;
+    if (nav == null) {
+      if (attempt < 30) _openCustomerImport(file, attempt: attempt + 1);
+      return;
+    }
+    nav.push(
+      MaterialPageRoute<void>(
+        builder: (BuildContext context) => CustomerImportPage(
+          initialBytes: file.bytes,
+          initialName: file.name,
+        ),
+      ),
+    );
+  });
 }
 
 /// 导航器在冷启动首帧前可能尚未挂载，等一帧再推入导入向导。

@@ -28,6 +28,8 @@ dependencies:
   fluwx: ^5.7.5
   file_selector: ^1.1.0
   charset_converter: ^2.3.0
+  # 客户资料导入/导出：纯 Dart 读写 xlsx（多工作表 = 多标签），见 CustomerXlsxService
+  excel: ^4.0.6
 
 dev_dependencies:
   flutter_test:

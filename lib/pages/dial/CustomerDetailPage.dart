@@ -412,7 +412,14 @@ class _CustomerDetailPageState extends ConsumerState<CustomerDetailPage> {
         return;
       }
 
-      // 已拨打：直接重拨该号码
+      // 已拨打：只有已经是「客户」的号码才更新联络时间；
+      // 任务号码的联络时间留给「标记客户」时由编辑页写入（拨打时间 + 默认间隔 30）
+      if (NumberMeta.markOf(_customer) == NumberMeta.markCustomer) {
+        NumberMeta.setContactPlan(_customer, contactAt: DateTime.now());
+        await ref
+            .read(storageServiceProvider)
+            .updateCustomers(<Customer>[_customer]);
+      }
       await DialChannel.dial(_customer.phone);
       _changed = true;
     } catch (e) {

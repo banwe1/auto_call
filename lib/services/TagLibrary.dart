@@ -38,8 +38,13 @@ class TagLibrary {
       return AppConstants.MSG_TAG_TOO_LONG;
     }
     final List<String> custom = await load();
-    if (AppConstants.PRESET_TAGS.contains(value) || custom.contains(value)) {
+    if (value == AppConstants.DEFAULT_LABEL ||
+        AppConstants.PRESET_TAGS.contains(value) ||
+        custom.contains(value)) {
       return AppConstants.MSG_TAG_EXISTS;
+    }
+    if (custom.length >= AppConstants.MAX_CUSTOM_TAGS) {
+      return AppConstants.MSG_CUSTOM_TAG_LIMIT;
     }
     await _save(<String>[...custom, value]);
     return null;

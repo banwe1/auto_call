@@ -25,6 +25,9 @@ class MainActivity : FlutterActivity() {
     // 功能：接收「用本 App 打开 / 分享到本 App」的纯文本文件（见 OpenFileBridge.kt）
     private var openFileBridge: OpenFileBridge? = null
 
+    // 功能：客户资料 xlsx 导出到「下载/自动拨号」（见 ExportBridge.kt）
+    private var exportBridge: ExportBridge? = null
+
     /** 安全修复（Aikido #29803807）：外部拉起后尚未见到真实用户操作 → 暂不恢复倒计时 */
     private var pendingForegroundResume = false
 
@@ -54,6 +57,7 @@ class MainActivity : FlutterActivity() {
         super.configureFlutterEngine(flutterEngine)
         dialBridge = DialBridge(this, flutterEngine.dartExecutor.binaryMessenger)
         openFileBridge = OpenFileBridge(this, flutterEngine.dartExecutor.binaryMessenger)
+        exportBridge = ExportBridge(this, flutterEngine.dartExecutor.binaryMessenger)
     }
 
     override fun onRequestPermissionsResult(

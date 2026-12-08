@@ -10,6 +10,7 @@ import '../../services/NumberMeta.dart';
 import '../../viewmodels/BatchProvider.dart';
 import '../../viewmodels/Customer.dart';
 import '../../viewmodels/CustomerProvider.dart';
+import '../customer/AddCustomer.dart';
 
 const Color _accent = Color(0xFF3D7CF6);
 const Color _blueDeep = Color(0xFF2C4A9A);
@@ -330,6 +331,17 @@ class _DialRunPageState extends ConsumerState<DialRunPage> {
     if (mounted) {
       CommonToast.success('已标记为 ${NumberMeta.markLabel(mark)}',
           context: context);
+    }
+    // 标记为客户后进入编辑页：联络时间默认取本次拨打时间、间隔默认 30 天
+    if (mark == NumberMeta.markCustomer) {
+      if (!mounted) return;
+      await Navigator.of(context).push(
+        MaterialPageRoute<void>(
+          builder: (BuildContext context) =>
+              AddCustomerPage(initialCustomer: current),
+        ),
+      );
+      if (mounted) await _load();
     }
   }
 

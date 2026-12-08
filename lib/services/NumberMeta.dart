@@ -226,6 +226,167 @@ class NumberMeta {
     return !hasBatch(customer);
   }
 
+  // ---------------- 客户资料（单标签 / 类型 / 联络计划 / 跟进记录） ----------------
+
+  /// 旧版跟进状态：不再作为标签，统一归入默认标签「客户」
+  static const Set<String> _legacyStatuses = <String>{
+    '初访',
+    '意向',
+    '报价',
+    '成交',
+    '流失',
+    '跟进中',
+    '有意向',
+    '已成交',
+    '无效',
+  };
+
+  /// 客户标签（单选）：优先 [Customer.tag]；旧数据 tag 是跟进状态时，
+  /// 回退到旧多标签数组的第一个，再兜底默认标签「客户」。
+  static String labelOf(Customer customer) {
+    final String raw = customer.tag.trim();
+    if (raw.isNotEmpty && !_legacyStatuses.contains(raw)) return raw;
+    final List<String> tags = tagsOf(customer);
+    if (tags.isNotEmpty) return tags.first;
+    return AppConstants.DEFAULT_LABEL;
+  }
+
+  /// 设置客户标签（单标签），并移除旧的多标签数组，避免同一数据两种来源
+  static void setLabel(Customer customer, String label) {
+    final String value = label.trim();
+    customer.tag = value.isEmpty ? AppConstants.DEFAULT_LABEL : value;
+    final Map<String, dynamic> data = raw(customer);
+    data.remove('tags');
+    data.remove('industries');
+    _write(customer, data);
+  }
+
+  /// 客户类型 A~E（未知一律 E）
+  static String typeOf(Customer customer) {
+    final dynamic value = raw(customer)['type'];
+    return AppConstants.normalizeCustomerType(value is String ? value : '');
+  }
+
+  static void setType(Customer customer, String type) {
+    final Map<String, dynamic> data = raw(customer);
+    data['type'] = AppConstants.normalizeCustomerType(type);
+    _write(customer, data);
+  }
+
+  static String plotOf(Customer customer) => _textOf(customer, 'plot');
+  static String roomOf(Customer customer) => _textOf(customer, 'room');
+  static String areaOf(Customer customer) => _textOf(customer, 'area');
+
+  static String _textOf(Customer customer, String key) {
+    final dynamic value = raw(customer)[key];
+    return value is String ? value.trim() : '';
+  }
+
+  /// 联络时间（note.contactAt）；未记录时返回 null
+  static DateTime? contactAtOf(Customer customer) {
+    final dynamic value = raw(customer)['contactAt'];
+    if (value is! String) return null;
+    return DateTime.tryParse(value);
+  }
+
+  /// 实际用于计算/展示的联络时间：联络时间 → 最近拨打时间 → 创建时间
+  static DateTime effectiveContactAtOf(Customer customer) {
+    return contactAtOf(customer) ?? dialedAtOf(customer) ?? customer.createdAt;
+  }
+
+  /// 间隔天数（默认 0，限制在 0 ~ MAX_INTERVAL_DAYS）
+  static int intervalDaysOf(Customer customer) {
+    final dynamic value = raw(customer)['intervalDays'];
+    final int days = value is num ? value.toInt() : 0;
+    if (days <= 0) return 0;
+    return days > AppConstants.MAX_INTERVAL_DAYS
+        ? AppConstants.MAX_INTERVAL_DAYS
+        : days;
+  }
+
+  /// 下次联络 = 联络时间 + 间隔天数
+  static DateTime nextContactOf(Customer customer) {
+    return effectiveContactAtOf(customer)
+        .add(Duration(days: intervalDaysOf(customer)));
+  }
+
+  static void setContactPlan(
+    Customer customer, {
+    DateTime? contactAt,
+    int? intervalDays,
+  }) {
+    final Map<String, dynamic> data = raw(customer);
+    if (contactAt != null) {
+      data['contactAt'] = contactAt.toIso8601String();
+    }
+    if (intervalDays != null) {
+      int days = intervalDays < 0 ? 0 : intervalDays;
+      if (days > AppConstants.MAX_INTERVAL_DAYS) {
+        days = AppConstants.MAX_INTERVAL_DAYS;
+      }
+      data['intervalDays'] = days;
+    }
+    _write(customer, data);
+  }
+
+  /// 跟进记录（按时间升序存储；展示时可反向取最新在前）
+  static List<FollowRecord> recordsOf(Customer customer) {
+    final dynamic rawList = raw(customer)['records'];
+    if (rawList is! List) return <FollowRecord>[];
+    final List<FollowRecord> records = <FollowRecord>[];
+    for (final dynamic item in rawList) {
+      final FollowRecord? record = FollowRecord.fromJson(item);
+      if (record != null) records.add(record);
+    }
+    records.sort((FollowRecord a, FollowRecord b) => a.at.compareTo(b.at));
+    return records;
+  }
+
+  /// 最近一条跟进记录（时间最新）
+  static FollowRecord? lastRecordOf(Customer customer) {
+    final List<FollowRecord> records = recordsOf(customer);
+    return records.isEmpty ? null : records.last;
+  }
+
+  /// 新增一条跟进记录（时间默认当前时间，App 端不可修改）
+  static void addRecord(Customer customer, String text, {DateTime? at}) {
+    final String content = text.trim();
+    if (content.isEmpty) return;
+    final List<FollowRecord> records = recordsOf(customer)
+      ..add(FollowRecord(at: at ?? DateTime.now(), text: content));
+    records.sort((FollowRecord a, FollowRecord b) => a.at.compareTo(b.at));
+    _writeRecords(customer, records);
+  }
+
+  static void setRecords(Customer customer, List<FollowRecord> records) {
+    final List<FollowRecord> sorted = List<FollowRecord>.of(records)
+      ..sort((FollowRecord a, FollowRecord b) => a.at.compareTo(b.at));
+    _writeRecords(customer, sorted);
+  }
+
+  /// 删除指定记录（按时间 + 内容匹配）；返回是否删除成功
+  static bool removeRecord(Customer customer, FollowRecord record) {
+    final List<FollowRecord> records = recordsOf(customer);
+    final int index = records.indexWhere(
+      (FollowRecord e) => e.at == record.at && e.text == record.text,
+    );
+    if (index < 0) return false;
+    records.removeAt(index);
+    _writeRecords(customer, records);
+    return true;
+  }
+
+  static void _writeRecords(Customer customer, List<FollowRecord> records) {
+    final Map<String, dynamic> data = raw(customer);
+    if (records.isEmpty) {
+      data.remove('records');
+    } else {
+      data['records'] =
+          records.map((FollowRecord e) => e.toJson()).toList(growable: false);
+    }
+    _write(customer, data);
+  }
+
   // ---------------- 写 ----------------
 
   static void _write(Customer customer, Map<String, dynamic> data) {
@@ -291,6 +452,33 @@ class NumberMeta {
       'category': 'dial_task',
     });
   }
+}
+
+/// 一条跟进记录（存于 note.records，展示格式 `yyyy/MM/dd HH:mm:ss：内容`）
+class FollowRecord {
+  const FollowRecord({required this.at, required this.text});
+
+  /// 记录时间（App 添加时自动取当前时间）
+  final DateTime at;
+
+  /// 记录内容（仅文本）
+  final String text;
+
+  static FollowRecord? fromJson(dynamic raw) {
+    if (raw is! Map) return null;
+    final dynamic atValue = raw['at'];
+    final dynamic textValue = raw['text'];
+    if (textValue is! String || textValue.trim().isEmpty) return null;
+    if (atValue is! String) return null;
+    final DateTime? at = DateTime.tryParse(atValue);
+    if (at == null) return null;
+    return FollowRecord(at: at, text: textValue.trim());
+  }
+
+  Map<String, dynamic> toJson() => <String, dynamic>{
+        'at': at.toIso8601String(),
+        'text': text,
+      };
 }
 
 /// [NumberMeta.raw] 的缓存项：note 原文 + 解析结果

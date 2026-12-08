@@ -24,6 +24,13 @@ class AppColors {
 
   /// 收藏红心
   static const Color FAVORITE = Color(0xFFE53935);
+
+  /// 客户类型配色：A 红 / B 橙 / C 蓝 / D 绿 / E 黑
+  static const Color TYPE_A = Color(0xFFE53935);
+  static const Color TYPE_B = Color(0xFFFF9800);
+  static const Color TYPE_C = Color(0xFF2196F3);
+  static const Color TYPE_D = Color(0xFF4CAF50);
+  static const Color TYPE_E = Color(0xFF000000);
 }
 
 /// 全局业务常量与文案配置
@@ -109,6 +116,83 @@ class AppConstants {
 
   /// 单个标签最大字数
   static const int MAX_TAG_LENGTH = 10;
+
+  /// 默认标签：客户只能属于一个标签，未指定时归入「客户」
+  static const String DEFAULT_LABEL = '客户';
+
+  /// 下拉筛选的「全部」项
+  static const String LABEL_ALL_LABELS = '全部';
+
+  /// 自定义标签数量上限（表格工作表名作为标签时不受此限制）
+  static const int MAX_CUSTOM_TAGS = 30;
+  static const String MSG_CUSTOM_TAG_LIMIT = '自定义标签最多 30 个';
+
+  /// 客户类型：A 最重要客户，E 最不重要客户
+  static const String LABEL_CUSTOMER_TYPE = '客户类型';
+  static const List<String> CUSTOMER_TYPES = <String>['A', 'B', 'C', 'D', 'E'];
+  static const String DEFAULT_CUSTOMER_TYPE = 'E';
+
+  static const Map<String, Color> CUSTOMER_TYPE_COLORS = <String, Color>{
+    'A': AppColors.TYPE_A,
+    'B': AppColors.TYPE_B,
+    'C': AppColors.TYPE_C,
+    'D': AppColors.TYPE_D,
+    'E': AppColors.TYPE_E,
+  };
+
+  /// 客户类型归一化：仅识别 A~E（容忍「A类 / a 级」写法），否则回退 E
+  static String normalizeCustomerType(String raw) {
+    final String value = raw.trim().toUpperCase();
+    if (value.isEmpty) return DEFAULT_CUSTOMER_TYPE;
+    final String first = value[0];
+    return CUSTOMER_TYPES.contains(first) ? first : DEFAULT_CUSTOMER_TYPE;
+  }
+
+  static Color customerTypeColor(String raw) =>
+      CUSTOMER_TYPE_COLORS[normalizeCustomerType(raw)] ?? AppColors.TYPE_E;
+
+  /// 联络计划字段
+  static const String LABEL_CONTACT_TIME = '联络时间';
+  static const String LABEL_INTERVAL_DAYS = '间隔（天）';
+  static const String LABEL_NEXT_CONTACT = '下次联络';
+  static const String LABEL_LAST_CALL = '上次通话时间';
+  static const String LABEL_LAST_RECORD = '最后一条跟进记录';
+  static const String LABEL_FOLLOW_RECORDS = '跟进记录';
+  static const String LABEL_ADD_RECORD = '添加记录';
+  static const String HINT_RECORD_INPUT = '请输入跟进内容';
+  static const String MSG_DELETE_RECORD_CONFIRM = '删除该项目吗？';
+  static const int DEFAULT_INTERVAL_DAYS = 30;
+  static const int MAX_INTERVAL_DAYS = 3650;
+  static const String LABEL_DAYS_SUFFIX = '天';
+
+  /// 客户资料字段
+  static const String LABEL_PLOT = '楼盘';
+  static const String LABEL_ROOM = '房号';
+  static const String LABEL_AREA = '面积';
+  static const String LABEL_PHONE1 = '电话1';
+  static const String LABEL_PHONE2 = '电话2';
+  static const String LABEL_CONTACT_NAME = '联系人';
+
+  /// 日期时间格式（对齐模板 yyyy/m/d h:mm:ss）
+  static const String DATE_FORMAT_DATE_TIME = 'yyyy/MM/dd HH:mm:ss';
+  static const String DATE_FORMAT_DATE = 'yyyy/MM/dd';
+
+  /// 排序
+  static const String LABEL_SORT = '排序';
+  static const String LABEL_SORT_ASC = '顺序';
+  static const String LABEL_SORT_DESC = '逆序';
+
+  /// 客户导入导出
+  static const String LABEL_IMPORT_CUSTOMERS = '导入';
+  static const String LABEL_EXPORT_CUSTOMERS = '导出';
+  static const String TITLE_CUSTOMER_IMPORT = '导入客户';
+  static const String TITLE_CUSTOMER_PROFILE = '客户资料';
+  static const String LABEL_DOWNLOAD_TEMPLATE = '下载模板';
+  static const String MSG_IMPORT_EMPTY = '表格里没有可导入的客户';
+  static const String MSG_IMPORT_XLSX_ONLY = '请选择 xlsx 格式的表格文件';
+  static const String MSG_EXPORT_EMPTY = '没有可导出的客户';
+  static const String MSG_EXPORT_UNSUPPORTED = '当前平台暂不支持导出到文件';
+  static const String MSG_TEMPLATE_UNSUPPORTED = '当前平台暂不支持导出模板';
 
   /// 跟进状态（与参考 app 一致）
   static const List<String> FOLLOW_STATUS_OPTIONS = <String>[

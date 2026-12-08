@@ -103,17 +103,13 @@ class _TagManagePageState extends ConsumerState<TagManagePage> {
     final bool removed = await TagLibrary.remove(tag);
     if (!removed) return;
 
-    // 同步清理客户数据中已使用的该标签
+    // 客户标签为单选：删除标签后，使用该标签的客户统一回到默认标签「客户」
     final StorageService storage = ref.read(storageServiceProvider);
     final List<Customer> all = await storage.getAllCustomers();
     final List<Customer> changed = <Customer>[];
     for (final Customer customer in all) {
-      final List<String> tags = NumberMeta.tagsOf(customer);
-      if (tags.contains(tag)) {
-        NumberMeta.setTags(
-          customer,
-          tags.where((String t) => t != tag).toList(),
-        );
+      if (NumberMeta.labelOf(customer) == tag || customer.tag.trim() == tag) {
+        NumberMeta.setLabel(customer, AppConstants.DEFAULT_LABEL);
         changed.add(customer);
       }
     }
@@ -124,7 +120,7 @@ class _TagManagePageState extends ConsumerState<TagManagePage> {
     ref.invalidate(customerListProvider);
     await _load();
     if (!mounted) return;
-    CommonToast.success('已删除标签：$tag（同步清理 ${changed.length} 个客户）',
+    CommonToast.success('已删除标签：$tag（${changed.length} 个客户已改为「客户」）',
         context: context);
   }
 
@@ -150,9 +146,10 @@ class _TagManagePageState extends ConsumerState<TagManagePage> {
               children: <Widget>[
                 _sectionTitle('预设标签（不可删除）'),
                 Wrap(
-                  children: AppConstants.PRESET_TAGS
-                      .map((String tag) => TagText(label: tag))
-                      .toList(),
+                  children: <String>[
+                    AppConstants.DEFAULT_LABEL,
+                    ...AppConstants.PRESET_TAGS,
+                  ].map((String tag) => TagText(label: tag)).toList(),
                 ),
                 const SizedBox(height: 20),
                 _sectionTitle('自定义标签'),

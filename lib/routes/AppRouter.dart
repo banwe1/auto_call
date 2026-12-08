@@ -12,6 +12,7 @@ import '../pages/settings/components/TagManagePage.dart';
 import '../pages/login/index.dart';
 import '../pages/profile/index.dart';
 import '../pages/customer/AddCustomer.dart';
+import '../pages/customer/CustomerProfilePage.dart';
 import '../constants/AppConstants.dart';
 import '../services/DialServiceEngine.dart';
 import '../viewmodels/Customer.dart';
@@ -118,6 +119,15 @@ final router = GoRouter(
         return AddCustomerPage(initialCustomer: customer);
       },
     ),
+    // 客户资料页（从客户列表点客户进入）
+    GoRoute(
+      path: '/customer/profile',
+      parentNavigatorKey: _rootNavigatorKey,
+      builder: (context, state) {
+        final customer = state.extra as Customer;
+        return CustomerProfilePage(customer: customer);
+      },
+    ),
   ],
 );
 
@@ -153,7 +163,7 @@ class _ScaffoldWithNavBarState extends ConsumerState<ScaffoldWithNavBar> {
       bottomNavigationBar: BottomNavigationBar(
         // 获取当前路由路径来决定选中的 Tab
         currentIndex: _calculateSelectedIndex(context),
-        onTap: (int idx) => _onItemTapped(idx, context, ref),
+        onTap: (int idx) => _onItemTapped(idx, context),
         // 主题配置（在 ThemeProvider 中统一定义）
         items: const [
           BottomNavigationBarItem(
@@ -216,14 +226,12 @@ class _ScaffoldWithNavBarState extends ConsumerState<ScaffoldWithNavBar> {
   }
 
   /// 导航点击跳转处理
-  void _onItemTapped(int index, BuildContext context, WidgetRef ref) {
+  void _onItemTapped(int index, BuildContext context) {
     switch (index) {
       case 0:
         GoRouter.of(context).go('/');
         break;
       case 1:
-        // 每次点击客户导航栏，重置子页面为客户列表
-        ref.read(customerTabProvider.notifier).state = 0;
         GoRouter.of(context).go('/customer');
         break;
       case 2:
