@@ -1,0 +1,91 @@
+import 'dart:convert';
+import 'dart:io';
+
+import 'package:auto_call_contract/auto_call_contract.dart';
+
+/// PC Hub 联系人存储抽象。
+///
+/// 抽象出存储层的目的：单元测试用内存实现、运行时用文件实现，服务端逻辑
+/// 与落盘方式解耦。保存语义为“覆盖式全量快照”，实现方需自行处理并发与原子性。
+abstract class PcHubStorage {
+  /// 读取已持久化的联系人快照（按 UID 去重，后者覆盖前者）。
+  Future<List<CustomerContact>> load();
+
+  /// 覆盖式持久化全部联系人快照（含 tombstone 删除记录）。
+  Future<void> save(Iterable<CustomerContact> contacts);
+}
+
+/// 内存实现：测试与无持久化场景使用，不做任何磁盘写入。
+class InMemoryPcHubStorage implements PcHubStorage {
+  InMemoryPcHubStorage([
+    Iterable<CustomerContact> initial = const <CustomerContact>[],
+  ]) : _contacts = <String, CustomerContact>{
+         for (final CustomerContact contact in initial) contact.uid: contact,
+       };
+
+  final Map<String, CustomerContact> _contacts;
+
+  @override
+  Future<List<CustomerContact>> load() async =>
+      _contacts.values.toList(growable: false);
+
+  @override
+  Future<void> save(Iterable<CustomerContact> contacts) async {
+    _contacts
+      ..clear()
+      ..addEntries(
+        contacts.map(
+          (CustomerContact contact) =>
+              MapEntry<String, CustomerContact>(contact.uid, contact),
+        ),
+      );
+  }
+}
+
+/// 文件实现：把全部快照写成一个 JSON 数组。
+///
+/// 写入先写临时文件再替换，尽量避免半截文件；个人本机工具场景下足够。
+class FilePcHubStorage implements PcHubStorage {
+  FilePcHubStorage(this.file);
+
+  /// 用绝对路径构造。
+  FilePcHubStorage.atPath(String path) : file = File(path);
+
+  final File file;
+
+  @override
+  Future<List<CustomerContact>> load() async {
+    if (!await file.exists()) return <CustomerContact>[];
+    final String text = await file.readAsString();
+    if (text.trim().isEmpty) return <CustomerContact>[];
+    final dynamic decoded = jsonDecode(text);
+    if (decoded is! List) return <CustomerContact>[];
+    final Map<String, CustomerContact> byUid = <String, CustomerContact>{};
+    for (final dynamic item in decoded) {
+      if (item is! Map) continue;
+      final CustomerContact contact = CustomerContact.fromJson(
+        item.map(
+          (dynamic key, dynamic value) =>
+              MapEntry<String, dynamic>(key.toString(), value),
+        ),
+      );
+      if (contact.uid.isNotEmpty) byUid[contact.uid] = contact;
+    }
+    return byUid.values.toList(growable: false);
+  }
+
+  @override
+  Future<void> save(Iterable<CustomerContact> contacts) async {
+    await file.parent.create(recursive: true);
+    final List<Map<String, dynamic>> data = contacts
+        .map((CustomerContact contact) => contact.toJson())
+        .toList(growable: false);
+    final String text = const JsonEncoder.withIndent('  ').convert(data);
+    final File temp = File('${file.path}.tmp');
+    await temp.writeAsString(text, flush: true);
+    if (await file.exists()) {
+      await file.delete();
+    }
+    await temp.rename(file.path);
+  }
+}

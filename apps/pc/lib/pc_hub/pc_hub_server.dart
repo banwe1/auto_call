@@ -5,21 +5,30 @@ import 'dart:math';
 
 import 'package:auto_call_contract/auto_call_contract.dart';
 
+import 'pc_hub_storage.dart';
+
 /// PC Hub 的最小可运行服务端。
 class PcHubServer {
-  PcHubServer({int? port, String? token, String? pairingCode})
-    : _port = port ?? SyncProtocol.defaultPort,
-      _token = token ?? _randomHex(16),
-      _pairingCode = pairingCode ?? _randomHex(4);
+  PcHubServer({
+    int? port,
+    String? token,
+    String? pairingCode,
+    PcHubStorage? storage,
+  }) : _port = port ?? SyncProtocol.defaultPort,
+       _token = token ?? _randomHex(16),
+       _pairingCode = pairingCode ?? _randomHex(4),
+       _storage = storage ?? InMemoryPcHubStorage();
 
   final int _port;
   final String _token;
   final String _pairingCode;
+  final PcHubStorage _storage;
   final Map<String, CustomerContact> _store = <String, CustomerContact>{};
   final List<WebSocket> _sockets = <WebSocket>[];
 
   HttpServer? _server;
   StreamSubscription<HttpRequest>? _subscription;
+  String? _persistenceError;
 
   int get port => _server?.port ?? _port;
   String get token => _token;
@@ -27,14 +36,51 @@ class PcHubServer {
   bool get running => _server != null;
   int get recordCount => _store.length;
 
+  /// 未删除、按更新时间倒序的联系人快照（供桌面 UI 展示）。
+  List<CustomerContact> get records {
+    final List<CustomerContact> result = _store.values
+        .where((CustomerContact contact) => !contact.deleted)
+        .toList();
+    result.sort(
+      (CustomerContact a, CustomerContact b) =>
+          b.updatedAt.compareTo(a.updatedAt),
+    );
+    return result;
+  }
+
+  /// 最近一次落盘失败信息；正常时为 null。
+  String? get persistenceError => _persistenceError;
+
   Future<void> start() async {
     if (_server != null) return;
+    await _loadPersisted();
     final HttpServer server = await HttpServer.bind(
       InternetAddress.anyIPv4,
       _port,
     );
     _server = server;
     _subscription = server.listen(_handleRequest);
+  }
+
+  Future<void> _loadPersisted() async {
+    try {
+      final List<CustomerContact> loaded = await _storage.load();
+      for (final CustomerContact contact in loaded) {
+        _store[contact.uid] = contact;
+      }
+      _persistenceError = null;
+    } catch (error) {
+      _persistenceError = error.toString();
+    }
+  }
+
+  Future<void> _persist() async {
+    try {
+      await _storage.save(_store.values);
+      _persistenceError = null;
+    } catch (error) {
+      _persistenceError = error.toString();
+    }
   }
 
   Future<void> stop() async {
@@ -175,6 +221,7 @@ class PcHubServer {
       _store[contact.uid] = contact;
     }
     if (result.toSave.isNotEmpty) {
+      unawaited(_persist());
       _broadcast(<String, dynamic>{
         'type': 'changes',
         'records': result.toSave
@@ -183,6 +230,44 @@ class PcHubServer {
       });
     }
     return result;
+  }
+
+  /// 供桌面 UI 直接新增/更新联系人：落库、广播给已连接客户端并持久化。
+  Future<CustomerContact> upsert(CustomerContact contact) async {
+    _store[contact.uid] = contact;
+    _broadcast(<String, dynamic>{
+      'type': 'changes',
+      'records': <Map<String, dynamic>>[contact.toJson()],
+    });
+    await _persist();
+    return contact;
+  }
+
+  /// 批量导入（如固定模板）：走合并引擎，返回合并结果并落盘。
+  Future<CustomerMergeResult> importContacts(
+    List<CustomerContact> contacts,
+  ) async {
+    final CustomerMergeResult result = _mergeIncoming(contacts);
+    await _persist();
+    return result;
+  }
+
+  /// 软删除：写入 deletedAt、版本+1、更新时间，保留 tombstone 供同步。
+  Future<void> delete(String uid) async {
+    final CustomerContact? existing = _store[uid];
+    if (existing == null) return;
+    final DateTime now = DateTime.now();
+    final CustomerContact tombstone = existing.copyWith(
+      version: existing.version + 1,
+      updatedAt: now,
+      deletedAt: now,
+    );
+    _store[uid] = tombstone;
+    _broadcast(<String, dynamic>{
+      'type': 'changes',
+      'records': <Map<String, dynamic>>[tombstone.toJson()],
+    });
+    await _persist();
   }
 
   void _onSocketMessage(WebSocket socket, dynamic data) {
