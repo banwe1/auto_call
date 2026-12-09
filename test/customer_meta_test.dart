@@ -76,14 +76,51 @@ void main() {
     expect(NumberMeta.contactAtOf(customer), DateTime(2026, 1, 2, 9));
   });
 
-  test('任务号码通过 profileId 关联原客户，不进入客户列表', () {
+  test('任务号码通过 contactUid / profileId 关联原客户，不进入客户列表', () {
     final Customer customer = _customer(
-      note: '{"profileId":"1","phoneSlot":2,"batchId":"b1"}',
+      note: '{"contactUid":"u1","profileId":"1","phoneSlot":2,'
+          '"batchId":"b1"}',
     );
+    expect(NumberMeta.contactUidOf(customer), 'u1');
     expect(NumberMeta.profileIdOf(customer), '1');
     expect(NumberMeta.phoneSlotOf(customer), 2);
     expect(NumberMeta.isTaskNumber(customer), isTrue);
     expect(NumberMeta.isCustomer(customer), isFalse);
+  });
+
+  test('UID 稳定，保存时版本递增并刷新更新时间', () {
+    final Customer customer = _customer();
+    final String uid = NumberMeta.ensureUid(customer);
+    expect(uid.length, 32);
+    expect(NumberMeta.ensureUid(customer), uid);
+    expect(NumberMeta.versionOf(customer), 0);
+
+    NumberMeta.prepareForSave(
+      customer,
+      at: DateTime(2026, 12, 9, 10, 30),
+    );
+    expect(NumberMeta.versionOf(customer), 1);
+    expect(NumberMeta.updatedAtOf(customer), DateTime(2026, 12, 9, 10, 30));
+    NumberMeta.prepareForSave(customer);
+    expect(NumberMeta.versionOf(customer), 2);
+  });
+
+  test('旧资料迁移：楼盘/房号/姓名/面积合并，性别移除', () {
+    final Customer customer = _customer(
+      note: '{"plot":"金地","room":"801","area":"88","sex":"male"}',
+    );
+    expect(NumberMeta.migrateLegacyProfile(customer), isTrue);
+    expect(customer.name, '金地801张三88');
+    expect(NumberMeta.raw(customer).containsKey('plot'), isFalse);
+    expect(NumberMeta.raw(customer).containsKey('sex'), isFalse);
+    expect(NumberMeta.migrateLegacyProfile(customer), isFalse);
+  });
+
+  test('软删除写入 deletedAt', () {
+    final Customer customer = _customer();
+    NumberMeta.markDeleted(customer, at: DateTime(2026, 12, 9, 11));
+    expect(NumberMeta.isDeleted(customer), isTrue);
+    expect(NumberMeta.deletedAtOf(customer), DateTime(2026, 12, 9, 11));
   });
 
   test('拨打结果同步联络时间', () {

@@ -41,6 +41,13 @@ packages:
       url: "https://mirrors.tuna.tsinghua.edu.cn/dart-pub/"
     source: hosted
     version: "2.13.0"
+  auto_call_contract:
+    dependency: "direct main"
+    description:
+      path: "packages/auto_call_contract"
+      relative: true
+    source: path
+    version: "0.1.0"
   boolean_selector:
     dependency: transitive
     description:

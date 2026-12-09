@@ -26,10 +26,6 @@ class CustomerDraft {
     required this.type,
     required this.intervalDays,
     this.name,
-    this.plot,
-    this.room,
-    this.area,
-    this.sex,
     this.backupPhone,
     this.remark,
     this.contactAt,
@@ -42,12 +38,6 @@ class CustomerDraft {
   final String type;
   final int intervalDays;
   final String? name;
-  final String? plot;
-  final String? room;
-  final String? area;
-
-  /// male / female / unknown
-  final String? sex;
   final String? backupPhone;
   final String? remark;
 
@@ -86,8 +76,8 @@ class CustomerImportResult {
 ///
 /// 模板约定：一个工作表 = 一个客户标签；列顺序可调整，按表头文字映射：
 /// A 联络时间 / B 间隔（天） / C 下次联络（导入忽略，导出为 =A+B 公式）/
-/// D 姓名 / E 楼盘 / F 房号 / G 性别 / H 面积 / I 电话1 / J 电话2 /
-/// K 备注 / L 跟进记录 / M 客户类型（A~E）
+/// D 姓名 / E 电话1 / F 电话2 / G 备注 / H 跟进记录 /
+/// I 客户类型（A~E） / J 电话2跟进记录
 class CustomerXlsxService {
   CustomerXlsxService._();
 
@@ -109,10 +99,6 @@ class CustomerXlsxService {
     '间隔（天）',
     '下次联络',
     '姓名',
-    '楼盘',
-    '房号',
-    '性别',
-    '面积',
     '电话1',
     '电话2',
     '备注',
@@ -206,10 +192,6 @@ class CustomerXlsxService {
       IntCellValue(intervalDays),
       FormulaCellValue('A$excelRow+B$excelRow'),
       TextCellValue(_nameOf(customer)),
-      TextCellValue(NumberMeta.plotOf(customer)),
-      TextCellValue(NumberMeta.roomOf(customer)),
-      TextCellValue(_sexText(NumberMeta.sexOf(customer))),
-      TextCellValue(NumberMeta.areaOf(customer)),
       TextCellValue(customer.phone.trim()),
       TextCellValue(NumberMeta.backupPhoneOf(customer) ?? ''),
       TextCellValue(NumberMeta.remarkOf(customer) ?? ''),
@@ -240,10 +222,20 @@ class CustomerXlsxService {
     return name;
   }
 
-  static String _sexText(String sex) {
-    if (sex == AppConstants.SEX_MALE) return AppConstants.SEX_MALE_LABEL;
-    if (sex == AppConstants.SEX_FEMALE) return AppConstants.SEX_FEMALE_LABEL;
-    return '';
+  static String? _composeLegacyName(
+    String? name,
+    String? plot,
+    String? room,
+    String? area,
+  ) {
+    final List<String> parts = [
+      if (plot != null && plot.trim().isNotEmpty) plot.trim(),
+      if (room != null && room.trim().isNotEmpty) room.trim(),
+      if (name != null && name.trim().isNotEmpty) name.trim(),
+      if (area != null && area.trim().isNotEmpty) area.trim(),
+    ];
+    if (parts.isEmpty) return null;
+    return parts.join();
   }
 
   static String _safeSheetName(String label) {
@@ -374,6 +366,8 @@ class CustomerXlsxService {
       case '跟进记录':
       case '跟进':
       case '记录':
+      case '电话1跟进记录':
+      case '电话1记录':
         return 'records';
       case '电话2跟进记录':
       case '电话2记录':
@@ -416,11 +410,12 @@ class CustomerXlsxService {
       label: label,
       type: AppConstants.normalizeCustomerType(typeText),
       intervalDays: _cellInt(cell('interval')),
-      name: _nullableText(_cellText(cell('name'))),
-      plot: _nullableText(_cellText(cell('plot'))),
-      room: _nullableText(_cellText(cell('room'))),
-      area: _nullableText(_cellText(cell('area'))),
-      sex: _sexValue(_cellText(cell('sex'))),
+      name: _composeLegacyName(
+        _nullableText(_cellText(cell('name'))),
+        _nullableText(_cellText(cell('plot'))),
+        _nullableText(_cellText(cell('room'))),
+        _nullableText(_cellText(cell('area'))),
+      ),
       backupPhone: backupPhone,
       remark: _nullableText(_cellText(cell('remark'))),
       contactAt: contactAt,
@@ -439,17 +434,6 @@ class CustomerXlsxService {
   static String? _nullableText(String value) {
     final String text = value.trim();
     return text.isEmpty ? null : text;
-  }
-
-  static String? _sexValue(String text) {
-    final String value = text.trim();
-    if (value == '男' || value.toUpperCase() == 'M' || value == 'male') {
-      return AppConstants.SEX_MALE;
-    }
-    if (value == '女' || value.toUpperCase() == 'F' || value == 'female') {
-      return AppConstants.SEX_FEMALE;
-    }
-    return null;
   }
 
   // ---------------- 单元格读取 ----------------
@@ -586,10 +570,6 @@ class CustomerXlsxService {
       'contactAt': contactAt.toIso8601String(),
       'intervalDays': draft.intervalDays,
     };
-    if (draft.plot != null) extra['plot'] = draft.plot;
-    if (draft.room != null) extra['room'] = draft.room;
-    if (draft.area != null) extra['area'] = draft.area;
-    if (draft.sex != null) extra['sex'] = draft.sex;
     if (draft.backupPhone != null) extra['backupPhone'] = draft.backupPhone;
     if (draft.remark != null) extra['remark'] = draft.remark;
     if (draft.records.isNotEmpty) {

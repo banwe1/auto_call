@@ -5,6 +5,7 @@ import 'package:intl/intl.dart';
 
 import '../../components/CommonToast.dart';
 import '../../components/CustomAppBar.dart';
+import '../../components/DuplicatePhoneDialog.dart';
 import '../../components/CustomerTile.dart';
 import '../../components/CustomerTypeBadge.dart';
 import '../../constants/AppConstants.dart';
@@ -20,17 +21,13 @@ import '../../viewmodels/CustomerProvider.dart';
 import '../../viewmodels/TagProvider.dart';
 import 'CustomerImportPage.dart';
 
-/// 客户排序字段（与需求列出的 11 项一致）
+/// 客户排序字段
 enum CustomerSortField {
   type,
   nextContact,
   contactAt,
   interval,
   name,
-  plot,
-  room,
-  sex,
-  area,
   phone1,
   phone2,
 }
@@ -42,10 +39,6 @@ const Map<CustomerSortField, String> _sortFieldLabels =
   CustomerSortField.contactAt: AppConstants.LABEL_CONTACT_TIME,
   CustomerSortField.interval: AppConstants.LABEL_INTERVAL_DAYS,
   CustomerSortField.name: '姓名',
-  CustomerSortField.plot: AppConstants.LABEL_PLOT,
-  CustomerSortField.room: AppConstants.LABEL_ROOM,
-  CustomerSortField.sex: AppConstants.LABEL_SEX,
-  CustomerSortField.area: AppConstants.LABEL_AREA,
   CustomerSortField.phone1: AppConstants.LABEL_PHONE1,
   CustomerSortField.phone2: AppConstants.LABEL_PHONE2,
 };
@@ -455,18 +448,6 @@ class _CustomerPageState extends ConsumerState<CustomerPage> {
       case CustomerSortField.name:
         result = _nameText(a).compareTo(_nameText(b));
         break;
-      case CustomerSortField.plot:
-        result = NumberMeta.plotOf(a).compareTo(NumberMeta.plotOf(b));
-        break;
-      case CustomerSortField.room:
-        result = NumberMeta.roomOf(a).compareTo(NumberMeta.roomOf(b));
-        break;
-      case CustomerSortField.sex:
-        result = NumberMeta.sexOf(a).compareTo(NumberMeta.sexOf(b));
-        break;
-      case CustomerSortField.area:
-        result = _compareArea(NumberMeta.areaOf(a), NumberMeta.areaOf(b));
-        break;
       case CustomerSortField.phone1:
         result = a.phone.compareTo(b.phone);
         break;
@@ -482,15 +463,6 @@ class _CustomerPageState extends ConsumerState<CustomerPage> {
     final String name = customer.name.trim();
     if (name.isEmpty || name == customer.phone.trim()) return '';
     return name.toLowerCase();
-  }
-
-  int _compareArea(String a, String b) {
-    final double? da = double.tryParse(a);
-    final double? db = double.tryParse(b);
-    if (da != null && db != null) return da.compareTo(db);
-    if (da != null) return -1;
-    if (db != null) return 1;
-    return a.compareTo(b);
   }
 
   Widget _buildEmpty(BuildContext context, WidgetRef ref, bool filtered) {
@@ -916,6 +888,19 @@ class _CustomerPageState extends ConsumerState<CustomerPage> {
             .customersOfBatch(target.id);
     final Set<String> existingPhones =
         existing.map((Customer e) => e.phone).toSet();
+    if (!mounted) return;
+    final List<DuplicatePhoneGroup> duplicateGroups =
+        CustomerBatchService.findDuplicateGroups(
+      customers: selected,
+      includePhone2: request.includePhone2,
+    );
+    DuplicatePhonePolicy duplicatePolicy = DuplicatePhonePolicy.keepFirst;
+    if (duplicateGroups.isNotEmpty) {
+      final DuplicatePhonePolicy? choice =
+          await showDuplicatePhoneDialog(context, duplicateGroups);
+      if (choice == null || !mounted) return;
+      duplicatePolicy = choice;
+    }
 
     bool created = false;
     if (target == null) {
@@ -933,6 +918,7 @@ class _CustomerPageState extends ConsumerState<CustomerPage> {
       now: DateTime.now(),
       includePhone2: request.includePhone2,
       existingPhones: existingPhones,
+      duplicatePolicy: duplicatePolicy,
     );
     if (result.added == 0) {
       if (created) {

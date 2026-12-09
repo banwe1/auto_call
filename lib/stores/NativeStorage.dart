@@ -1,3 +1,5 @@
+import 'dart:convert';
+
 import 'package:auto_call/viewmodels/CustomerNative.dart';
 import 'package:isar/isar.dart';
 import 'package:path_provider/path_provider.dart';
@@ -41,6 +43,25 @@ class StorageService {
   Future<Customer?> getCustomerById(int id) async {
     final db = await isar;
     return db.customers.get(id);
+  }
+
+  /// 按全局 UID 查询客户（任务号码回写原客户时使用）。
+  Future<Customer?> getCustomerByUid(String uid) async {
+    final String target = uid.trim();
+    if (target.isEmpty) return null;
+    final db = await isar;
+    final List<Customer> all = await db.customers.where().findAll();
+    for (final Customer customer in all) {
+      final String note = customer.note ?? '';
+      if (note.isEmpty) continue;
+      try {
+        final dynamic decoded = jsonDecode(note);
+        if (decoded is Map && decoded['uid'] == target) return customer;
+      } catch (_) {
+        // 非 JSON 老数据没有 uid，跳过
+      }
+    }
+    return null;
   }
 
   /// 批量保存（导入场景，单事务写入，避免逐条事务开销）

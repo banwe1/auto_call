@@ -30,6 +30,9 @@ dependencies:
   charset_converter: ^2.3.0
   # 客户资料导入/导出：纯 Dart 读写 xlsx（多工作表 = 多标签），见 CustomerXlsxService
   excel: ^4.0.6
+  # 手机端与 PC Hub 共享的联系人/同步契约
+  auto_call_contract:
+    path: packages/auto_call_contract
 
 dev_dependencies:
   flutter_test:

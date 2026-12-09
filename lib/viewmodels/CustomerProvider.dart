@@ -33,14 +33,28 @@ class CustomerListController extends StateNotifier<AsyncValue<List<Customer>>> {
   Future<void> loadCustomers() async {
     state = const AsyncValue.loading();
     try {
-      final customers = await _storage.getAllCustomers();
-      state = AsyncValue.data(customers);
+      final List<Customer> customers = await _storage.getAllCustomers();
+      final List<Customer> changed = <Customer>[];
+      for (final Customer customer in customers) {
+        final bool migrated = NumberMeta.migrateLegacyProfile(customer);
+        final bool meta = NumberMeta.ensureSyncMeta(customer);
+        if (migrated || meta) changed.add(customer);
+      }
+      if (changed.isNotEmpty) {
+        await _storage.updateCustomers(changed);
+      }
+      state = AsyncValue.data(
+        customers
+            .where((Customer e) => !NumberMeta.isDeleted(e))
+            .toList(growable: false),
+      );
     } catch (e, st) {
       state = AsyncValue.error(e, st);
     }
   }
 
   Future<void> saveCustomer(Customer customer) async {
+    NumberMeta.prepareForSave(customer);
     await _storage.saveCustomer(customer);
     try {
       await _backend.upsertCustomer(customer);
@@ -55,36 +69,69 @@ class CustomerListController extends StateNotifier<AsyncValue<List<Customer>>> {
   /// 批量导入客户（单事务写入后统一刷新列表）
   Future<void> importCustomers(List<Customer> customers) async {
     if (customers.isEmpty) return;
+    for (final Customer customer in customers) {
+      NumberMeta.prepareForSave(customer);
+    }
     await _storage.saveCustomers(customers);
     await loadCustomers();
   }
 
   /// 查询某批次下的号码
-  Future<List<Customer>> customersOfBatch(String batchId) {
-    return _storage.getCustomersByBatch(batchId);
+  Future<List<Customer>> customersOfBatch(String batchId) async {
+    final List<Customer> customers =
+        await _storage.getCustomersByBatch(batchId);
+    return customers
+        .where((Customer e) => !NumberMeta.isDeleted(e))
+        .toList(growable: false);
   }
 
   /// 删除某批次的全部号码
   Future<void> deleteBatchCustomers(String batchId) async {
-    await _storage.deleteCustomersByBatch(batchId);
+    final List<Customer> customers =
+        await _storage.getCustomersByBatch(batchId);
+    final List<Customer> changed = <Customer>[];
+    for (final Customer customer in customers) {
+      if (!NumberMeta.isDeleted(customer)) {
+        NumberMeta.markDeleted(customer);
+        changed.add(customer);
+      }
+    }
+    if (changed.isNotEmpty) await _storage.updateCustomers(changed);
     await loadCustomers();
   }
 
   Future<void> deleteCustomer(int id) async {
-    await _storage.deleteCustomer(id);
+    final List<Customer> all = await _storage.getAllCustomers();
+    final List<Customer> changed = <Customer>[];
+    for (final Customer customer in all) {
+      if (customer.id == id && !NumberMeta.isDeleted(customer)) {
+        NumberMeta.markDeleted(customer);
+        changed.add(customer);
+        break;
+      }
+    }
+    if (changed.isNotEmpty) await _storage.updateCustomers(changed);
     await loadCustomers();
   }
 
   /// 批量删除客户并原地刷新列表，避免整表 loading 闪白。
   Future<void> deleteCustomers(List<int> ids) async {
     if (ids.isEmpty) return;
-    await _storage.deleteCustomers(ids);
+    final Set<int> idSet = ids.toSet();
+    final List<Customer> all = await _storage.getAllCustomers();
+    final List<Customer> changed = <Customer>[];
+    for (final Customer customer in all) {
+      if (idSet.contains(customer.id) && !NumberMeta.isDeleted(customer)) {
+        NumberMeta.markDeleted(customer);
+        changed.add(customer);
+      }
+    }
+    if (changed.isNotEmpty) await _storage.updateCustomers(changed);
     final List<Customer>? current = state.valueOrNull;
     if (current == null) {
       await loadCustomers();
       return;
     }
-    final Set<int> idSet = ids.toSet();
     state = AsyncValue.data(
       current.where((Customer e) => !idSet.contains(e.id)).toList(),
     );
@@ -96,6 +143,7 @@ class CustomerListController extends StateNotifier<AsyncValue<List<Customer>>> {
   /// 而收藏只是单个客户的变化，用同一批对象重建 state 即可触发重绘。
   Future<void> toggleFavorite(Customer customer) async {
     NumberMeta.setFavorite(customer, !NumberMeta.isFavorite(customer));
+    NumberMeta.prepareForSave(customer);
     await _storage.saveCustomer(customer);
     final List<Customer>? current = state.valueOrNull;
     if (current == null) {
@@ -115,6 +163,9 @@ class CustomerListController extends StateNotifier<AsyncValue<List<Customer>>> {
   /// 批量原地更新客户（批量改类型/标签/间隔时使用）。
   Future<void> updateCustomersInPlace(List<Customer> customers) async {
     if (customers.isEmpty) return;
+    for (final Customer customer in customers) {
+      NumberMeta.prepareForSave(customer);
+    }
     await _storage.updateCustomers(customers);
     final List<Customer>? current = state.valueOrNull;
     if (current == null) {
@@ -137,7 +188,9 @@ class CustomerListController extends StateNotifier<AsyncValue<List<Customer>>> {
     state = const AsyncValue.loading();
     try {
       final results = await _storage.searchCustomers(query);
-      state = AsyncValue.data(results);
+      state = AsyncValue.data(
+        results.where((Customer e) => !NumberMeta.isDeleted(e)).toList(),
+      );
     } catch (e, st) {
       state = AsyncValue.error(e, st);
     }

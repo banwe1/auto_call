@@ -8,7 +8,7 @@ import '../viewmodels/Customer.dart';
 import 'CustomerTypeBadge.dart';
 
 /// 客户列表卡片：按需求只展示 5 行信息，有值才显示、每行最多 1 行
-/// 1) 客户类型 + 联系人（楼盘 / 房号 / 姓名 / 面积）
+/// 1) 客户类型 + 客户资料（楼盘 / 房号 / 姓名 / 面积合并文本）
 /// 2) 电话1 + 电话2（电话2 为空不显示）
 /// 3) 备注
 /// 4) 上次通话（时长 / 时间）
@@ -62,21 +62,12 @@ class CustomerTile extends StatelessWidget {
     final ColorScheme colorScheme = theme.colorScheme;
     final String type = NumberMeta.typeOf(customer);
     final String name = _displayName(customer);
-    final String plot = NumberMeta.plotOf(customer);
-    final String room = NumberMeta.roomOf(customer);
-    final String area = NumberMeta.areaOf(customer);
     final String remark = NumberMeta.remarkOf(customer) ?? '';
     final String? backupPhone = NumberMeta.backupPhoneOf(customer);
     final String lastCall = lastCallText(customer);
     final FollowRecord? lastRecord = NumberMeta.latestRecordOf(customer);
     final int recordSlot = NumberMeta.latestRecordSlotOf(customer);
 
-    final List<String> contactParts = <String>[
-      if (plot.isNotEmpty) plot,
-      if (room.isNotEmpty) room,
-      name,
-      if (area.isNotEmpty) area,
-    ];
     final List<String> phoneParts = <String>[
       '${AppConstants.LABEL_PHONE1}:${customer.phone}',
       if (backupPhone != null) '${AppConstants.LABEL_PHONE2}:$backupPhone',
@@ -123,8 +114,7 @@ class CustomerTile extends StatelessWidget {
                   const SizedBox(width: 8),
                   Expanded(
                     child: _line(
-                      '${AppConstants.LABEL_CONTACT_NAME}:'
-                      '${contactParts.join('')}',
+                      '${AppConstants.LABEL_CONTACT_NAME}:$name',
                       colorScheme.onSurface,
                       15,
                       FontWeight.w500,

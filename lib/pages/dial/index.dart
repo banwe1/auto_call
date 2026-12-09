@@ -9,10 +9,13 @@ import '../../components/SwipeActionCard.dart';
 import '../../constants/AppConstants.dart';
 import '../../services/BatchService.dart';
 import '../../services/DialStatsStore.dart';
+import '../../services/DueCustomerService.dart';
 import '../../viewmodels/BatchProvider.dart';
+import '../../viewmodels/Customer.dart';
 import '../../viewmodels/CustomerProvider.dart';
 import '../import/ImportPage.dart';
 import '../report/DailyReportPage.dart';
+import '../todo/TodoPage.dart';
 import 'BatchDetailPage.dart';
 import 'ManualDialPage.dart';
 
@@ -58,6 +61,7 @@ class DialPage extends ConsumerWidget {
       body: Column(
         children: <Widget>[
           _reportBar(context, today),
+          _buildDueSummaryCard(context, ref),
           const AutoDialBanner(),
           Expanded(
             child: batchesAsync.when(
@@ -115,6 +119,55 @@ class DialPage extends ConsumerWidget {
             ),
           ),
         ],
+      ),
+    );
+  }
+
+  Widget _buildDueSummaryCard(BuildContext context, WidgetRef ref) {
+    final List<Customer> customers =
+        ref.watch(customerListProvider).valueOrNull ?? const <Customer>[];
+    final DueSummary summary =
+        DueCustomerService.summary(customers, DateTime.now());
+    return Container(
+      margin: const EdgeInsets.fromLTRB(14, 8, 14, 0),
+      decoration: BoxDecoration(
+        color: Colors.white,
+        borderRadius: BorderRadius.circular(8),
+        border: Border.all(color: _accent.withValues(alpha: 0.18)),
+      ),
+      child: InkWell(
+        borderRadius: BorderRadius.circular(8),
+        onTap: () => Navigator.of(context).push(
+          MaterialPageRoute<void>(
+            builder: (BuildContext context) => const TodoPage(),
+          ),
+        ),
+        child: Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
+          child: Row(
+            children: <Widget>[
+              const Icon(Icons.event_available, color: _accent, size: 22),
+              const SizedBox(width: 10),
+              const Expanded(
+                child: Text(
+                  '待联系',
+                  style: TextStyle(
+                    fontSize: 16,
+                    fontWeight: FontWeight.w600,
+                    color: _textMain,
+                  ),
+                ),
+              ),
+              Text(
+                '逾期 ${summary.overdue}  '
+                '今日 ${summary.today}',
+                style: const TextStyle(fontSize: 13, color: _textSub),
+              ),
+              const SizedBox(width: 4),
+              const Icon(Icons.chevron_right, size: 20, color: _textSub),
+            ],
+          ),
+        ),
       ),
     );
   }

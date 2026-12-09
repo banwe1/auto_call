@@ -49,7 +49,6 @@ void main() {
     expect(draft1.name, '张三');
     expect(draft1.label, '客户');
     expect(draft1.type, 'A');
-    expect(draft1.plot, '金地');
     expect(draft1.intervalDays, 30);
     expect(draft1.contactAt, DateTime(2026, 12, 8, 11, 30));
     expect(draft1.records.length, 1);
@@ -63,7 +62,7 @@ void main() {
     expect(draft2.label, '到店');
   });
 
-  test('模板包含 10 个标签工作表且表头 14 列', () {
+  test('模板包含 10 个标签工作表且表头 10 列', () {
     final bytes = CustomerXlsxService.buildTemplateBytes();
     final Excel excel = Excel.decodeBytes(bytes);
 
@@ -86,17 +85,28 @@ void main() {
         .map((Data? e) => e?.value?.toString())
         .where((String? e) => e != null && e.isNotEmpty)
         .length;
-    expect(headerCount, 14);
+    expect(headerCount, 10);
   });
 
   test('旧 13 列表格导入后进入电话1，电话2记录为空', () {
     final Excel excel = Excel.createExcel();
     final Sheet sheet = excel['客户'];
     sheet.appendRow(
-      CustomerXlsxService.HEADERS
-          .take(13)
-          .map<CellValue?>((String h) => TextCellValue(h))
-          .toList(),
+      <String>[
+        '联络时间',
+        '间隔（天）',
+        '下次联络',
+        '姓名',
+        '楼盘',
+        '房号',
+        '性别',
+        '面积',
+        '电话1',
+        '电话2',
+        '备注',
+        '跟进记录',
+        '客户类型',
+      ].map<CellValue?>((String h) => TextCellValue(h)).toList(),
     );
     sheet.appendRow(<CellValue?>[
       DateTimeCellValue.fromDateTime(DateTime(2026, 12, 8, 10)),
@@ -122,5 +132,55 @@ void main() {
     expect(draft.records.length, 1);
     expect(draft.records.first.text, '旧记录');
     expect(draft.records2, isEmpty);
+  });
+
+  test('PC 固定模板 A–O 表头可导入电话1/电话2跟进记录', () {
+    final Excel excel = Excel.createExcel();
+    final Sheet sheet = excel['客户'];
+    sheet.appendRow(<String>[
+      '联系时间',
+      '间隔（天）',
+      '下次联系',
+      '姓名',
+      '电话1',
+      '电话1跟进记录',
+      '电话2',
+      '电话2跟进记录',
+      '电话3',
+      '电话3跟进记录',
+      '备注',
+      '预留1',
+      '客户类型',
+      '预留2',
+      '预留3',
+    ].map<CellValue?>((String h) => TextCellValue(h)).toList());
+    sheet.appendRow(<CellValue?>[
+      DateTimeCellValue.fromDateTime(DateTime(2026, 12, 8, 10)),
+      const IntCellValue(30),
+      TextCellValue(''),
+      TextCellValue('金地801张三88'),
+      TextCellValue('13800138000'),
+      TextCellValue('2026/12/08 10:30:00：电话1记录'),
+      TextCellValue('13900139000'),
+      TextCellValue('2026/12/08 11:30:00：电话2记录'),
+      TextCellValue(''),
+      TextCellValue(''),
+      TextCellValue('重点客户'),
+      TextCellValue(''),
+      TextCellValue('B'),
+      TextCellValue(''),
+      TextCellValue(''),
+    ]);
+    final Uint8List bytes = Uint8List.fromList(excel.encode()!);
+    final CustomerImportResult result = CustomerXlsxService.parse(bytes);
+    expect(result.total, 1);
+    final CustomerDraft draft = result.drafts.first;
+    expect(draft.name, '金地801张三88');
+    expect(draft.phone, '13800138000');
+    expect(draft.backupPhone, '13900139000');
+    expect(draft.type, 'B');
+    expect(draft.remark, '重点客户');
+    expect(draft.records.single.text, '电话1记录');
+    expect(draft.records2.single.text, '电话2记录');
   });
 }

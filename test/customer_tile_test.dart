@@ -49,8 +49,7 @@ void main() {
 
     expect(find.byType(CustomerTypeBadge), findsOneWidget);
     expect(find.text('A'), findsOneWidget);
-    expect(find.text('联系人:金地张三'), findsOneWidget);
-    expect(find.textContaining('金地'), findsOneWidget);
+    expect(find.text('联系人:张三'), findsOneWidget);
     expect(find.textContaining('13800138000'), findsOneWidget);
     expect(find.textContaining('13900139000'), findsOneWidget);
     expect(find.textContaining('重点客户'), findsOneWidget);

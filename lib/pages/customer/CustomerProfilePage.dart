@@ -72,17 +72,6 @@ class _CustomerProfilePageState extends ConsumerState<CustomerProfilePage> {
     return name.isEmpty || name == _customer.phone.trim();
   }
 
-  String get _sexLabel {
-    switch (NumberMeta.sexOf(_customer)) {
-      case AppConstants.SEX_MALE:
-        return AppConstants.SEX_MALE_LABEL;
-      case AppConstants.SEX_FEMALE:
-        return AppConstants.SEX_FEMALE_LABEL;
-      default:
-        return AppConstants.SEX_UNKNOWN_LABEL;
-    }
-  }
-
   DateTime get _contactAt => NumberMeta.effectiveContactAtOf(_customer);
 
   DateTime get _nextContact => _contactAt.add(Duration(days: _interval));
@@ -102,12 +91,9 @@ class _CustomerProfilePageState extends ConsumerState<CustomerProfilePage> {
   }
 
   Future<void> _persist() async {
-    await ref
-        .read(storageServiceProvider)
-        .updateCustomers(<Customer>[_customer]);
-    await ref
-        .read(customerListProvider.notifier)
-        .updateCustomerInPlace(_customer);
+    await ref.read(customerListProvider.notifier).updateCustomerInPlace(
+          _customer,
+        );
   }
 
   Future<void> _mutate(void Function() change) async {
@@ -234,17 +220,6 @@ class _CustomerProfilePageState extends ConsumerState<CustomerProfilePage> {
     });
   }
 
-  Future<void> _editField(String key, String title, String hint) async {
-    final dynamic rawValue = NumberMeta.raw(_customer)[key];
-    final String? value = await _editText(
-      title: title,
-      initial: rawValue is String ? rawValue : '',
-      hint: hint,
-    );
-    if (value == null || !mounted) return;
-    await _mutate(() => NumberMeta.setText(_customer, key, value));
-  }
-
   Future<void> _editRemark() async {
     final String? value = await _editText(
       title: AppConstants.LABEL_REMARK,
@@ -305,40 +280,6 @@ class _CustomerProfilePageState extends ConsumerState<CustomerProfilePage> {
     await _mutate(() => NumberMeta.setLabel(_customer, selected));
   }
 
-  Future<void> _editSex() async {
-    const List<String> values = <String>[
-      AppConstants.SEX_MALE,
-      AppConstants.SEX_FEMALE,
-      AppConstants.SEX_UNKNOWN,
-    ];
-    const Map<String, String> labels = <String, String>{
-      AppConstants.SEX_MALE: AppConstants.SEX_MALE_LABEL,
-      AppConstants.SEX_FEMALE: AppConstants.SEX_FEMALE_LABEL,
-      AppConstants.SEX_UNKNOWN: AppConstants.SEX_UNKNOWN_LABEL,
-    };
-    final String? selected = await showModalBottomSheet<String>(
-      context: context,
-      builder: (BuildContext ctx) => SafeArea(
-        child: ListView(
-          shrinkWrap: true,
-          children: values
-              .map(
-                (String value) => ListTile(
-                  title: Text(labels[value] ?? value),
-                  trailing: value == NumberMeta.sexOf(_customer)
-                      ? const Icon(Icons.check)
-                      : null,
-                  onTap: () => Navigator.of(ctx).pop(value),
-                ),
-              )
-              .toList(),
-        ),
-      ),
-    );
-    if (selected == null || !mounted) return;
-    await _mutate(() => NumberMeta.setSex(_customer, selected));
-  }
-
   Future<void> _pickContactAt() async {
     final DateTime now = DateTime.now();
     final DateTime current = _contactAt;
@@ -397,9 +338,6 @@ class _CustomerProfilePageState extends ConsumerState<CustomerProfilePage> {
   Widget _buildHeader() {
     final String type = NumberMeta.typeOf(_customer);
     final String label = NumberMeta.labelOf(_customer);
-    final String plot = NumberMeta.plotOf(_customer);
-    final String room = NumberMeta.roomOf(_customer);
-    final String area = NumberMeta.areaOf(_customer);
     final String? phone2 = NumberMeta.backupPhoneOf(_customer);
     final bool phone2Missing = phone2 == null || phone2.isEmpty;
     final DateTime? lastCall = NumberMeta.dialedAtOf(_customer);
@@ -481,17 +419,6 @@ class _CustomerProfilePageState extends ConsumerState<CustomerProfilePage> {
                           ),
                         ),
                       ),
-                      const SizedBox(width: 10),
-                      InkWell(
-                        onTap: _editSex,
-                        child: Text(
-                          _sexLabel,
-                          style: const TextStyle(
-                            fontSize: 13,
-                            color: Colors.white,
-                          ),
-                        ),
-                      ),
                     ],
                   ),
                   const SizedBox(height: 10),
@@ -505,30 +432,9 @@ class _CustomerProfilePageState extends ConsumerState<CustomerProfilePage> {
                         style: TextStyle(fontSize: 17, color: Colors.white),
                       ),
                       _headerValue(
-                        plot.isEmpty ? AppConstants.LABEL_EMPTY_VALUE : plot,
-                        underline: plot.isEmpty,
-                        onTap: () {
-                          _editField('plot', AppConstants.LABEL_PLOT, '请输入楼盘');
-                        },
-                      ),
-                      _headerValue(
-                        room.isEmpty ? AppConstants.LABEL_EMPTY_VALUE : room,
-                        underline: room.isEmpty,
-                        onTap: () {
-                          _editField('room', AppConstants.LABEL_ROOM, '请输入房号');
-                        },
-                      ),
-                      _headerValue(
                         _displayName,
                         underline: _isNameMissing,
                         onTap: _editName,
-                      ),
-                      _headerValue(
-                        area.isEmpty ? AppConstants.LABEL_EMPTY_VALUE : area,
-                        underline: area.isEmpty,
-                        onTap: () {
-                          _editField('area', AppConstants.LABEL_AREA, '请输入面积');
-                        },
                       ),
                     ],
                   ),

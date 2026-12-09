@@ -1,5 +1,6 @@
 import 'dart:convert';
 import 'package:shared_preferences/shared_preferences.dart';
+import '../services/NumberMeta.dart';
 import '../viewmodels/Customer.dart';
 
 class StorageService {
@@ -51,6 +52,16 @@ class StorageService {
     final List<Customer> customers = await getAllCustomers();
     for (final Customer customer in customers) {
       if (customer.id == id) return customer;
+    }
+    return null;
+  }
+
+  /// 按全局 UID 查询客户（任务号码回写原客户时使用）。
+  Future<Customer?> getCustomerByUid(String uid) async {
+    if (uid.trim().isEmpty) return null;
+    final List<Customer> customers = await getAllCustomers();
+    for (final Customer customer in customers) {
+      if (NumberMeta.uidOf(customer) == uid.trim()) return customer;
     }
     return null;
   }

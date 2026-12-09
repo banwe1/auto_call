@@ -219,13 +219,22 @@ class DialServiceEngine extends StateNotifier<DialRuntime> {
         durationSec: result.durationSec,
         dialedAt: dialedAt,
       );
+      NumberMeta.prepareForSave(customer);
       await storage.updateCustomers(<Customer>[customer]);
 
-      // 批量任务生成的电话1/电话2号码记录，通过 profileId 回写原客户：
-      // 客户列表/资料页的联络时间、上次通话、拨号次数取两个号码中最近一次。
-      final int? profileId = int.tryParse(NumberMeta.profileIdOf(customer));
-      if (profileId == null) return;
-      final Customer? profile = await storage.getCustomerById(profileId);
+      // 批量任务生成的电话1/电话2号码记录，通过 contactUid 回写原客户；
+      // 旧数据没有 contactUid 时回退 profileId。
+      Customer? profile;
+      final String contactUid = NumberMeta.contactUidOf(customer);
+      if (contactUid.isNotEmpty) {
+        profile = await storage.getCustomerByUid(contactUid);
+      }
+      if (profile == null) {
+        final int? profileId = int.tryParse(NumberMeta.profileIdOf(customer));
+        if (profileId != null) {
+          profile = await storage.getCustomerById(profileId);
+        }
+      }
       if (profile == null) return;
       NumberMeta.recordDialResult(
         profile,
@@ -233,6 +242,7 @@ class DialServiceEngine extends StateNotifier<DialRuntime> {
         durationSec: result.durationSec,
         dialedAt: dialedAt,
       );
+      NumberMeta.prepareForSave(profile);
       await storage.updateCustomers(<Customer>[profile]);
     } catch (_) {
       // 回写失败不影响拨号流程

@@ -13,6 +13,7 @@ import '../pages/login/index.dart';
 import '../pages/profile/index.dart';
 import '../pages/customer/AddCustomer.dart';
 import '../pages/customer/CustomerProfilePage.dart';
+import '../pages/todo/TodoPage.dart';
 import '../constants/AppConstants.dart';
 import '../services/DialServiceEngine.dart';
 import '../viewmodels/Customer.dart';
@@ -93,6 +94,12 @@ final router = GoRouter(
       path: '/tag-manage',
       parentNavigatorKey: _rootNavigatorKey,
       builder: (context, state) => const TagManagePage(),
+    ),
+    // 待联系工作台
+    GoRoute(
+      path: '/todo',
+      parentNavigatorKey: _rootNavigatorKey,
+      builder: (context, state) => const TodoPage(),
     ),
     // 登录页
     GoRoute(

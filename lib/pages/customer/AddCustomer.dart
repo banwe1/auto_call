@@ -35,13 +35,9 @@ class _AddCustomerPageState extends ConsumerState<AddCustomerPage> {
   final _nameController = TextEditingController();
   final _phone1Controller = TextEditingController();
   final _phone2Controller = TextEditingController();
-  final _plotController = TextEditingController();
-  final _roomController = TextEditingController();
-  final _areaController = TextEditingController();
   final _remarkController = TextEditingController();
   final _intervalController = TextEditingController();
 
-  String _sex = AppConstants.SEX_UNKNOWN;
   String _type = AppConstants.DEFAULT_CUSTOMER_TYPE;
   String _label = AppConstants.DEFAULT_LABEL;
   DateTime _contactAt = DateTime.now();
@@ -77,16 +73,10 @@ class _AddCustomerPageState extends ConsumerState<AddCustomerPage> {
   void _fillFrom(Customer customer) {
     final String rawName = customer.name.trim();
     final String phone = customer.phone.trim();
-    if (rawName.isNotEmpty && rawName != phone) {
-      _nameController.text = rawName;
-    }
+    _nameController.text = rawName == phone ? '' : rawName;
     _phone1Controller.text = customer.phone;
     _phone2Controller.text = NumberMeta.backupPhoneOf(customer) ?? '';
-    _plotController.text = NumberMeta.plotOf(customer);
-    _roomController.text = NumberMeta.roomOf(customer);
-    _areaController.text = NumberMeta.areaOf(customer);
     _remarkController.text = NumberMeta.remarkOf(customer) ?? '';
-    _sex = NumberMeta.sexOf(customer);
     _type = NumberMeta.typeOf(customer);
     _label = NumberMeta.labelOf(customer);
 
@@ -118,16 +108,13 @@ class _AddCustomerPageState extends ConsumerState<AddCustomerPage> {
     _nameController.dispose();
     _phone1Controller.dispose();
     _phone2Controller.dispose();
-    _plotController.dispose();
-    _roomController.dispose();
-    _areaController.dispose();
     _remarkController.dispose();
     _intervalController.dispose();
     super.dispose();
   }
 
   String? _validateName(String? value) {
-    if ((value ?? '').trim().isEmpty) return '请输入姓名';
+    if ((value ?? '').trim().isEmpty) return '请输入客户资料';
     return null;
   }
 
@@ -156,49 +143,6 @@ class _AddCustomerPageState extends ConsumerState<AddCustomerPage> {
   DateTime get _nextContact => _contactAt.add(
         Duration(days: int.tryParse(_intervalController.text.trim()) ?? 0),
       );
-
-  String get _sexLabel {
-    switch (_sex) {
-      case AppConstants.SEX_MALE:
-        return AppConstants.SEX_MALE_LABEL;
-      case AppConstants.SEX_FEMALE:
-        return AppConstants.SEX_FEMALE_LABEL;
-      default:
-        return AppConstants.SEX_UNKNOWN_LABEL;
-    }
-  }
-
-  Future<void> _selectSex() async {
-    const List<String> options = <String>[
-      AppConstants.SEX_MALE,
-      AppConstants.SEX_FEMALE,
-      AppConstants.SEX_UNKNOWN,
-    ];
-    const Map<String, String> labels = <String, String>{
-      AppConstants.SEX_MALE: AppConstants.SEX_MALE_LABEL,
-      AppConstants.SEX_FEMALE: AppConstants.SEX_FEMALE_LABEL,
-      AppConstants.SEX_UNKNOWN: AppConstants.SEX_UNKNOWN_LABEL,
-    };
-    final String? selected = await showModalBottomSheet<String>(
-      context: context,
-      builder: (BuildContext ctx) => SafeArea(
-        child: ListView(
-          shrinkWrap: true,
-          children: options
-              .map(
-                (String e) => ListTile(
-                  title: Text(labels[e] ?? e),
-                  trailing: e == _sex ? const Icon(Icons.check) : null,
-                  onTap: () => Navigator.of(ctx).pop(e),
-                ),
-              )
-              .toList(),
-        ),
-      ),
-    );
-    if (!mounted || selected == null) return;
-    setState(() => _sex = selected);
-  }
 
   Future<void> _selectType() async {
     final String? selected = await showModalBottomSheet<String>(
@@ -255,9 +199,6 @@ class _AddCustomerPageState extends ConsumerState<AddCustomerPage> {
     final String name = _nameController.text.trim();
     final String phone1 = _phone1Controller.text.trim();
     final String phone2 = _phone2Controller.text.trim();
-    final String plot = _plotController.text.trim();
-    final String room = _roomController.text.trim();
-    final String area = _areaController.text.trim();
     final String remark = _remarkController.text.trim();
     final int interval = (int.tryParse(_intervalController.text.trim()) ?? 0)
         .clamp(0, AppConstants.MAX_INTERVAL_DAYS)
@@ -267,19 +208,15 @@ class _AddCustomerPageState extends ConsumerState<AddCustomerPage> {
     // 保留 note 里已有的键（批次归属、拨号状态、情况标记、跟进记录等）
     final Map<String, dynamic> extra =
         existing == null ? <String, dynamic>{} : NumberMeta.raw(existing);
+    extra.remove('plot');
+    extra.remove('room');
+    extra.remove('area');
+    extra.remove('sex');
     extra['backupPhone'] = phone2.isEmpty ? null : phone2;
     extra['remark'] = remark.isEmpty ? null : remark;
-    extra['plot'] = plot.isEmpty ? null : plot;
-    extra['room'] = room.isEmpty ? null : room;
-    extra['area'] = area.isEmpty ? null : area;
     extra['type'] = _type;
     extra['contactAt'] = _contactAt.toIso8601String();
     extra['intervalDays'] = interval;
-    if (_sex == AppConstants.SEX_UNKNOWN) {
-      extra.remove('sex');
-    } else {
-      extra['sex'] = _sex;
-    }
     // 单选标签存 Customer.tag，旧的多标签数组不再保留
     extra.remove('tags');
     extra.remove('industries');
@@ -320,15 +257,10 @@ class _AddCustomerPageState extends ConsumerState<AddCustomerPage> {
           children: <Widget>[
             _sectionTitle('基本信息'),
             _inputRow(
-              label: '姓名',
+              label: AppConstants.TITLE_CUSTOMER_PROFILE,
               controller: _nameController,
-              hintText: '请输入姓名',
+              hintText: '请输入楼盘、房号、姓名、面积',
               validator: _validateName,
-            ),
-            _actionRow(
-              label: '性别*',
-              value: _sexLabel,
-              onTap: _selectSex,
             ),
             _inputRow(
               label: AppConstants.LABEL_PHONE1,
@@ -344,22 +276,6 @@ class _AddCustomerPageState extends ConsumerState<AddCustomerPage> {
               hintText: '请输入备用号码（格式同电话1）',
               keyboardType: TextInputType.phone,
               validator: _validateOptionalPhone,
-            ),
-            _inputRow(
-              label: AppConstants.LABEL_PLOT,
-              controller: _plotController,
-              hintText: '请输入楼盘',
-            ),
-            _inputRow(
-              label: AppConstants.LABEL_ROOM,
-              controller: _roomController,
-              hintText: '请输入房号',
-            ),
-            _inputRow(
-              label: AppConstants.LABEL_AREA,
-              controller: _areaController,
-              hintText: '请输入面积',
-              keyboardType: TextInputType.number,
             ),
             _multilineRow(
               label: '备注',

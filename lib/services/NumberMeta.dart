@@ -1,4 +1,5 @@
 import 'dart:convert';
+import 'dart:math';
 
 import '../constants/AppConstants.dart';
 import '../viewmodels/Customer.dart';
@@ -82,6 +83,127 @@ class NumberMeta {
     return <String, dynamic>{};
   }
 
+  // ---------------- 同步元数据（UID / 版本 / 软删除） ----------------
+
+  static final Random _random = Random.secure();
+
+  /// 全局联系人 UID（同步锚点，存于 note.uid）。
+  static String uidOf(Customer customer) {
+    final dynamic value = raw(customer)['uid'];
+    return value is String ? value.trim() : '';
+  }
+
+  /// 生成新的联系人 UID（16 字节随机数的十六进制）。
+  static String newUid() {
+    final StringBuffer buffer = StringBuffer();
+    for (int i = 0; i < 16; i++) {
+      buffer.write(_random.nextInt(256).toRadixString(16).padLeft(2, '0'));
+    }
+    return buffer.toString();
+  }
+
+  /// 确保客户有 UID 并返回它；没有时写入 note。
+  static String ensureUid(Customer customer) {
+    final String existing = uidOf(customer);
+    if (existing.isNotEmpty) return existing;
+    final String uid = newUid();
+    final Map<String, dynamic> data = raw(customer)..['uid'] = uid;
+    _write(customer, data);
+    return uid;
+  }
+
+  static int versionOf(Customer customer) {
+    final dynamic value = raw(customer)['version'];
+    return value is num ? value.toInt() : 0;
+  }
+
+  static DateTime? updatedAtOf(Customer customer) {
+    final dynamic value = raw(customer)['updatedAt'];
+    if (value is! String) return null;
+    return DateTime.tryParse(value);
+  }
+
+  static DateTime? deletedAtOf(Customer customer) {
+    final dynamic value = raw(customer)['deletedAt'];
+    if (value is! String) return null;
+    return DateTime.tryParse(value);
+  }
+
+  static bool isDeleted(Customer customer) => deletedAtOf(customer) != null;
+
+  /// 首次补齐同步元数据（不递增版本），用于加载旧数据/导入。
+  static bool ensureSyncMeta(Customer customer, {DateTime? at}) {
+    final Map<String, dynamic> data = raw(customer);
+    bool changed = false;
+    final String uid = (data['uid'] as String?)?.trim() ?? '';
+    if (uid.isEmpty) {
+      data['uid'] = newUid();
+      changed = true;
+    }
+    final int version = (data['version'] as num?)?.toInt() ?? 0;
+    if (version <= 0) {
+      data['version'] = 1;
+      changed = true;
+    }
+    final String updatedAt = (data['updatedAt'] as String?)?.trim() ?? '';
+    if (updatedAt.isEmpty) {
+      data['updatedAt'] = (at ?? DateTime.now()).toIso8601String();
+      changed = true;
+    }
+    if (changed) _write(customer, data);
+    return changed;
+  }
+
+  /// 保存前更新同步元数据：确保 UID，版本 +1，刷新更新时间。
+  static void prepareForSave(Customer customer, {DateTime? at}) {
+    final Map<String, dynamic> data = raw(customer);
+    final String uid = (data['uid'] as String?)?.trim() ?? '';
+    if (uid.isEmpty) data['uid'] = newUid();
+    final int version = (data['version'] as num?)?.toInt() ?? 0;
+    data['version'] = version + 1;
+    data['updatedAt'] = (at ?? DateTime.now()).toIso8601String();
+    _write(customer, data);
+  }
+
+  /// 软删除：保留 tombstone 供同步端删除。
+  static void markDeleted(Customer customer, {DateTime? at}) {
+    final Map<String, dynamic> data = raw(customer);
+    final String stamp = (at ?? DateTime.now()).toIso8601String();
+    data['deletedAt'] = stamp;
+    data['updatedAt'] = stamp;
+    data['version'] = ((data['version'] as num?)?.toInt() ?? 0) + 1;
+    _write(customer, data);
+  }
+
+  /// 旧数据迁移：plot + room + name + area 合并进 Customer.name，并移除
+  /// sex/plot/room/area。只应在加载旧数据时调用一次。
+  static bool migrateLegacyProfile(Customer customer) {
+    final Map<String, dynamic> data = raw(customer);
+    final String plot = _legacyText(data['plot']);
+    final String room = _legacyText(data['room']);
+    final String area = _legacyText(data['area']);
+    final bool hasLegacy = data.containsKey('plot') ||
+        data.containsKey('room') ||
+        data.containsKey('area') ||
+        data.containsKey('sex');
+    if (!hasLegacy) return false;
+    if (plot.isNotEmpty || room.isNotEmpty || area.isNotEmpty) {
+      final String current = customer.name.trim();
+      customer.name = <String>[plot, room, current, area]
+          .where((String e) => e.isNotEmpty)
+          .join();
+    }
+    data.remove('plot');
+    data.remove('room');
+    data.remove('area');
+    data.remove('sex');
+    _write(customer, data);
+    return true;
+  }
+
+  static String _legacyText(dynamic value) =>
+      value is String ? value.trim() : '';
+
   static String batchIdOf(Customer customer) {
     final dynamic value = raw(customer)['batchId'];
     return value is String ? value.trim() : '';
@@ -95,9 +217,15 @@ class NumberMeta {
     return value is String ? value.trim() : '';
   }
 
+  /// 任务记录关联的原客户 UID（新模型，优先使用）
+  static String contactUidOf(Customer customer) {
+    final dynamic value = raw(customer)['contactUid'];
+    return value is String ? value.trim() : '';
+  }
+
   /// 是否是为批量拨号任务生成的号码记录（不是独立客户）
   static bool isTaskNumber(Customer customer) =>
-      profileIdOf(customer).isNotEmpty;
+      contactUidOf(customer).isNotEmpty || profileIdOf(customer).isNotEmpty;
 
   /// 任务号码槽位：1=电话1，2=电话2；普通记录默认 1
   static int phoneSlotOf(Customer customer) {
@@ -135,26 +263,6 @@ class NumberMeta {
         .map((String e) => e.trim())
         .where((String e) => e.isNotEmpty)
         .toList();
-  }
-
-  /// 性别：male / female / unknown（未设置视为未知）
-  static String sexOf(Customer customer) {
-    final dynamic value = raw(customer)['sex'];
-    if (value == AppConstants.SEX_MALE || value == AppConstants.SEX_FEMALE) {
-      return value as String;
-    }
-    return AppConstants.SEX_UNKNOWN;
-  }
-
-  /// 设置性别（未知时移除该键，避免无用字段堆积）
-  static void setSex(Customer customer, String sex) {
-    final Map<String, dynamic> data = raw(customer);
-    if (sex == AppConstants.SEX_MALE || sex == AppConstants.SEX_FEMALE) {
-      data['sex'] = sex;
-    } else {
-      data.remove('sex');
-    }
-    _write(customer, data);
   }
 
   /// 是否已收藏（note.fav）
@@ -290,15 +398,6 @@ class NumberMeta {
     final Map<String, dynamic> data = raw(customer);
     data['type'] = AppConstants.normalizeCustomerType(type);
     _write(customer, data);
-  }
-
-  static String plotOf(Customer customer) => _textOf(customer, 'plot');
-  static String roomOf(Customer customer) => _textOf(customer, 'room');
-  static String areaOf(Customer customer) => _textOf(customer, 'area');
-
-  static String _textOf(Customer customer, String key) {
-    final dynamic value = raw(customer)[key];
-    return value is String ? value.trim() : '';
   }
 
   /// 写入一个纯文本字段；空字符串时移除该键
