@@ -60,14 +60,15 @@ jobs:
           distribution: temurin
           java-version: '17'
 
-      # 锁定 Flutter 3.38.10：
-      # 1) pubspec.lock 要求 flutter >= 3.38.4 / dart >= 3.10.3
-      # 2) 该版本的官方模板刚好是 Gradle 8.14 + AGP 8.11.1 + Kotlin 2.2.20，
-      #    与本项目配置一致（更新的 stable 会强制要求 Gradle >= 9.3.1）
-      - name: Set up Flutter 3.38.10
+      # 锁定 Flutter 3.50.1（与 PC Windows 出包 workflow 一致）：
+      # 1) pubspec.lock 解析出的最低要求是 flutter >= 3.47.0 / dart >= 3.13.0，
+      #    来自 file_selector_ios/macos 的 environment 约束（不是本机 SDK 版本）
+      # 2) Flutter 3.50 的 Gradle 插件强制要求 Gradle >= 9.3.1 / AGP >= 9.1.1 / Kotlin >= 2.4.10，
+      #    因此 android/ 工具链同步升到 Gradle 9.5.0 + AGP 9.3.1 + Kotlin 2.4.20
+      - name: Set up Flutter 3.50.1
         uses: subosito/flutter-action@1a449444c387b1966244ae4d4f8c696479add0b2 # v2.23.0
         with:
-          flutter-version: '3.38.10'
+          flutter-version: '3.50.1'
           cache: true
 
       # 固定 debug 签名：keystore 以 base64 存进 Actions Secret，构建前还原到
@@ -144,7 +145,7 @@ jobs:
       - name: Speed up CI-only Gradle settings
         run: |
           set -e
-          sed -i 's#gradle-8.14-all.zip#gradle-8.14-bin.zip#' android/gradle/wrapper/gradle-wrapper.properties
+          sed -i 's#gradle-9.5.0-all.zip#gradle-9.5.0-bin.zip#' android/gradle/wrapper/gradle-wrapper.properties
           sed -i '/storage.flutter-io.cn/d' android/build.gradle.kts
           sed -i '/maven.aliyun.com/d' android/build.gradle.kts
           echo "--- gradle-wrapper.properties ---"
@@ -286,7 +287,7 @@ jobs:
             - 版本：v${{ needs.build-apk.outputs.version }}
             - 提交：${{ github.sha }}
             - 构建号：${{ github.run_number }}
-            - Flutter：3.38.10
+            - Flutter：3.50.1
             - 支持架构：arm64-v8a（现代手机）/ armeabi-v7a（老机型）
             - 安装包使用 debug 签名，仅供侧载安装，不可上架应用商店
             - 安装后请授予「电话」权限以使用拨号功能

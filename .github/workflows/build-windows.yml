@@ -40,7 +40,7 @@ jobs:
       # 锁定 Flutter 3.50.1：
       # 1) apps/pc/pubspec.lock 要求 dart >=3.14.0 / flutter >=3.47.0
       # 2) apps/pc/windows 模板由本机同版本 Flutter 生成，避免旧版工具链的 CMake 差异
-      # 注：Android 出包 workflow 仍锁 3.38.10，两者互不影响（不同 job、不同工程）。
+      # 注：Android 出包 workflow 也已锁 3.50.1（不同 job、不同工程，互不影响）。
       - name: Set up Flutter 3.50.1
         uses: subosito/flutter-action@1a449444c387b1966244ae4d4f8c696479add0b2 # v2.23.0
         with:

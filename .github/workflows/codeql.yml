@@ -59,12 +59,12 @@ jobs:
           distribution: temurin
           java-version: '17'
 
-      - name: Set up Flutter 3.38.10
+      - name: Set up Flutter 3.50.1
         if: matrix.language == 'java-kotlin'
         # 安全修复（Aikido #29803803）：第三方 Action 钉 commit SHA，防供应链投毒
         uses: subosito/flutter-action@1a449444c387b1966244ae4d4f8c696479add0b2 # v2.23.0
         with:
-          flutter-version: '3.38.10'
+          flutter-version: '3.50.1'
           channel: stable
           cache: true
 
@@ -103,7 +103,7 @@ jobs:
         if: matrix.language == 'java-kotlin'
         run: |
           set -e
-          sed -i 's#gradle-8.14-all.zip#gradle-8.14-bin.zip#' android/gradle/wrapper/gradle-wrapper.properties
+          sed -i 's#gradle-9.5.0-all.zip#gradle-9.5.0-bin.zip#' android/gradle/wrapper/gradle-wrapper.properties
           sed -i '/storage.flutter-io.cn/d' android/build.gradle.kts
           sed -i '/maven.aliyun.com/d' android/build.gradle.kts
 

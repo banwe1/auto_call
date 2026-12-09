@@ -16,10 +16,6 @@ android {
         isCoreLibraryDesugaringEnabled = true
     }
 
-    kotlinOptions {
-        jvmTarget = JavaVersion.VERSION_17.toString()
-    }
-
     defaultConfig {
         // TODO: Specify your own unique Application ID (https://developer.android.com/studio/build/application-id.html).
         applicationId = "com.uglyduckling.autocall"
@@ -57,6 +53,14 @@ android {
     }
 }
 
+// 与 Flutter 3.50 官方模板一致：KGP 2.x 用顶层 kotlin.compilerOptions 设置 JVM target；
+// android{} 内的 kotlinOptions 在 KGP 2.4 已移除
+kotlin {
+    compilerOptions {
+        jvmTarget = org.jetbrains.kotlin.gradle.dsl.JvmTarget.JVM_17
+    }
+}
+
 flutter {
     source = "../.."
 }
@@ -65,9 +69,9 @@ dependencies {
     coreLibraryDesugaring("com.android.tools:desugar_jdk_libs:2.1.4")
 
     // 安全修复（Aikido #30697825）：传递依赖把 kotlin-stdlib-jdk7 压到 1.8.0（advisory patched 版本 2.1.0）。
-    // 该模块自 Kotlin 1.8.0 起已是空壳，这里对齐 KGP 的 2.2.20。
+    // 该模块自 Kotlin 1.8.0 起已是空壳，这里对齐 KGP 的 2.4.20。
     constraints {
-        implementation("org.jetbrains.kotlin:kotlin-stdlib-jdk7:2.2.20")
+        implementation("org.jetbrains.kotlin:kotlin-stdlib-jdk7:2.4.20")
     }
 }
 
@@ -78,7 +82,7 @@ dependencies {
 // swiftExportClasspathResolvable、kotlinCompilerClasspath / kotlinInternalAbiValidation 等）。
 // 这些依赖只在 host 侧运行、不进入 APK，却会被 SCA 当成运行时依赖，扫出
 // netty / bouncycastle / protobuf / opentelemetry 的存量漏洞；其版本由
-// AGP 8.11.1 / KGP 2.2.20 内部固定，无法通过升级消除。
+// AGP 9.3.1 / KGP 2.4.20 内部固定，无法通过升级消除。
 //
 // 仍需 LENIENT 而非默认的 STRICT：Flutter 会按 --target-platform 裁剪引擎 ABI，
 // 锁文件里存在但构建未请求的条目（如 x86_64_release）在 STRICT 下会直接报
