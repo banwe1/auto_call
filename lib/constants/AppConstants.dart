@@ -282,6 +282,9 @@ class AppConstants {
   static const String LABEL_ACCESSIBILITY = '辅助功能';
   static const String LABEL_BACKEND_ADMIN = '后台管理';
   static const String LABEL_SMS_SETTINGS = '短信设置';
+
+  /// 手机端与 PC Hub 的配对/同步入口
+  static const String LABEL_PC_SYNC = '电脑同步';
   static const String LABEL_LAYOUT_SETTINGS = '布局设置';
   static const String LABEL_BLACKLIST = '黑名单';
   static const String LABEL_SHARE_APP = '分享App';

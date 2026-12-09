@@ -23,6 +23,8 @@ class SettingsPage extends ConsumerWidget {
     final moreSettingsItems = [
       GridItem(AppConstants.LABEL_DIAL_SETTINGS, Icons.settings_phone,
           onTap: () => context.push('/dial-settings')),
+      GridItem(AppConstants.LABEL_PC_SYNC, Icons.computer,
+          onTap: () => context.push('/pc-sync')),
       GridItem(AppConstants.LABEL_ACCESSIBILITY, Icons.accessibility_new,
           onTap: () => context.push('/accessibility')),
       GridItem(AppConstants.LABEL_TAG_MANAGE, Icons.label_outline,

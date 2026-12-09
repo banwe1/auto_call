@@ -33,6 +33,7 @@ dependencies:
   # 手机端与 PC Hub 共享的联系人/同步契约
   auto_call_contract:
     path: packages/auto_call_contract
+  flutter_secure_storage: ^11.2.0
 
 dev_dependencies:
   flutter_test:

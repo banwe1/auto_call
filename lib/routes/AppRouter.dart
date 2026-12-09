@@ -7,6 +7,7 @@ import '../pages/settings/index.dart';
 import '../pages/settings/components/AccessibilityPage.dart';
 import '../pages/settings/components/AssistSettingsPage.dart';
 import '../pages/settings/components/DialSettingsPage.dart';
+import '../pages/settings/components/PcSyncPage.dart';
 import '../pages/settings/components/SmsSettingsPage.dart';
 import '../pages/settings/components/TagManagePage.dart';
 import '../pages/login/index.dart';
@@ -94,6 +95,12 @@ final router = GoRouter(
       path: '/tag-manage',
       parentNavigatorKey: _rootNavigatorKey,
       builder: (context, state) => const TagManagePage(),
+    ),
+    // 电脑同步（配对 + 手动同步）
+    GoRoute(
+      path: '/pc-sync',
+      parentNavigatorKey: _rootNavigatorKey,
+      builder: (context, state) => const PcSyncPage(),
     ),
     // 待联系工作台
     GoRoute(
