@@ -1,0 +1,7 @@
+name: auto_call_contract
+description: Shared customer/sync contract for auto_call phone and PC Hub.
+version: 0.1.0
+publish_to: "none"
+
+environment:
+  sdk: ">=3.3.0 <4.0.0"
