@@ -1,0 +1,146 @@
+name: Build Windows (PC Hub)
+
+# 触发方式：**仅手动触发**
+# Actions 页面选 "Build Windows (PC Hub)" → "Run workflow"，并选择分支：
+#   - 选 master     → 构建 PC 包并发布 GitHub Release（tag 前缀 pc-v）
+#   - 选其它分支    → 只上传 artifact（dev 包）
+#
+# 为什么不保留 push 自动触发：
+# 既定流程是「push → 用户在 Aikido 网页手动发起安全扫描 → 确认合规后才构建」，
+# 自动构建会抢在安全扫描之前跑，违反该强制顺序。
+on:
+  workflow_dispatch:
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+# 工作流默认只读：本工作流不修改仓库，只有 master 的发布任务单独申请写权限。
+permissions:
+  contents: read
+
+jobs:
+  build-windows:
+    name: Build Windows release (PC Hub)
+    runs-on: windows-latest
+    timeout-minutes: 60
+    outputs:
+      version: ${{ steps.appver.outputs.version }}
+    permissions:
+      contents: read
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v5
+        with:
+          # 不把 token 留在 .git/config：后续 pub get / CMake 构建步骤拿不到凭据，
+          # 恶意依赖无法借用持久化凭据改仓库
+          persist-credentials: false
+
+      # 锁定 Flutter 3.50.1：
+      # 1) apps/pc/pubspec.lock 要求 dart >=3.14.0 / flutter >=3.47.0
+      # 2) apps/pc/windows 模板由本机同版本 Flutter 生成，避免旧版工具链的 CMake 差异
+      # 注：Android 出包 workflow 仍锁 3.38.10，两者互不影响（不同 job、不同工程）。
+      - name: Set up Flutter 3.50.1
+        uses: subosito/flutter-action@1a449444c387b1966244ae4d4f8c696479add0b2 # v2.23.0
+        with:
+          flutter-version: '3.50.1'
+          channel: stable
+          cache: true
+
+      - name: Enable Windows desktop support
+        run: flutter config --enable-windows-desktop
+
+      - name: Show toolchain versions
+        run: |
+          flutter --version
+          cmake --version
+
+      # 依赖解析在 apps/pc 内进行（其通过 path 引用 packages/auto_call_contract）
+      - name: Resolve dependencies
+        working-directory: apps/pc
+        run: flutter pub get
+
+      # 版本号取自 apps/pc/pubspec.yaml（自动去掉 +build 后缀）
+      - name: Read app version
+        id: appver
+        shell: pwsh
+        working-directory: apps/pc
+        run: |
+          $raw = (Select-String -Path pubspec.yaml -Pattern '^version:\s*(.+)$').Matches[0].Groups[1].Value.Trim()
+          $version = ($raw -split '\+')[0]
+          "version=$version" | Out-File -FilePath $env:GITHUB_OUTPUT -Append -Encoding utf8
+          Write-Host "Detected version: $version"
+
+      # bonsoir_windows 是原生 C++ 插件，windows-latest 自带 VS2022 的 C++ 桌面工作负载
+      - name: Build Windows release
+        working-directory: apps/pc
+        run: flutter build windows --release --build-name ${{ steps.appver.outputs.version }}
+
+      # Flutter 3.1x+ 的 Windows 产物目录为 build/windows/x64/runner/Release
+      - name: Package artifact (zip)
+        shell: pwsh
+        working-directory: apps/pc
+        run: |
+          $dist = 'build/windows/x64/runner/Release'
+          if (-not (Test-Path $dist)) { throw "未找到构建产物: $dist" }
+          $version = '${{ steps.appver.outputs.version }}'
+          $name = "auto_call_pc-v$version"
+          $zip = "build/windows/$name.zip"
+          Compress-Archive -Path (Join-Path $dist '*') -DestinationPath $zip -Force
+          Get-ChildItem $dist | Select-Object Name, Length
+          Write-Host "Created $zip"
+
+      - name: Upload Windows artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: auto_call-pc-windows-v${{ steps.appver.outputs.version }}-b${{ github.run_number }}
+          path: apps/pc/build/windows/*.zip
+          if-no-files-found: error
+          retention-days: 30
+
+  # ---------------- 发布到 GitHub Releases（仅 master 分支） ----------------
+  # tag 使用 pc-v 前缀，避免与 Android workflow 的 v<version> tag 冲突；
+  # make_latest 关闭，保证手机端「最新版本」不被 PC 包覆盖。
+  publish-release:
+    name: Publish PC package to GitHub Releases
+    if: github.ref == 'refs/heads/master'
+    needs: build-windows
+    runs-on: windows-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write
+
+    steps:
+      - name: Download Windows artifact
+        # 安全修复（Aikido #30613358，high）：GHSA-cxww-7g56-2vh6 修复版本为 4.1.3
+        uses: actions/download-artifact@v4.1.3
+        with:
+          name: auto_call-pc-windows-v${{ needs.build-windows.outputs.version }}-b${{ github.run_number }}
+          path: dist
+
+      - name: Remove existing release for this version
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ needs.build-windows.outputs.version }}
+        run: gh release delete "pc-v$env:VERSION" --yes --cleanup-tag --repo "${{ github.repository }}" 2>$null; exit 0
+
+      - name: Publish PC package to GitHub Releases
+        uses: softprops/action-gh-release@3bb12739c298aeb8a4eeaf626c5b8d85266b0e65 # v2.6.2
+        with:
+          tag_name: pc-v${{ needs.build-windows.outputs.version }}
+          name: PC Hub v${{ needs.build-windows.outputs.version }}
+          body: |
+            Windows PC Hub 自动构建产物（解压后运行 auto_call_pc.exe）。
+
+            - 版本：pc-v${{ needs.build-windows.outputs.version }}
+            - 提交：${{ github.sha }}
+            - 构建号：${{ github.run_number }}
+            - Flutter：3.50.1
+            - 平台：Windows x64
+            - 首次运行会请求防火墙授权（HTTP/WebSocket 与 mDNS 广播）
+          files: dist/*.zip
+          fail_on_unmatched_files: true
+          make_latest: false
+        env:
+          GITHUB_TOKEN: ${{ github.token }}

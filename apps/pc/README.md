@@ -64,3 +64,14 @@ Windows desktop requires Visual Studio C++ desktop workload and
 
 > mDNS 广播依赖 `bonsoir`（含 `bonsoir_windows`）。首次广播时 Windows 防火墙可能弹窗，
 > 需允许专用/公用网络访问；若被拦截，状态卡会显示「mDNS 错误」，但 HTTP/WebSocket 服务不受影响。
+
+## Package via CI (Windows)
+
+产物通过 GitHub Actions 构建，不在本机打包（本机 Flutter 版本可能与 CI 不一致）。
+
+1. Actions 页面选 `Build Windows (PC Hub)` → `Run workflow`；
+2. 选分支：`master` 构建并发布 Release（tag `pc-v<version>`），其它分支只上传 artifact；
+3. 下载 `auto_call-pc-windows-v<version>-b<run>`，解压后运行 `auto_call_pc.exe`。
+
+工作流固定 Flutter `3.50.1`（满足 `apps/pc/pubspec.lock` 的 `dart >=3.14.0 / flutter >=3.47.0`），
+产物目录为 `build/windows/x64/runner/Release`。首次运行需放行防火墙（HTTP/WS + mDNS）。
