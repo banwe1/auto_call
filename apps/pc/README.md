@@ -1,10 +1,12 @@
 # auto_call_pc
 
-PC Hub skeleton for auto_call.
+auto_call 的 Windows 端 PC Hub：与手机端共享联系人/同步契约，并通过局域网同步。
 
-- Depends on `../../packages/auto_call_contract`.
-- Flutter screen verifies the shared contract and merge engine.
-- `bin/pc_hub_server.dart` provides HTTP/WebSocket/token server skeleton.
+- 依赖 `../../packages/auto_call_contract`（`CustomerContact` / 同步引擎 / 协议常量）。
+- `bin/pc_hub_server.dart`：HTTP + WebSocket + Bearer/配对码鉴权服务入口。
+- 桌面 UI（`lib/main.dart`）：启动/展示 Hub、配对码、客户增改删、固定模板导入导出。
+- 数据持久化：`PcHubStorage` 抽象，运行时用 `FilePcHubStorage` 落盘为 JSON。
+- mDNS 广播：`PcHubMdnsBroadcaster`（bonsoir）广播 `_autocall._tcp`，手机端可自动发现。
 
 ## Run the hub server
 
@@ -51,4 +53,14 @@ flutter run -d windows
 ```
 
 Windows desktop requires Visual Studio C++ desktop workload and
-`flutter config --enable-windows-desktop`. mDNS advertising is not implemented yet.
+`flutter config --enable-windows-desktop`.
+
+启动后自动：
+
+- 在 `47832`（或可用端口）监听 HTTP/WebSocket；
+- 把记录持久化到 `Documents/auto_call/pc_hub_store.json`；
+- 通过 mDNS 广播 `_autocall._tcp`，供手机端发现；
+- 固定模板导入/导出的默认路径为 `Documents/auto_call/客户固定模板.xlsx`。
+
+> mDNS 广播依赖 `bonsoir`（含 `bonsoir_windows`）。首次广播时 Windows 防火墙可能弹窗，
+> 需允许专用/公用网络访问；若被拦截，状态卡会显示「mDNS 错误」，但 HTTP/WebSocket 服务不受影响。
