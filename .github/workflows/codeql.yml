@@ -52,12 +52,13 @@ jobs:
           build-mode: ${{ matrix.build-mode }}
 
       # ---------------- 以下仅 java-kotlin 需要 ----------------
-      - name: Set up JDK 17
+      # JDK 21：与 build-apk.yml 保持一致的 AGP 9 工具链要求
+      - name: Set up JDK 21
         if: matrix.language == 'java-kotlin'
         uses: actions/setup-java@v5
         with:
           distribution: temurin
-          java-version: '17'
+          java-version: '21'
 
       - name: Set up Flutter 3.50.1
         if: matrix.language == 'java-kotlin'

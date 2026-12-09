@@ -54,11 +54,14 @@ jobs:
           # 恶意依赖无法借用持久化凭据改仓库
           persist-credentials: false
 
-      - name: Set up JDK 17
+      # JDK 21：AGP 9.3.1 的 lint 依赖使用了 Java 21 API（java.util.List.removeLast），
+      # 在 JDK 17 下 release 的 lintVitalAnalyzeRelease 会抛 NoSuchMethodError；
+      # app 的源码/字节码兼容级别仍是 Java 17（见 app/build.gradle.kts）
+      - name: Set up JDK 21
         uses: actions/setup-java@v5
         with:
           distribution: temurin
-          java-version: '17'
+          java-version: '21'
 
       # 锁定 Flutter 3.50.1（与 PC Windows 出包 workflow 一致）：
       # 1) pubspec.lock 解析出的最低要求是 flutter >= 3.47.0 / dart >= 3.13.0，
