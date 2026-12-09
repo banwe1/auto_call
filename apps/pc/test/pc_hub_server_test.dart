@@ -1,0 +1,157 @@
+import 'dart:convert';
+import 'dart:io';
+
+import 'package:auto_call_contract/auto_call_contract.dart';
+import 'package:auto_call_pc/pc_hub/pc_hub_server.dart';
+import 'package:flutter_test/flutter_test.dart';
+
+/// 本地回环测试用的固定占位 token（非真实凭证，仅用于鉴权路径断言）。
+const String _testToken = 'test-token'; // security-ignore
+
+Future<(int, String)> _send(
+  HttpClient client,
+  String method,
+  String url, {
+  Map<String, dynamic>? body,
+  String? token,
+}) async {
+  final HttpClientRequest request = await client.openUrl(
+    method,
+    Uri.parse(url),
+  );
+  if (token != null) {
+    request.headers.set(HttpHeaders.authorizationHeader, 'Bearer $token');
+  }
+  if (body != null) {
+    request.headers.contentType = ContentType.json;
+    request.write(jsonEncode(body));
+  }
+  final HttpClientResponse response = await request.close();
+  final String text = await utf8.decoder.bind(response).join();
+  return (response.statusCode, text);
+}
+
+CustomerContact _contact({
+  String uid = 'u1',
+  String name = '张三',
+  int version = 1,
+  DateTime? updatedAt,
+}) {
+  return CustomerContact(
+    uid: uid,
+    name: name,
+    phone: '13800138000',
+    tag: '客户',
+    rating: 1,
+    createdAt: DateTime.utc(2026, 12, 1, 9),
+    note: <String, dynamic>{'uid': uid, 'version': version},
+    version: version,
+    updatedAt: updatedAt ?? DateTime.utc(2026, 12, 9, 10),
+  );
+}
+
+void main() {
+  test('health 公开，changes 需要 token', () async {
+    final PcHubServer server = PcHubServer(
+      port: 0,
+      token: _testToken,
+      pairingCode: '1234',
+    );
+    await server.start();
+    addTearDown(() async => server.stop());
+    final HttpClient client = HttpClient();
+    addTearDown(client.close);
+
+    final String base = 'http://127.0.0.1:${server.port}';
+    final (int healthStatus, String healthBody) = await _send(
+      client,
+      'GET',
+      '$base${SyncProtocol.healthPath}',
+    );
+    expect(healthStatus, HttpStatus.ok);
+    final Map<String, dynamic> health =
+        jsonDecode(healthBody) as Map<String, dynamic>;
+    expect(health['protocol'], SyncProtocol.version);
+    expect(health['status'], 'ok');
+
+    final (int noAuthStatus, String _) = await _send(
+      client,
+      'GET',
+      '$base${SyncProtocol.changesPath}',
+    );
+    expect(noAuthStatus, HttpStatus.unauthorized);
+  });
+
+  test('配对码换 token，推送后可按 since 拉取', () async {
+    final PcHubServer server = PcHubServer(
+      port: 0,
+      token: _testToken,
+      pairingCode: '1234',
+    );
+    await server.start();
+    addTearDown(() async => server.stop());
+    final HttpClient client = HttpClient();
+    addTearDown(client.close);
+    final String base = 'http://127.0.0.1:${server.port}';
+
+    final (int pairStatus, String pairBody) = await _send(
+      client,
+      'POST',
+      '$base${SyncProtocol.pairPath}',
+      body: <String, dynamic>{'pairingCode': '1234'},
+    );
+    expect(pairStatus, HttpStatus.ok);
+    final Map<String, dynamic> paired =
+        jsonDecode(pairBody) as Map<String, dynamic>;
+    expect(paired['token'], _testToken);
+
+    final CustomerContact contact = _contact();
+    final (int pushStatus, String pushBody) = await _send(
+      client,
+      'POST',
+      '$base${SyncProtocol.pushPath}',
+      token: _testToken,
+      body: <String, dynamic>{
+        'records': <Map<String, dynamic>>[contact.toJson()],
+      },
+    );
+    expect(pushStatus, HttpStatus.ok);
+    final Map<String, dynamic> pushed =
+        jsonDecode(pushBody) as Map<String, dynamic>;
+    expect((pushed['saved'] as List<dynamic>).length, 1);
+
+    final (int changesStatus, String changesBody) = await _send(
+      client,
+      'GET',
+      '$base${SyncProtocol.changesPath}?since=2026-12-09T09:00:00.000Z',
+      token: _testToken,
+    );
+    expect(changesStatus, HttpStatus.ok);
+    final Map<String, dynamic> changes =
+        jsonDecode(changesBody) as Map<String, dynamic>;
+    expect((changes['records'] as List<dynamic>).length, 1);
+  });
+
+  test('WebSocket 鉴权连接并响应 ping', () async {
+    final PcHubServer server = PcHubServer(
+      port: 0,
+      token: _testToken,
+      pairingCode: '1234',
+    );
+    await server.start();
+    addTearDown(() async => server.stop());
+
+    final WebSocket socket = await WebSocket.connect(
+      'ws://127.0.0.1:${server.port}${SyncProtocol.websocketPath}?token=$_testToken',
+    );
+    addTearDown(() async => socket.close());
+    socket.add(jsonEncode(<String, dynamic>{'type': 'ping'}));
+    final dynamic reply = await socket.first.timeout(
+      const Duration(seconds: 2),
+    );
+    expect(reply, isA<String>());
+    final Map<String, dynamic> message =
+        jsonDecode(reply as String) as Map<String, dynamic>;
+    expect(message['type'], 'pong');
+  });
+}

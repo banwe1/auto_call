@@ -1,0 +1,336 @@
+import 'dart:async';
+import 'dart:convert';
+import 'dart:io';
+import 'dart:math';
+
+import 'package:auto_call_contract/auto_call_contract.dart';
+
+/// PC Hub 的最小可运行服务端。
+class PcHubServer {
+  PcHubServer({int? port, String? token, String? pairingCode})
+    : _port = port ?? SyncProtocol.defaultPort,
+      _token = token ?? _randomHex(16),
+      _pairingCode = pairingCode ?? _randomHex(4);
+
+  final int _port;
+  final String _token;
+  final String _pairingCode;
+  final Map<String, CustomerContact> _store = <String, CustomerContact>{};
+  final List<WebSocket> _sockets = <WebSocket>[];
+
+  HttpServer? _server;
+  StreamSubscription<HttpRequest>? _subscription;
+
+  int get port => _server?.port ?? _port;
+  String get token => _token;
+  String get pairingCode => _pairingCode;
+  bool get running => _server != null;
+  int get recordCount => _store.length;
+
+  Future<void> start() async {
+    if (_server != null) return;
+    final HttpServer server = await HttpServer.bind(
+      InternetAddress.anyIPv4,
+      _port,
+    );
+    _server = server;
+    _subscription = server.listen(_handleRequest);
+  }
+
+  Future<void> stop() async {
+    for (final WebSocket socket in List<WebSocket>.of(_sockets)) {
+      await socket.close(WebSocketStatus.goingAway, 'server stopping');
+    }
+    _sockets.clear();
+    await _subscription?.cancel();
+    _subscription = null;
+    await _server?.close(force: true);
+    _server = null;
+  }
+
+  Future<void> _handleRequest(HttpRequest request) async {
+    _applyCors(request.response);
+    try {
+      if (request.method == 'OPTIONS') {
+        request.response.statusCode = HttpStatus.noContent;
+        await request.response.close();
+        return;
+      }
+
+      final String path = request.uri.path;
+      if (path == SyncProtocol.healthPath && request.method == 'GET') {
+        await _json(request.response, HttpStatus.ok, <String, dynamic>{
+          'status': 'ok',
+          'service': SyncProtocol.serviceType,
+          'protocol': SyncProtocol.version,
+          'port': port,
+          'records': recordCount,
+          'pairingRequired': true,
+        });
+        return;
+      }
+
+      if (path == SyncProtocol.pairPath && request.method == 'POST') {
+        await _pair(request);
+        return;
+      }
+
+      if (path == SyncProtocol.websocketPath) {
+        if (!_authorized(request)) {
+          await _json(
+            request.response,
+            HttpStatus.unauthorized,
+            <String, dynamic>{'error': 'unauthorized'},
+          );
+          return;
+        }
+        final WebSocket socket = await WebSocketTransformer.upgrade(request);
+        _sockets.add(socket);
+        socket.listen(
+          (dynamic data) => _onSocketMessage(socket, data),
+          onDone: () => _sockets.remove(socket),
+          onError: (_) => _sockets.remove(socket),
+          cancelOnError: true,
+        );
+        return;
+      }
+
+      if (!_authorized(request)) {
+        await _json(
+          request.response,
+          HttpStatus.unauthorized,
+          <String, dynamic>{'error': 'unauthorized'},
+        );
+        return;
+      }
+
+      if (path == SyncProtocol.changesPath && request.method == 'GET') {
+        await _changes(request);
+        return;
+      }
+
+      if (path == SyncProtocol.pushPath && request.method == 'POST') {
+        await _push(request);
+        return;
+      }
+
+      await _json(request.response, HttpStatus.notFound, <String, dynamic>{
+        'error': 'not_found',
+      });
+    } catch (error) {
+      try {
+        await _json(
+          request.response,
+          HttpStatus.internalServerError,
+          <String, dynamic>{
+            'error': 'internal_error',
+            'detail': error.runtimeType.toString(),
+          },
+        );
+      } on StateError {
+        // Response was already completed by the handler; nothing left to send.
+      }
+    }
+  }
+
+  Future<void> _pair(HttpRequest request) async {
+    final Map<String, dynamic> body = await _readJson(request);
+    final String code = '${body['pairingCode'] ?? ''}'.trim();
+    if (!_constantTimeEquals(code, _pairingCode)) {
+      await _json(request.response, HttpStatus.unauthorized, <String, dynamic>{
+        'error': 'invalid_pairing_code',
+      });
+      return;
+    }
+    await _json(request.response, HttpStatus.ok, <String, dynamic>{
+      'token': _token,
+      'service': SyncProtocol.serviceType,
+      'protocol': SyncProtocol.version,
+      'port': port,
+    });
+  }
+
+  Future<void> _push(HttpRequest request) async {
+    final Map<String, dynamic> body = await _readJson(request);
+    final List<CustomerContact> incoming = _contactsOf(body['records']);
+    final CustomerMergeResult result = _mergeIncoming(incoming);
+    await _json(request.response, HttpStatus.ok, <String, dynamic>{
+      'saved': result.toSave
+          .map((CustomerContact contact) => contact.toJson())
+          .toList(growable: false),
+      'toPush': result.toPush
+          .map((CustomerContact contact) => contact.toJson())
+          .toList(growable: false),
+      'remoteNewer': result.remoteNewer,
+      'localNewer': result.localNewer,
+    });
+  }
+
+  CustomerMergeResult _mergeIncoming(List<CustomerContact> incoming) {
+    final CustomerMergeResult result = CustomerSyncEngine.merge(
+      local: _store.values.toList(growable: false),
+      remote: incoming,
+    );
+    for (final CustomerContact contact in result.toSave) {
+      _store[contact.uid] = contact;
+    }
+    if (result.toSave.isNotEmpty) {
+      _broadcast(<String, dynamic>{
+        'type': 'changes',
+        'records': result.toSave
+            .map((CustomerContact contact) => contact.toJson())
+            .toList(growable: false),
+      });
+    }
+    return result;
+  }
+
+  void _onSocketMessage(WebSocket socket, dynamic data) {
+    if (data is! String) return;
+    Map<String, dynamic> body;
+    try {
+      final dynamic decoded = jsonDecode(data);
+      if (decoded is! Map) return;
+      body = decoded.map(
+        (dynamic key, dynamic value) =>
+            MapEntry<String, dynamic>(key.toString(), value),
+      );
+    } catch (_) {
+      socket.add(
+        jsonEncode(<String, dynamic>{'type': 'error', 'error': 'bad_json'}),
+      );
+      return;
+    }
+
+    final String type = '${body['type'] ?? ''}';
+    if (type == 'ping') {
+      socket.add(
+        jsonEncode(<String, dynamic>{
+          'type': 'pong',
+          'protocol': SyncProtocol.version,
+        }),
+      );
+      return;
+    }
+    if (type == 'push') {
+      final CustomerMergeResult result = _mergeIncoming(
+        _contactsOf(body['records']),
+      );
+      socket.add(
+        jsonEncode(<String, dynamic>{
+          'type': 'push_ack',
+          'saved': result.toSave.length,
+          'toPush': result.toPush
+              .map((CustomerContact contact) => contact.toJson())
+              .toList(growable: false),
+        }),
+      );
+    }
+  }
+
+  void _broadcast(Map<String, dynamic> message) {
+    final String payload = jsonEncode(message);
+    for (final WebSocket socket in List<WebSocket>.of(_sockets)) {
+      if (socket.readyState == WebSocket.open) socket.add(payload);
+    }
+  }
+
+  bool _authorized(HttpRequest request) {
+    final String? queryToken = request.uri.queryParameters['token'];
+    if (queryToken != null && _constantTimeEquals(queryToken, _token)) {
+      return true;
+    }
+    final String header =
+        request.headers.value(HttpHeaders.authorizationHeader) ?? '';
+    const String prefix = 'bearer ';
+    if (!header.toLowerCase().startsWith(prefix)) return false;
+    return _constantTimeEquals(header.substring(prefix.length).trim(), _token);
+  }
+
+  Future<Map<String, dynamic>> _readJson(HttpRequest request) async {
+    final String text = await utf8.decoder.bind(request).join();
+    if (text.trim().isEmpty) return <String, dynamic>{};
+    final dynamic decoded = jsonDecode(text);
+    if (decoded is! Map) {
+      throw const FormatException('body must be an object');
+    }
+    return decoded.map(
+      (dynamic key, dynamic value) =>
+          MapEntry<String, dynamic>(key.toString(), value),
+    );
+  }
+
+  List<CustomerContact> _contactsOf(dynamic raw) {
+    if (raw is! List) return <CustomerContact>[];
+    final List<CustomerContact> contacts = <CustomerContact>[];
+    for (final dynamic item in raw) {
+      if (item is! Map) continue;
+      contacts.add(
+        CustomerContact.fromJson(
+          item.map(
+            (dynamic key, dynamic value) =>
+                MapEntry<String, dynamic>(key.toString(), value),
+          ),
+        ),
+      );
+    }
+    return contacts;
+  }
+
+  void _applyCors(HttpResponse response) {
+    response.headers.set('Access-Control-Allow-Origin', '*');
+    response.headers.set(
+      'Access-Control-Allow-Headers',
+      'Content-Type, Authorization',
+    );
+    response.headers.set('Access-Control-Allow-Methods', 'GET, POST, OPTIONS');
+  }
+
+  Future<void> _json(
+    HttpResponse response,
+    int status,
+    Map<String, dynamic> body,
+  ) async {
+    response.statusCode = status;
+    response.headers.contentType = ContentType.json;
+    response.write(jsonEncode(body));
+    await response.close();
+  }
+
+  static bool _constantTimeEquals(String a, String b) {
+    if (a.length != b.length) return false;
+    int diff = 0;
+    for (int i = 0; i < a.length; i++) {
+      diff |= a.codeUnitAt(i) ^ b.codeUnitAt(i);
+    }
+    return diff == 0;
+  }
+
+  static String _randomHex(int bytes) {
+    final Random random = Random.secure();
+    final StringBuffer buffer = StringBuffer();
+    for (int i = 0; i < bytes; i++) {
+      buffer.write(random.nextInt(256).toRadixString(16).padLeft(2, '0'));
+    }
+    return buffer.toString();
+  }
+
+  Future<void> _changes(HttpRequest request) async {
+    final DateTime? since = DateTime.tryParse(
+      request.uri.queryParameters['since'] ?? '',
+    );
+    final List<CustomerContact> records = _store.values
+        .where(
+          (CustomerContact contact) =>
+              since == null || contact.updatedAt.isAfter(since),
+        )
+        .toList(growable: false);
+    await _json(request.response, HttpStatus.ok, <String, dynamic>{
+      'protocol': SyncProtocol.version,
+      'serverTime': DateTime.now().toUtc().toIso8601String(),
+      'records': records
+          .map((CustomerContact contact) => contact.toJson())
+          .toList(growable: false),
+    });
+  }
+}

@@ -1,0 +1,93 @@
+import 'dart:convert';
+import 'dart:typed_data';
+
+import 'package:archive/archive.dart';
+import 'package:auto_call_contract/auto_call_contract.dart';
+import 'package:auto_call_pc/pc_hub/pc_xlsx_fixed_template.dart';
+import 'package:excel/excel.dart';
+import 'package:flutter_test/flutter_test.dart';
+
+CustomerContact _contact() {
+  return CustomerContact(
+    uid: 'u1',
+    name: '金地801张三88',
+    phone: '13800138000',
+    phone2: '13900139000',
+    tag: '微信',
+    rating: 1,
+    createdAt: DateTime.utc(2026, 12, 1, 9),
+    note: <String, dynamic>{
+      'uid': 'u1',
+      'contactAt': '2026-12-08T10:00:00.000',
+      'intervalDays': 30,
+      'type': 'B',
+      'remark': '重点客户',
+      'records': <Map<String, dynamic>>[
+        <String, dynamic>{'at': '2026-12-08T10:30:00.000', 'text': '电话1记录'},
+      ],
+      'records2': <Map<String, dynamic>>[
+        <String, dynamic>{'at': '2026-12-08T11:30:00.000', 'text': '电话2记录'},
+      ],
+    },
+    version: 1,
+    updatedAt: DateTime.utc(2026, 12, 9, 10),
+  );
+}
+
+void main() {
+  test('固定模板生成可解码的 xlsx，包含公式与隐藏预留列', () {
+    final Uint8List bytes = PcXlsxFixedTemplate.build(
+      contacts: <CustomerContact>[_contact()],
+      now: DateTime(2026, 12, 9),
+    );
+
+    final Archive archive = ZipDecoder().decodeBytes(bytes);
+    final ArchiveFile sheetFile = archive.files.firstWhere(
+      (ArchiveFile file) => file.name == 'xl/worksheets/sheet1.xml',
+    );
+    final String xml = utf8.decode(sheetFile.content as List<int>);
+    expect(xml, contains('<f>A2+B2</f>'));
+    expect(xml, contains('TODAY()'));
+    expect(xml, contains('电话1记录'));
+    expect(xml, contains('电话2记录'));
+    expect(xml, contains('hidden="1"'));
+    expect(xml, contains('sqref="D2:D2"'));
+
+    final Excel excel = Excel.decodeBytes(bytes);
+    final Sheet sheet = excel['客户'];
+    expect(
+      sheet.cell(CellIndex.indexByString('E2')).value?.toString(),
+      '金地801张三88',
+    );
+    final CellValue? c2 = sheet.cell(CellIndex.indexByString('C2')).value;
+    expect(c2, isA<FormulaCellValue>());
+    expect((c2! as FormulaCellValue).formula, 'A2+B2');
+    final CellValue? d2 = sheet.cell(CellIndex.indexByString('D2')).value;
+    expect(d2, isA<FormulaCellValue>());
+    expect((d2! as FormulaCellValue).formula, contains('TODAY'));
+  });
+
+  test('固定模板可反向解析，保留 UID、电话、类型与记录', () {
+    final Uint8List bytes = PcXlsxFixedTemplate.build(
+      contacts: <CustomerContact>[_contact()],
+      now: DateTime(2026, 12, 9),
+    );
+    final List<CustomerContact> parsed = PcXlsxFixedTemplate.parse(bytes);
+    expect(parsed, hasLength(1));
+    final CustomerContact item = parsed.single;
+    expect(item.uid, 'u1');
+    expect(item.name, '金地801张三88');
+    expect(item.phone, '13800138000');
+    expect(item.phone2, '13900139000');
+    expect(item.tag, '微信');
+    expect(item.version, 1);
+    expect(item.note['type'], 'B');
+    expect(item.note['intervalDays'], 30);
+    expect(item.note['remark'], '重点客户');
+    expect('${item.note['contactAt']}', startsWith('2026-12-08'));
+    final List<dynamic> records = item.note['records'] as List<dynamic>;
+    expect((records.single as Map<String, dynamic>)['text'], '电话1记录');
+    final List<dynamic> records2 = item.note['records2'] as List<dynamic>;
+    expect((records2.single as Map<String, dynamic>)['text'], '电话2记录');
+  });
+}

@@ -1,0 +1,273 @@
+import 'dart:typed_data';
+
+import 'package:auto_call_contract/auto_call_contract.dart';
+import 'package:excel/excel.dart';
+
+/// 读取固定模板，按表头定位 A–T 列；P–T 隐藏列保存同步元数据。
+class PcXlsxParser {
+  PcXlsxParser._();
+
+  static List<CustomerContact> parse(
+    Uint8List bytes, {
+    String sheetName = '客户',
+  }) {
+    final Excel excel;
+    try {
+      excel = Excel.decodeBytes(bytes);
+    } catch (_) {
+      throw const FormatException('不是有效的 xlsx 文件');
+    }
+    final Sheet? sheet =
+        excel.tables[sheetName] ??
+        (excel.tables.isEmpty ? null : excel.tables.values.first);
+    if (sheet == null) return <CustomerContact>[];
+
+    final List<List<Data?>> rows = sheet.rows;
+    if (rows.isEmpty) return <CustomerContact>[];
+    final int headerIndex = _findHeader(rows);
+    if (headerIndex < 0) return <CustomerContact>[];
+
+    final Map<String, int> columns = _headerMap(rows[headerIndex]);
+    final List<CustomerContact> result = <CustomerContact>[];
+    for (int r = headerIndex + 1; r < rows.length; r++) {
+      final List<Data?> row = rows[r];
+      if (_rowEmpty(row)) continue;
+      final CustomerContact? contact = _parseRow(row, columns);
+      if (contact != null) result.add(contact);
+    }
+    return result;
+  }
+
+  static int _findHeader(List<List<Data?>> rows) {
+    final int scanLimit = rows.length < 10 ? rows.length : 10;
+    for (int i = 0; i < scanLimit; i++) {
+      final Map<String, int> columns = _headerMap(rows[i]);
+      if (columns.containsKey('phone1') && columns.containsKey('name')) {
+        return i;
+      }
+    }
+    return -1;
+  }
+
+  static Map<String, int> _headerMap(List<Data?> row) {
+    final Map<String, int> result = <String, int>{};
+    for (int i = 0; i < row.length; i++) {
+      final String? key = _canonicalHeader(_cellText(row[i]));
+      if (key != null) result.putIfAbsent(key, () => i);
+    }
+    return result;
+  }
+
+  static String? _canonicalHeader(String input) {
+    final String header = input.replaceAll(RegExp(r'\s'), '');
+    if (header.isEmpty) return null;
+    switch (header) {
+      case '联系时间':
+      case '联络时间':
+      case '最近联系':
+      case '电话联系时间':
+        return 'contactAt';
+      case '间隔（天）':
+      case '间隔(天)':
+      case '间隔':
+      case '间隔天数':
+        return 'interval';
+      case '姓名':
+      case '名字':
+      case '联系人':
+      case '客户姓名':
+        return 'name';
+      case '电话1':
+      case '电话':
+      case '手机号':
+      case '手机':
+      case '联系电话':
+      case '电话号码':
+        return 'phone1';
+      case '电话2':
+      case '备用号码':
+      case '备用电话':
+      case '更多电话':
+        return 'phone2';
+      case '备注':
+      case '说明':
+        return 'remark';
+      case '跟进记录':
+      case '跟进':
+      case '记录':
+      case '电话1跟进记录':
+      case '电话1记录':
+        return 'records';
+      case '电话2跟进记录':
+      case '电话2记录':
+        return 'records2';
+      case '客户类型':
+      case '类型':
+        return 'type';
+      case '标签':
+        return 'tag';
+      case 'UID':
+        return 'uid';
+      case '版本':
+        return 'version';
+      case '更新时间':
+        return 'updatedAt';
+      case '删除时间':
+        return 'deletedAt';
+      case '创建时间':
+        return 'createdAt';
+      default:
+        return null;
+    }
+  }
+
+  static CustomerContact? _parseRow(List<Data?> row, Map<String, int> columns) {
+    Data? cell(String key) {
+      final int? index = columns[key];
+      if (index == null || index >= row.length) return null;
+      return row[index];
+    }
+
+    final String phone = _cellText(cell('phone1')).trim();
+    if (phone.isEmpty) return null;
+    final String name = _cellText(cell('name')).trim();
+    final String? phone2 = _nullable(_cellText(cell('phone2')));
+    final DateTime? contactAt = _cellDateTime(cell('contactAt'));
+    final DateTime? createdAt = _cellDateTime(cell('createdAt'));
+    final DateTime? deletedAt = _cellDateTime(cell('deletedAt'));
+    final DateTime fallback = createdAt ?? contactAt ?? DateTime.now();
+    final DateTime updatedAt = _cellDateTime(cell('updatedAt')) ?? fallback;
+    final String uid = ContactUid.ensure(_cellText(cell('uid')));
+    final int version = _cellInt(cell('version'));
+    final String type = _cellText(cell('type')).trim();
+    final String remark = _cellText(cell('remark')).trim();
+    final List<Map<String, dynamic>> records = _parseRecords(
+      _cellText(cell('records')),
+    );
+    final List<Map<String, dynamic>> records2 = _parseRecords(
+      _cellText(cell('records2')),
+    );
+
+    final Map<String, dynamic> note = <String, dynamic>{
+      'uid': uid,
+      if (contactAt != null) 'contactAt': contactAt.toIso8601String(),
+      'intervalDays': _cellInt(cell('interval')),
+      if (type.isNotEmpty) 'type': type,
+      if (remark.isNotEmpty) 'remark': remark,
+      if (records.isNotEmpty) 'records': records,
+      if (records2.isNotEmpty) 'records2': records2,
+      if (deletedAt != null) 'deletedAt': deletedAt.toIso8601String(),
+    };
+
+    return CustomerContact(
+      uid: uid,
+      name: name.isEmpty ? phone : name,
+      phone: phone,
+      phone2: phone2,
+      tag: _cellText(cell('tag')).trim(),
+      rating: 1,
+      createdAt: fallback,
+      note: note,
+      version: version <= 0 ? 1 : version,
+      updatedAt: updatedAt,
+      deletedAt: deletedAt,
+    );
+  }
+
+  static bool _rowEmpty(List<Data?> row) {
+    for (final Data? cell in row) {
+      if (_cellText(cell).trim().isNotEmpty) return false;
+    }
+    return true;
+  }
+
+  static String? _nullable(String value) {
+    final String text = value.trim();
+    return text.isEmpty ? null : text;
+  }
+
+  static String _cellText(Data? data) {
+    final CellValue? value = data?.value;
+    if (value == null) return '';
+    if (value is TextCellValue) return value.value.toString().trim();
+    if (value is FormulaCellValue) return value.formula.trim();
+    if (value is IntCellValue) return value.value.toString();
+    if (value is DoubleCellValue) return _numberText(value.value);
+    if (value is BoolCellValue) return value.value ? '是' : '否';
+    if (value is DateCellValue) {
+      return value.asDateTimeLocal().toIso8601String();
+    }
+    if (value is DateTimeCellValue) {
+      return value.asDateTimeLocal().toIso8601String();
+    }
+    return value.toString();
+  }
+
+  static String _numberText(double value) {
+    if (value == value.roundToDouble() && value.abs() < 1e15) {
+      return value.toInt().toString();
+    }
+    return value.toString();
+  }
+
+  static int _cellInt(Data? data) {
+    final CellValue? value = data?.value;
+    if (value is IntCellValue) return value.value;
+    if (value is DoubleCellValue) return value.value.toInt();
+    final String text = _cellText(data).replaceAll(RegExp(r'[^0-9\-]'), '');
+    return int.tryParse(text) ?? 0;
+  }
+
+  static DateTime? _cellDateTime(Data? data) {
+    final CellValue? value = data?.value;
+    if (value is DateTimeCellValue) return value.asDateTimeLocal();
+    if (value is DateCellValue) return value.asDateTimeLocal();
+    if (value is IntCellValue) return _fromExcelSerial(value.value);
+    if (value is DoubleCellValue) return _fromExcelSerial(value.value);
+    if (value == null) return null;
+    final String text = _cellText(data).trim();
+    if (text.isEmpty) return null;
+    final DateTime? direct = DateTime.tryParse(text);
+    if (direct != null) return direct;
+    final double? serial = double.tryParse(text);
+    if (serial != null) return _fromExcelSerial(serial);
+    return null;
+  }
+
+  static DateTime _fromExcelSerial(num serial) {
+    final int micros = (serial * Duration.microsecondsPerDay).round();
+    return DateTime(1899, 12, 30).add(Duration(microseconds: micros));
+  }
+
+  static List<Map<String, dynamic>> _parseRecords(String input) {
+    final List<Map<String, dynamic>> result = <Map<String, dynamic>>[];
+    final RegExp pattern = RegExp(
+      r'^(\d{4})/(\d{1,2})/(\d{1,2})\s+(\d{1,2}):(\d{1,2}):(\d{1,2})[：:]\s*(.*)$',
+    );
+    for (final String line in input.split(RegExp(r'\r\n|\r|\n'))) {
+      final String text = line.trim();
+      if (text.isEmpty) continue;
+      final RegExpMatch? match = pattern.firstMatch(text);
+      if (match == null) {
+        result.add(<String, dynamic>{'text': text});
+        continue;
+      }
+      final DateTime at = DateTime(
+        int.parse(match.group(1)!),
+        int.parse(match.group(2)!),
+        int.parse(match.group(3)!),
+        int.parse(match.group(4)!),
+        int.parse(match.group(5)!),
+        int.parse(match.group(6)!),
+      );
+      final String content = match.group(7)!.trim();
+      if (content.isNotEmpty) {
+        result.add(<String, dynamic>{
+          'at': at.toIso8601String(),
+          'text': content,
+        });
+      }
+    }
+    return result;
+  }
+}
