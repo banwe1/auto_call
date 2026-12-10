@@ -88,6 +88,9 @@ class _PcHubHomePageState extends State<PcHubHomePage> {
       <String, CustomerContact>{};
   Timer? _flushTimer;
 
+  /// 回收站对话框的刷新句柄；关闭后置 null，撤销恢复时用它同步列表。
+  StateSetter? _trashDialogRefresh;
+
   late final FilePcHubUiStateStorage _uiStorage;
   PcHubUiState _viewState = PcHubUiState.empty;
   Timer? _viewStateTimer;
@@ -95,7 +98,7 @@ class _PcHubHomePageState extends State<PcHubHomePage> {
 
   /// 快捷键说明（帮助对话框按两列渲染）。
   static const List<List<String>> _shortcutRows = <List<String>>[
-    <String>['Ctrl + Z', '撤销最近一次单元格编辑（也可点「撤销」）'],
+    <String>['Ctrl + Z', '撤销最近一步：单元格编辑 / 删除 / 恢复 / 查重合并'],
     <String>['双击行', '打开编辑弹窗'],
     <String>['点击列标题', '排序：升序 → 降序 → 取消'],
     <String>['Shift / Ctrl + 点列标题', '多列排序，后点的作为次级条件'],
@@ -307,10 +310,75 @@ class _PcHubHomePageState extends State<PcHubHomePage> {
     _gridKey.currentState?.addDraftRow();
   }
 
-  /// 撤销网格里最近一次单元格编辑（与网格内 Ctrl+Z 等价）。
-  void _handleUndo() {
-    final bool done = _gridKey.currentState?.undo() ?? false;
-    if (!done) _toast('没有可撤销的编辑');
+  /// 撤销最近一步（单元格编辑 / 删除 / 恢复 / 查重合并）。
+  Future<void> _handleUndo() async {
+    final ContactGridState? grid = _gridKey.currentState;
+    if (grid == null || !grid.canUndo) {
+      _toast('没有可撤销的操作');
+      return;
+    }
+    final String label = grid.nextUndoLabel ?? '上一步';
+    final bool done = await grid.undoAsync();
+    if (!done) {
+      _toast('没有可撤销的操作');
+      return;
+    }
+    _toast('已撤销：$label');
+  }
+
+  /// 重建一条记录：`copyWith` 无法把 `deletedAt` 清回 null，只能整对象重造。
+  CustomerContact _rebuild(
+    CustomerContact source, {
+    required int version,
+    required DateTime at,
+    bool deleted = false,
+  }) {
+    return CustomerContact(
+      uid: source.uid,
+      name: source.name,
+      phone: source.phone,
+      phone2: source.phone2,
+      tag: source.tag,
+      rating: source.rating,
+      createdAt: source.createdAt,
+      note: source.note,
+      version: version,
+      updatedAt: at,
+      deletedAt: deleted ? at : null,
+    );
+  }
+
+  /// 把 [snapshot] 里的记录恢复到操作前的内容。
+  ///
+  /// 版本号取「当前存储版本 + 1」：删除会写墓碑(+1)、合并会写更高版本，
+  /// 回退若沿用快照里的旧版本，会被同步引擎判为更旧而被覆盖。
+  Future<void> _revertSnapshot(Map<String, CustomerContact> snapshot) async {
+    if (snapshot.isEmpty) return;
+    final DateTime now = DateTime.now();
+    final List<CustomerContact> restored = snapshot.values
+        .map(
+          (CustomerContact before) => _rebuild(
+            before,
+            version: (_server.recordOf(before.uid)?.version ?? 0) + 1,
+            at: now,
+          ),
+        )
+        .toList(growable: false);
+    await _server.upsertMany(restored);
+    if (!mounted) return;
+    setState(() {});
+    _refreshTrashDialog();
+  }
+
+  /// 把一步业务操作压入网格的撤销栈（网格未挂载时忽略）。
+  void _pushUndo(String label, Future<void> Function() revert) {
+    _gridKey.currentState?.pushOperationUndo(label: label, revert: revert);
+  }
+
+  /// 回收站对话框若还开着，让它重新读一次软删除列表。
+  void _refreshTrashDialog() {
+    final StateSetter? refresh = _trashDialogRefresh;
+    if (refresh != null) refresh(() {});
   }
 
   /// 从剪贴板粘贴 Excel / 在线表格的一整块内容（制表符分隔）。
@@ -369,6 +437,11 @@ class _PcHubHomePageState extends State<PcHubHomePage> {
     );
     if (confirmed != true) return;
     await _flushPendingEdits();
+    // 删除前的完整快照：撤销时按 UID 写回，版本号在回退时再抬高。
+    final Map<String, CustomerContact> before = <String, CustomerContact>{
+      for (final CustomerContact contact in selected)
+        contact.uid: _server.recordOf(contact.uid) ?? contact,
+    };
     for (final CustomerContact contact in selected) {
       await _server.delete(contact.uid);
     }
@@ -376,6 +449,7 @@ class _PcHubHomePageState extends State<PcHubHomePage> {
       selected.map((CustomerContact contact) => contact.uid),
     );
     if (mounted) setState(() {});
+    _pushUndo('删除客户', () => _revertSnapshot(before));
     _toast('已删除 ${selected.length} 位客户');
   }
 
@@ -388,6 +462,7 @@ class _PcHubHomePageState extends State<PcHubHomePage> {
       context: context,
       builder: (BuildContext ctx) => StatefulBuilder(
         builder: (BuildContext ctx, StateSetter setDialogState) {
+          _trashDialogRefresh = setDialogState;
           final List<CustomerContact> deleted = _server.deletedRecords;
           return AlertDialog(
             title: Text('回收站（${deleted.length} 条）'),
@@ -440,6 +515,7 @@ class _PcHubHomePageState extends State<PcHubHomePage> {
         },
       ),
     );
+    _trashDialogRefresh = null;
     if (mounted) setState(() {});
   }
 
@@ -482,6 +558,21 @@ class _PcHubHomePageState extends State<PcHubHomePage> {
       if (!mounted) return;
     }
     await _server.restore(contact.uid);
+    // 恢复的撤销 = 重新写一条墓碑：版本在回退时按当前值 +1。
+    _pushUndo('恢复客户', () async {
+      final CustomerContact? current = _server.recordOf(contact.uid);
+      if (current == null) return;
+      await _server.upsertMany(<CustomerContact>[
+        _rebuild(
+          current,
+          version: current.version + 1,
+          at: DateTime.now(),
+          deleted: true,
+        ),
+      ]);
+      if (mounted) setState(() {});
+      _refreshTrashDialog();
+    });
     if (!mounted) return;
     setDialogState(() {});
     setState(() {});
@@ -525,6 +616,16 @@ class _PcHubHomePageState extends State<PcHubHomePage> {
 
     await _flushPendingEdits();
     final DateTime now = DateTime.now();
+    // 合并前的快照（含被合并项）：撤销时按原内容写回并抬高版本。
+    final Map<String, CustomerContact> before = <String, CustomerContact>{};
+    for (final DedupeGroup group in groups) {
+      for (final CustomerContact contact in <CustomerContact>[
+        group.primary,
+        ...group.duplicates,
+      ]) {
+        before[contact.uid] = _server.recordOf(contact.uid) ?? contact;
+      }
+    }
     final List<CustomerContact> merged = groups
         .map((DedupeGroup group) => ContactDedupe.merge(group, now: now))
         .toList(growable: false);
@@ -535,6 +636,7 @@ class _PcHubHomePageState extends State<PcHubHomePage> {
         .toList(growable: false);
     await _server.upsertMany(<CustomerContact>[...merged, ...removed]);
     if (mounted) setState(() {});
+    _pushUndo('查重合并', () => _revertSnapshot(before));
     _toast(
       '合并 ${groups.length} 组：保留 ${merged.length} 条，标记删除 ${removed.length} 条',
     );

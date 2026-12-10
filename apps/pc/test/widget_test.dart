@@ -6,6 +6,8 @@ import 'package:auto_call_pc/pc_hub/pc_hub_server.dart';
 import 'package:auto_call_pc/pc_hub/pc_hub_storage.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:trina_grid/trina_grid.dart'
+    show TrinaGrid, TrinaGridState;
 
 /// 每个用例独立的 UI 状态文件，避免读写真实 Documents 目录。
 Directory makeTempDir(String prefix) {
@@ -266,5 +268,158 @@ void main() {
     expect(server.deletedRecords, isEmpty);
     expect(server.records.length, 2);
     expect(find.text('回收站是空的'), findsOneWidget);
+  });
+
+  testWidgets('查重合并可撤销：恢复被合并的两条记录', (WidgetTester tester) async {
+    final PcHubServer server = PcHubServer(
+      port: 0,
+      storage: InMemoryPcHubStorage(),
+    );
+    addTearDown(server.stop);
+
+    await server.upsertMany(<CustomerContact>[
+      CustomerContact(
+        uid: 'u_old',
+        name: '13800000001',
+        phone: '13800000001',
+        tag: '客户',
+        rating: 1,
+        createdAt: DateTime(2026, 1, 1),
+        note: <String, dynamic>{'uid': 'u_old', 'type': 'A'},
+        version: 1,
+        updatedAt: DateTime(2026, 1, 2),
+      ),
+      CustomerContact(
+        uid: 'u_new',
+        name: '张三',
+        phone: '138-0000-0001',
+        tag: 'VIP',
+        rating: 1,
+        createdAt: DateTime(2026, 1, 3),
+        note: <String, dynamic>{'uid': 'u_new', 'type': 'B'},
+        version: 2,
+        updatedAt: DateTime(2026, 2, 1),
+      ),
+    ]);
+
+    await tester.pumpWidget(buildHome(server, makeTempDir('pc_hub_home')));
+    await tester.pumpAndSettle();
+
+    await tester.tap(find.text('查重合并'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.widgetWithText(FilledButton, '合并'));
+    await tester.pumpAndSettle();
+    expect(server.records.length, 1);
+    expect(server.deletedRecords.length, 1);
+
+    await tester.tap(find.text('撤销'));
+    await tester.pumpAndSettle();
+
+    expect(server.deletedRecords, isEmpty);
+    final List<CustomerContact> active = server.records;
+    expect(active.length, 2);
+    final CustomerContact revivedOld = active.firstWhere(
+      (CustomerContact c) => c.uid == 'u_old',
+    );
+    // 合并后主记录版本 3，回退再 +1。
+    final CustomerContact revivedNew = active.firstWhere(
+      (CustomerContact c) => c.uid == 'u_new',
+    );
+    expect(revivedOld.version, 3);
+    expect(revivedNew.version, 4);
+    expect(revivedNew.note['type'], 'B');
+  });
+
+  testWidgets('回收站恢复可撤销：重新写回删除标记', (WidgetTester tester) async {
+    final PcHubServer server = PcHubServer(
+      port: 0,
+      storage: InMemoryPcHubStorage(),
+    );
+    addTearDown(server.stop);
+
+    await server.upsertMany(<CustomerContact>[
+      CustomerContact(
+        uid: 'u_trash',
+        name: '王五',
+        phone: '13900000005',
+        tag: '客户',
+        rating: 1,
+        createdAt: DateTime(2026, 1, 1),
+        note: <String, dynamic>{'uid': 'u_trash', 'type': 'A'},
+        version: 1,
+        updatedAt: DateTime(2026, 1, 2),
+      ),
+    ]);
+    await server.delete('u_trash');
+
+    await tester.pumpWidget(buildHome(server, makeTempDir('pc_hub_home')));
+    await tester.pumpAndSettle();
+
+    await tester.tap(find.text('回收站'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('恢复'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('关闭'));
+    await tester.pumpAndSettle();
+    expect(server.records.length, 1);
+
+    await tester.tap(find.text('撤销'));
+    await tester.pumpAndSettle();
+
+    expect(server.records, isEmpty);
+    expect(server.deletedRecords.length, 1);
+    // 1 -> 删除 2 -> 恢复 3 -> 撤销恢复 4。
+    expect(server.deletedRecords.single.version, 4);
+    expect(find.textContaining('暂无客户'), findsOneWidget);
+  });
+
+  testWidgets('删除选中可撤销：勾选后删除再撤销', (WidgetTester tester) async {
+    final PcHubServer server = PcHubServer(
+      port: 0,
+      storage: InMemoryPcHubStorage(),
+    );
+    addTearDown(server.stop);
+
+    await server.upsertMany(<CustomerContact>[
+      CustomerContact(
+        uid: 'u_del',
+        name: '赵六',
+        phone: '13700000006',
+        tag: '客户',
+        rating: 1,
+        createdAt: DateTime(2026, 1, 1),
+        note: <String, dynamic>{'uid': 'u_del', 'type': 'A'},
+        version: 1,
+        updatedAt: DateTime(2026, 1, 2),
+      ),
+    ]);
+
+    await tester.pumpWidget(buildHome(server, makeTempDir('pc_hub_home')));
+    await tester.pumpAndSettle();
+    expect(find.text('赵六'), findsOneWidget);
+
+    // 勾选状态用状态管理器设置：勾选框的命中区域在测试里不稳定。
+    final TrinaGridState grid = tester.state<TrinaGridState>(
+      find.byType(TrinaGrid),
+    );
+    grid.stateManager.setRowChecked(grid.stateManager.rows.first, true);
+    await tester.pumpAndSettle();
+
+    await tester.tap(find.text('删除选中'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.widgetWithText(FilledButton, '删除'));
+    await tester.pumpAndSettle();
+
+    expect(server.records, isEmpty);
+    expect(server.deletedRecords.length, 1);
+
+    await tester.tap(find.text('撤销'));
+    await tester.pumpAndSettle();
+
+    expect(server.deletedRecords, isEmpty);
+    expect(server.records.length, 1);
+    // 1 -> 删除 2 -> 撤销恢复 3。
+    expect(server.records.single.version, 3);
+    expect(find.text('赵六'), findsOneWidget);
   });
 }

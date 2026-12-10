@@ -63,6 +63,12 @@ class PcHubServer {
   /// 最近一次落盘失败信息；正常时为 null。
   String? get persistenceError => _persistenceError;
 
+  /// 按 UID 取存储里的原始记录（含墓碑）；不存在返回 null。
+  ///
+  /// 界面做「操作前快照 / 撤销回退」时需要拿到当前真实版本号，
+  /// [records] 会过滤墓碑，不适用于此处。
+  CustomerContact? recordOf(String uid) => _store[uid];
+
   Future<void> start() async {
     if (_server != null) return;
     await _loadPersisted();

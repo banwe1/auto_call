@@ -68,12 +68,19 @@ class ContactGridState extends fm.State<ContactGrid> {
   /// `stateManager`，因此这里只缓存初始化结果，重建时不再覆盖。
   List<TrinaRow> _rowsCache = const <TrinaRow>[];
 
-  /// 单元格撤销栈上限；草稿行编辑不入栈（草稿本身还没落库）。
+  /// 撤销栈上限；草稿行编辑不入栈（草稿本身还没落库）。
+  ///
+  /// 栈里同时容纳单元格编辑与主页发起的业务操作（删除 / 恢复 / 查重合并），
+  /// 保证 Ctrl+Z 总是按发生顺序回退最近一步。
   static const int _undoLimit = 50;
-  final List<_CellEdit> _undoStack = <_CellEdit>[];
+  final List<_UndoEntry> _undoStack = <_UndoEntry>[];
 
-  /// 是否有可撤销的单元格编辑（工具栏据此提示）。
+  /// 是否有可撤销的步骤（工具栏据此提示）。
   bool get canUndo => _undoStack.isNotEmpty;
+
+  /// 下一步撤销的动作名，供工具栏提示；空栈返回 null。
+  String? get nextUndoLabel =>
+      _undoStack.isEmpty ? null : _undoStack.last.label;
 
   @override
   void initState() {
@@ -514,8 +521,9 @@ class ContactGridState extends fm.State<ContactGrid> {
   }) {
     final DateTime now = DateTime.now();
     if (_undoStack.isNotEmpty) {
-      final _CellEdit last = _undoStack.last;
-      if (last.uid == uid &&
+      final _UndoEntry last = _undoStack.last;
+      if (last is _CellEdit &&
+          last.uid == uid &&
           last.field == field &&
           now.difference(last.at) < const Duration(milliseconds: 1500)) {
         last.at = now;
@@ -528,32 +536,67 @@ class ContactGridState extends fm.State<ContactGrid> {
     if (_undoStack.length > _undoLimit) _undoStack.removeAt(0);
   }
 
-  /// 撤销最近一次单元格编辑：恢复旧值并立即持久化。
+  /// 把主页发起的业务操作（删除 / 恢复 / 查重合并）压入同一个撤销栈。
   ///
-  /// 返回是否真正撤销成功；行已被删除时跳过该步继续往前找。
+  /// [revert] 负责把服务端恢复到操作前的状态（一般是一次 `upsertMany`），
+  /// 并在完成后自行刷新界面；失败时抛异常表示该步不可撤销，栈会继续回退。
+  void pushOperationUndo({
+    required String label,
+    required Future<void> Function() revert,
+  }) {
+    _undoStack.add(_OperationUndo(label: label, revert: revert));
+    if (_undoStack.length > _undoLimit) _undoStack.removeAt(0);
+  }
+
+  /// 撤销最近一步（不等待异步业务操作完成）：键盘兜底用。
+  ///
+  /// 返回是否发起了撤销；真正的回退由 [undoAsync] 完成。
   bool undo() {
+    if (_undoStack.isEmpty) return false;
+    unawaited(undoAsync());
+    return true;
+  }
+
+  /// 撤销最近一步并等待业务操作落库，返回是否真正执行了撤销。
+  ///
+  /// 单元格编辑沿用旧值回写；业务操作执行主页提供的回退闭包。
+  /// 行已删除或闭包失败时跳过该步，继续回退更早的一步。
+  Future<bool> undoAsync() async {
     while (_undoStack.isNotEmpty) {
-      final _CellEdit edit = _undoStack.removeLast();
-      final TrinaRow? row = _rowOfUid(edit.uid);
-      if (row == null) continue;
-      final TrinaCell? cell = row.cells[edit.field];
-      if (cell == null) continue;
-      final CustomerContact? base =
-          _findPersisted(edit.uid) ?? _findByUid(edit.uid);
-      if (base == null) continue;
-      _writeCell(cell, '${edit.oldValue ?? ''}');
-      final CustomerContact? restored = ContactGridAdapter.contactFromRow(
-        row: row,
-        base: base,
-        now: DateTime.now(),
-      );
-      if (restored == null) continue;
-      _localEdits[edit.uid] = restored;
-      _applyDerivedCells(row, restored);
-      widget.onContactChanged(restored);
-      return true;
+      final _UndoEntry entry = _undoStack.removeLast();
+      if (entry is _OperationUndo) {
+        try {
+          await entry.revert();
+          return true;
+        } catch (_) {
+          continue;
+        }
+      }
+      if (_undoCellEdit(entry as _CellEdit)) return true;
     }
     return false;
+  }
+
+  /// 回写单元格旧值并重新持久化；行或基准记录不在时返回 false。
+  bool _undoCellEdit(_CellEdit edit) {
+    final TrinaRow? row = _rowOfUid(edit.uid);
+    if (row == null) return false;
+    final TrinaCell? cell = row.cells[edit.field];
+    if (cell == null) return false;
+    final CustomerContact? base =
+        _findPersisted(edit.uid) ?? _findByUid(edit.uid);
+    if (base == null) return false;
+    _writeCell(cell, '${edit.oldValue ?? ''}');
+    final CustomerContact? restored = ContactGridAdapter.contactFromRow(
+      row: row,
+      base: base,
+      now: DateTime.now(),
+    );
+    if (restored == null) return false;
+    _localEdits[edit.uid] = restored;
+    _applyDerivedCells(row, restored);
+    widget.onContactChanged(restored);
+    return true;
   }
 
   TrinaRow? _rowOfUid(String uid) {
@@ -639,14 +682,21 @@ class ContactGridState extends fm.State<ContactGrid> {
   }
 }
 
+/// 撤销栈条目基类：只带动作名，供工具栏提示与排查。
+abstract class _UndoEntry {
+  const _UndoEntry(this.label);
+
+  final String label;
+}
+
 /// 一次可撤销的单元格编辑：只记旧值，撤销时写回并重新持久化。
-class _CellEdit {
+class _CellEdit extends _UndoEntry {
   _CellEdit({
     required this.uid,
     required this.field,
     required this.oldValue,
     required this.at,
-  });
+  }) : super('单元格编辑');
 
   final String uid;
   final String field;
@@ -654,4 +704,12 @@ class _CellEdit {
 
   /// 最近一次合并时间，用于把同一单元格的连续改动并成一步。
   DateTime at;
+}
+
+/// 一次主页业务操作（删除 / 恢复 / 查重合并）的回退闭包。
+class _OperationUndo extends _UndoEntry {
+  _OperationUndo({required String label, required this.revert})
+    : super(label);
+
+  final Future<void> Function() revert;
 }
