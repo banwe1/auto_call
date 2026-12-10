@@ -3,6 +3,7 @@ import 'dart:io';
 import 'dart:typed_data';
 
 import 'package:auto_call_contract/auto_call_contract.dart';
+import 'package:auto_call_pc/pc_hub/contact_grid.dart';
 import 'package:auto_call_pc/pc_hub/pc_hub_mdns.dart';
 import 'package:auto_call_pc/pc_hub/pc_hub_server.dart';
 import 'package:auto_call_pc/pc_hub/pc_hub_storage.dart';
@@ -64,6 +65,11 @@ class _PcHubHomePageState extends State<PcHubHomePage> {
   String _query = '';
   PcHubMdnsBroadcaster? _mdns;
 
+  final GlobalKey<ContactGridState> _gridKey = GlobalKey<ContactGridState>();
+  final Map<String, CustomerContact> _pendingEdits =
+      <String, CustomerContact>{};
+  Timer? _flushTimer;
+
   @override
   void initState() {
     super.initState();
@@ -81,10 +87,17 @@ class _PcHubHomePageState extends State<PcHubHomePage> {
 
   @override
   void dispose() {
+    _flushTimer?.cancel();
     final PcHubMdnsBroadcaster? mdns = _mdns;
     if (mdns != null) unawaited(mdns.stop());
-    unawaited(_server.stop());
+    unawaited(_stopServer());
     super.dispose();
+  }
+
+  /// 关闭前先把防抖中的表格编辑落库，避免丢最后一次修改。
+  Future<void> _stopServer() async {
+    await _flushPendingEdits();
+    await _server.stop();
   }
 
   Future<void> _startServer() async {
@@ -163,12 +176,6 @@ class _PcHubHomePageState extends State<PcHubHomePage> {
     return '${token.substring(0, 4)}…${token.substring(token.length - 4)}';
   }
 
-  String _formatTime(DateTime value) {
-    final DateTime local = value.toLocal();
-    String two(int v) => v.toString().padLeft(2, '0');
-    return '${local.year}-${two(local.month)}-${two(local.day)} '
-        '${two(local.hour)}:${two(local.minute)}';
-  }
 
   void _toast(String message) {
     if (!mounted) return;
@@ -176,22 +183,43 @@ class _PcHubHomePageState extends State<PcHubHomePage> {
         .showSnackBar(SnackBar(content: Text(message)));
   }
 
-  Future<void> _openEditor({CustomerContact? existing}) async {
-    final CustomerContact? result = await showDialog<CustomerContact>(
-      context: context,
-      builder: (BuildContext ctx) => _ContactEditorDialog(existing: existing),
-    );
-    if (result == null) return;
-    await _server.upsert(result);
-    if (mounted) setState(() {});
+  /// 表格单元格变化：先攒在内存，300ms 内合并一次广播与落盘。
+  void _handleContactChanged(CustomerContact contact) {
+    _pendingEdits[contact.uid] = contact;
+    _flushTimer?.cancel();
+    _flushTimer = Timer(const Duration(milliseconds: 300), () {
+      unawaited(_flushPendingEdits());
+    });
   }
 
-  Future<void> _confirmDelete(CustomerContact contact) async {
+  Future<void> _flushPendingEdits() async {
+    _flushTimer?.cancel();
+    _flushTimer = null;
+    if (_pendingEdits.isEmpty) return;
+    final List<CustomerContact> contacts = _pendingEdits.values.toList(
+      growable: false,
+    );
+    _pendingEdits.clear();
+    await _server.upsertMany(contacts);
+  }
+
+  void _handleAddRow() {
+    if (_starting) return;
+    _gridKey.currentState?.addDraftRow();
+  }
+
+  Future<void> _handleDeleteSelected() async {
+    final List<CustomerContact> selected =
+        _gridKey.currentState?.checkedContacts ?? const <CustomerContact>[];
+    if (selected.isEmpty) {
+      _toast('请先勾选要删除的行');
+      return;
+    }
     final bool? confirmed = await showDialog<bool>(
       context: context,
       builder: (BuildContext ctx) => AlertDialog(
-        title: const Text('删除客户'),
-        content: Text('确认删除“${contact.name}”？会写入删除标记并参与同步。'),
+        title: const Text('删除选中客户'),
+        content: Text('确认删除选中的 ${selected.length} 位客户？会写入删除标记并参与同步。'),
         actions: <Widget>[
           TextButton(
             onPressed: () => Navigator.of(ctx).pop(false),
@@ -205,7 +233,25 @@ class _PcHubHomePageState extends State<PcHubHomePage> {
       ),
     );
     if (confirmed != true) return;
-    await _server.delete(contact.uid);
+    await _flushPendingEdits();
+    for (final CustomerContact contact in selected) {
+      await _server.delete(contact.uid);
+    }
+    _gridKey.currentState?.removeDrafts(
+      selected.map((CustomerContact contact) => contact.uid),
+    );
+    if (mounted) setState(() {});
+    _toast('已删除 ${selected.length} 位客户');
+  }
+
+  Future<void> _openEditor({CustomerContact? existing}) async {
+    final CustomerContact? result = await showDialog<CustomerContact>(
+      context: context,
+      builder: (BuildContext ctx) => _ContactEditorDialog(existing: existing),
+    );
+    if (result == null) return;
+    await _flushPendingEdits();
+    await _server.upsert(result);
     if (mounted) setState(() {});
   }
 
@@ -215,6 +261,7 @@ class _PcHubHomePageState extends State<PcHubHomePage> {
         _toast('未找到固定模板：${_exportFile.path}\n请先“导出模板”，或用 Excel 放到该路径后再导入。');
         return;
       }
+      await _flushPendingEdits();
       final Uint8List bytes = await _exportFile.readAsBytes();
       final List<CustomerContact> contacts = PcXlsxParser.parse(bytes);
       if (contacts.isEmpty) {
@@ -269,7 +316,18 @@ class _PcHubHomePageState extends State<PcHubHomePage> {
             const SizedBox(height: 12),
             _buildToolbar(context),
             const SizedBox(height: 12),
-            Expanded(child: _buildList(context, records)),
+            Expanded(
+              child: _starting
+                  ? const Center(child: CircularProgressIndicator())
+                  : ContactGrid(
+                      key: _gridKey,
+                      contacts: records,
+                      showDrafts: _query.trim().isEmpty,
+                      onContactChanged: _handleContactChanged,
+                      onEditRequested: (CustomerContact contact) =>
+                          _openEditor(existing: contact),
+                    ),
+            ),
           ],
         ),
       ),
@@ -363,9 +421,14 @@ class _PcHubHomePageState extends State<PcHubHomePage> {
           runSpacing: 8,
           children: <Widget>[
             FilledButton.icon(
-              onPressed: _starting ? null : () => _openEditor(),
+              onPressed: _starting ? null : _handleAddRow,
               icon: const Icon(Icons.add),
               label: const Text('新增'),
+            ),
+            OutlinedButton.icon(
+              onPressed: _starting ? null : _handleDeleteSelected,
+              icon: const Icon(Icons.delete_outline),
+              label: const Text('删除选中'),
             ),
             OutlinedButton.icon(
               onPressed: _importTemplate,
@@ -383,57 +446,6 @@ class _PcHubHomePageState extends State<PcHubHomePage> {
     );
   }
 
-  Widget _buildList(BuildContext context, List<CustomerContact> records) {
-    if (_starting) {
-      return const Center(child: CircularProgressIndicator());
-    }
-    if (records.isEmpty) {
-      return Center(
-        child: Text(
-          _query.isEmpty ? '暂无客户，点“新增”或“导入模板”开始' : '没有匹配“$_query”的客户',
-        ),
-      );
-    }
-    return ListView.separated(
-      itemCount: records.length,
-      separatorBuilder: (BuildContext _, int _) => const Divider(height: 1),
-      itemBuilder: (BuildContext context, int index) =>
-          _buildTile(context, records[index]),
-    );
-  }
-
-  Widget _buildTile(BuildContext context, CustomerContact contact) {
-    final String type = '${contact.note['type'] ?? ''}';
-    final String remark = '${contact.note['remark'] ?? ''}';
-    final List<String> parts = <String>[
-      '电话1 ${contact.phone}',
-      if (contact.phone2 != null && contact.phone2!.isNotEmpty)
-        '电话2 ${contact.phone2}',
-      if (type.isNotEmpty) '类型 $type',
-      if (contact.tag.isNotEmpty) '标签 ${contact.tag}',
-      if (remark.isNotEmpty) '备注 $remark',
-      '更新 ${_formatTime(contact.updatedAt)}',
-    ];
-    return ListTile(
-      title: Text(contact.name.isEmpty ? contact.phone : contact.name),
-      subtitle: Text(parts.join('  ·  ')),
-      trailing: Row(
-        mainAxisSize: MainAxisSize.min,
-        children: <Widget>[
-          IconButton(
-            tooltip: '编辑',
-            icon: const Icon(Icons.edit_outlined),
-            onPressed: () => _openEditor(existing: contact),
-          ),
-          IconButton(
-            tooltip: '删除',
-            icon: const Icon(Icons.delete_outline),
-            onPressed: () => _confirmDelete(contact),
-          ),
-        ],
-      ),
-    );
-  }
 }
 
 /// 新增/编辑客户对话框；返回填好的 [CustomerContact]，取消时返回 null。

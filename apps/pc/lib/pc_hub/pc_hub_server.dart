@@ -234,13 +234,24 @@ class PcHubServer {
 
   /// 供桌面 UI 直接新增/更新联系人：落库、广播给已连接客户端并持久化。
   Future<CustomerContact> upsert(CustomerContact contact) async {
-    _store[contact.uid] = contact;
+    await upsertMany(<CustomerContact>[contact]);
+    return contact;
+  }
+
+  /// 批量写入（表格编辑防抖后调用）：只广播一次、只落盘一次。
+  Future<void> upsertMany(Iterable<CustomerContact> contacts) async {
+    final List<CustomerContact> list = contacts.toList(growable: false);
+    if (list.isEmpty) return;
+    for (final CustomerContact contact in list) {
+      _store[contact.uid] = contact;
+    }
     _broadcast(<String, dynamic>{
       'type': 'changes',
-      'records': <Map<String, dynamic>>[contact.toJson()],
+      'records': list
+          .map((CustomerContact contact) => contact.toJson())
+          .toList(growable: false),
     });
     await _persist();
-    return contact;
   }
 
   /// 批量导入（如固定模板）：走合并引擎，返回合并结果并落盘。
