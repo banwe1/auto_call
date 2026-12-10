@@ -39,14 +39,102 @@ void main() {
     await tester.pumpAndSettle();
 
     expect(find.text('张三'), findsOneWidget);
-    final int before =
-        tester.widget<TrinaGrid>(find.byType(TrinaGrid)).rows.length;
+    final int before = tester
+        .widget<TrinaGrid>(find.byType(TrinaGrid))
+        .rows
+        .length;
 
     key.currentState!.addDraftRow();
     await tester.pumpAndSettle();
 
-    final int after =
-        tester.widget<TrinaGrid>(find.byType(TrinaGrid)).rows.length;
+    final int after = tester
+        .widget<TrinaGrid>(find.byType(TrinaGrid))
+        .rows
+        .length;
     expect(after, before + 1);
   });
+
+  testWidgets('addDraftRow 真正插入网格行（stateManager 行数 +1）', (
+    WidgetTester tester,
+  ) async {
+    final GlobalKey<ContactGridState> key = GlobalKey<ContactGridState>();
+
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Scaffold(
+          body: SizedBox(
+            width: 1000,
+            height: 600,
+            child: ContactGrid(
+              key: key,
+              contacts: <CustomerContact>[_sampleContact()],
+              onContactChanged: (CustomerContact _) {},
+              onEditRequested: (CustomerContact _) {},
+            ),
+          ),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    TrinaGridState grid = tester.state<TrinaGridState>(find.byType(TrinaGrid));
+    expect(grid.stateManager.rows.length, 1);
+
+    key.currentState!.addDraftRow();
+    await tester.pumpAndSettle();
+
+    grid = tester.state<TrinaGridState>(find.byType(TrinaGrid));
+    expect(grid.stateManager.rows.length, 2);
+  });
+
+  testWidgets('筛选行可开关，清除筛选不抛异常', (WidgetTester tester) async {
+    final GlobalKey<ContactGridState> key = GlobalKey<ContactGridState>();
+
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Scaffold(
+          body: SizedBox(
+            width: 1000,
+            height: 600,
+            child: ContactGrid(
+              key: key,
+              contacts: <CustomerContact>[_sampleContact()],
+              onContactChanged: (CustomerContact _) {},
+              onEditRequested: (CustomerContact _) {},
+            ),
+          ),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    final TrinaGridState grid = tester.state<TrinaGridState>(
+      find.byType(TrinaGrid),
+    );
+    expect(grid.stateManager.showColumnFilter, isFalse);
+
+    key.currentState!.setShowColumnFilter(true);
+    await tester.pumpAndSettle();
+    expect(grid.stateManager.showColumnFilter, isTrue);
+
+    key.currentState!.clearColumnFilters();
+    key.currentState!.setShowColumnFilter(false);
+    await tester.pumpAndSettle();
+    expect(grid.stateManager.showColumnFilter, isFalse);
+  });
+}
+
+CustomerContact _sampleContact() {
+  final DateTime at = DateTime(2026, 12, 10);
+  return CustomerContact(
+    uid: 'u1',
+    name: '张三',
+    phone: '13800000000',
+    tag: '客户',
+    rating: 1,
+    createdAt: at,
+    note: <String, dynamic>{'uid': 'u1', 'type': 'A', 'intervalDays': 0},
+    version: 1,
+    updatedAt: at,
+  );
 }

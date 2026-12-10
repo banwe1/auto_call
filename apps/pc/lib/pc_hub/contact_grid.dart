@@ -32,13 +32,22 @@ class ContactGrid extends fm.StatefulWidget {
 
 class ContactGridState extends fm.State<ContactGrid> {
   late final List<TrinaColumn> _columns = ContactGridAdapter.columns();
+
+  /// 允许 Shift / Ctrl + 点表头做多列排序（库默认关闭）。
+  static final TrinaGridConfiguration _gridConfiguration =
+      TrinaGridConfiguration(enableMultiColumnSort: true);
   final List<CustomerContact> _drafts = <CustomerContact>[];
-  final Map<String, CustomerContact> _localEdits =
-      <String, CustomerContact>{};
+  final Map<String, CustomerContact> _localEdits = <String, CustomerContact>{};
   final Map<TrinaRow, String> _rowUids = <TrinaRow, String>{};
 
   TrinaGridStateManager? _stateManager;
   bool _applyingDerived = false;
+
+  /// 首次喂给 [TrinaGrid] 的行列表。
+  ///
+  /// trina_grid 只在 `_initStateManager()` 时读取 `rows`，之后的增删改必须经
+  /// `stateManager`，因此这里只缓存初始化结果，重建时不再覆盖。
+  List<TrinaRow> _rowsCache = const <TrinaRow>[];
 
   @override
   void didUpdateWidget(ContactGrid oldWidget) {
@@ -55,14 +64,24 @@ class ContactGridState extends fm.State<ContactGrid> {
         _localEdits.remove(contact.uid);
       }
     }
+    _syncRowsFromSource();
   }
 
   /// 新增一行空白草稿（由主页工具栏调用）。
+  ///
+  /// 行必须经 `insertRows` 进入网格：trina_grid 只在初始化时读取 `rows`
+  /// 参数，仅改本地列表再 `setState` 不会让新行真正出现。
   void addDraftRow() {
     final CustomerContact draft = ContactGridAdapter.newDraft();
-    setState(() {
-      _drafts.insert(0, draft);
-    });
+    _drafts.insert(0, draft);
+    final TrinaGridStateManager? manager = _stateManager;
+    if (manager == null) {
+      setState(() {});
+      return;
+    }
+    final TrinaRow row = ContactGridAdapter.toRow(draft);
+    _rowUids[row] = draft.uid;
+    manager.insertRows(0, <TrinaRow>[row]);
   }
 
   /// 当前勾选的联系人（由主页“删除选中”调用）。
@@ -81,60 +100,80 @@ class ContactGridState extends fm.State<ContactGrid> {
     return result;
   }
 
-  /// 删除成功后丢弃对应的草稿与本地覆盖，避免界面残留。
+  /// 删除成功后丢弃对应的草稿与本地覆盖，并把行移出网格。
   void removeDrafts(Iterable<String> uids) {
     final Set<String> targets = uids.toSet();
-    if (_drafts.any((CustomerContact d) => targets.contains(d.uid))) {
-      setState(() {
-        _drafts.removeWhere((CustomerContact d) => targets.contains(d.uid));
-      });
-    }
+    _drafts.removeWhere((CustomerContact d) => targets.contains(d.uid));
     for (final String uid in targets) {
       _localEdits.remove(uid);
+    }
+    final TrinaGridStateManager? manager = _stateManager;
+    final List<TrinaRow> rows = <TrinaRow>[];
+    _rowUids.forEach((TrinaRow row, String uid) {
+      if (targets.contains(uid)) rows.add(row);
+    });
+    if (manager == null || rows.isEmpty) {
+      setState(() {});
+      return;
+    }
+    manager.removeRows(rows);
+    for (final TrinaRow row in rows) {
+      _rowUids.remove(row);
+    }
+  }
+
+  /// 显示 / 隐藏列筛选行（每列下方一个筛选控件，由主页工具栏切换）。
+  void setShowColumnFilter(bool visible) {
+    _stateManager?.setShowColumnFilter(visible);
+  }
+
+  /// 当前是否显示列筛选行。
+  bool get filterRowVisible => _stateManager?.showColumnFilter ?? false;
+
+  /// 清除所有列筛选条件（筛选行本身保留）。
+  void clearColumnFilters() {
+    final TrinaGridStateManager? manager = _stateManager;
+    if (manager == null) return;
+    for (final TrinaColumn column in _columns) {
+      manager.removeColumnFilter(column.field);
     }
   }
 
   @override
   fm.Widget build(fm.BuildContext context) {
-    final List<TrinaRow> rows = <TrinaRow>[];
-    _rowUids.clear();
-
-    if (widget.showDrafts) {
-      for (final CustomerContact draft in _drafts) {
-        final TrinaRow row = ContactGridAdapter.toRow(draft);
-        rows.add(row);
-        _rowUids[row] = draft.uid;
-      }
+    // trina_grid 只在初始化时读取 rows；之后的增删改由 [_syncRowsFromSource]
+    // 走 stateManager 完成，因此这里只缓存首次喂给网格的行列表。
+    if (_stateManager == null) {
+      _rowsCache = _buildInitialRows();
     }
 
-    final Set<String> draftUids = widget.showDrafts
-        ? _drafts.map((CustomerContact d) => d.uid).toSet()
-        : <String>{};
-    for (final CustomerContact contact in widget.contacts) {
-      if (draftUids.contains(contact.uid)) continue;
-      final CustomerContact? local = _localEdits[contact.uid];
-      final CustomerContact display =
-          local != null && local.version > contact.version ? local : contact;
-      final TrinaRow row = ContactGridAdapter.toRow(display);
-      rows.add(row);
-      _rowUids[row] = display.uid;
-    }
-
-    return fm.Theme(
-      data: _gridTheme(context),
-      child: fm.Material(
-        type: fm.MaterialType.transparency,
-        child: TrinaGrid(
-          columns: _columns,
-          rows: rows,
-          onLoaded: (TrinaGridOnLoadedEvent event) {
-            _stateManager = event.stateManager;
-          },
-          onChanged: _handleChanged,
-          onRowDoubleTap: _handleRowDoubleTap,
-          noRowsWidget: fm.Center(
-            child: fm.Text(
-              widget.showDrafts ? '暂无客户，点“新增”或“导入模板”开始' : '没有匹配的客户',
+    // 筛选行里的 TextField 需要 flutter 的 MaterialLocalizations；
+    // 宿主用的是 material_ui 的 MaterialApp，所以这里补一层本地化桥接。
+    return fm.Localizations(
+      locale:
+          fm.Localizations.maybeLocaleOf(context) ??
+          const fm.Locale('zh', 'CN'),
+      delegates: const <fm.LocalizationsDelegate<dynamic>>[
+        fm.DefaultMaterialLocalizations.delegate,
+        fm.DefaultWidgetsLocalizations.delegate,
+      ],
+      child: fm.Theme(
+        data: _gridTheme(context),
+        child: fm.Material(
+          type: fm.MaterialType.transparency,
+          child: TrinaGrid(
+            columns: _columns,
+            rows: _rowsCache,
+            configuration: _gridConfiguration,
+            onLoaded: (TrinaGridOnLoadedEvent event) {
+              _stateManager = event.stateManager;
+            },
+            onChanged: _handleChanged,
+            onRowDoubleTap: _handleRowDoubleTap,
+            noRowsWidget: fm.Center(
+              child: fm.Text(
+                widget.showDrafts ? '暂无客户，点“新增”或“导入模板”开始' : '没有匹配的客户',
+              ),
             ),
           ),
         ),
@@ -150,10 +189,127 @@ class ContactGridState extends fm.State<ContactGrid> {
     return fm.ThemeData(
       useMaterial3: true,
       visualDensity: fm.VisualDensity.compact,
-      colorScheme: fm.ColorScheme.fromSeed(
-        seedColor: base.colorScheme.primary,
-      ),
+      colorScheme: fm.ColorScheme.fromSeed(seedColor: base.colorScheme.primary),
     );
+  }
+
+  /// 当前应显示的联系人顺序：草稿在前（受 [ContactGrid.showDrafts] 控制），
+  /// 其余按 [ContactGrid.contacts] 顺序，未确认的本地编辑优先。
+  List<CustomerContact> _displayContacts() {
+    final List<CustomerContact> result = <CustomerContact>[];
+    final Set<String> draftUids = <String>{};
+    if (widget.showDrafts) {
+      for (final CustomerContact draft in _drafts) {
+        result.add(draft);
+        draftUids.add(draft.uid);
+      }
+    }
+    for (final CustomerContact contact in widget.contacts) {
+      if (draftUids.contains(contact.uid)) continue;
+      final CustomerContact? local = _localEdits[contact.uid];
+      result.add(
+        local != null && local.version > contact.version ? local : contact,
+      );
+    }
+    return result;
+  }
+
+  /// 构造首次喂给网格的行，并建立「行 → UID」映射。
+  List<TrinaRow> _buildInitialRows() {
+    _rowUids.clear();
+    final List<TrinaRow> rows = <TrinaRow>[];
+    for (final CustomerContact contact in _displayContacts()) {
+      final TrinaRow row = ContactGridAdapter.toRow(contact);
+      rows.add(row);
+      _rowUids[row] = contact.uid;
+    }
+    return rows;
+  }
+
+  /// 把数据源增量同步进网格。
+  ///
+  /// 只用 `insertRows` / `removeRows` / `changeCellValue`，避免整体替换行列表
+  /// 把排序状态、勾选结果和滚动位置一起冲掉。
+  void _syncRowsFromSource() {
+    final TrinaGridStateManager? manager = _stateManager;
+    if (manager == null) return;
+    final List<CustomerContact> desired = _displayContacts();
+    final Set<String> desiredUids = desired
+        .map((CustomerContact contact) => contact.uid)
+        .toSet();
+
+    final Map<String, TrinaRow> byUid = <String, TrinaRow>{};
+    final List<TrinaRow> stale = <TrinaRow>[];
+    _rowUids.forEach((TrinaRow row, String uid) {
+      if (desiredUids.contains(uid)) {
+        byUid[uid] = row;
+      } else {
+        stale.add(row);
+      }
+    });
+    if (stale.isNotEmpty) {
+      manager.removeRows(stale);
+      for (final TrinaRow row in stale) {
+        _rowUids.remove(row);
+      }
+    }
+
+    for (final CustomerContact contact in desired) {
+      final TrinaRow? row = byUid[contact.uid];
+      if (row != null) _applyContactCells(row, contact);
+    }
+
+    for (int i = 0; i < desired.length; i++) {
+      final CustomerContact contact = desired[i];
+      if (byUid.containsKey(contact.uid)) continue;
+      final TrinaRow row = ContactGridAdapter.toRow(contact);
+      _rowUids[row] = contact.uid;
+      byUid[contact.uid] = row;
+      manager.insertRows(_insertIndexOf(manager, desired, i), <TrinaRow>[row]);
+    }
+
+    // 默认顺序由数据源决定（按下次联系升序）；用户点了表头排序后不再干预。
+    if (manager.hasSortedColumn) return;
+    for (int i = 0; i < desired.length; i++) {
+      final List<TrinaRow> current = manager.rows;
+      if (i >= current.length) break;
+      final String want = desired[i].uid;
+      if (_rowUids[current[i]] == want) continue;
+      final int from = current.indexWhere(
+        (TrinaRow row) => _rowUids[row] == want,
+      );
+      if (from < 0) continue;
+      manager.moveRowsByIndex(<TrinaRow>[current[from]], i);
+    }
+  }
+
+  /// 新行插入位置：紧贴数据源顺序里下一个已存在的行，找不到就追加到末尾。
+  int _insertIndexOf(
+    TrinaGridStateManager manager,
+    List<CustomerContact> desired,
+    int position,
+  ) {
+    for (int i = position + 1; i < desired.length; i++) {
+      final String uid = desired[i].uid;
+      final List<TrinaRow> current = manager.rows;
+      for (int j = 0; j < current.length; j++) {
+        if (_rowUids[current[j]] == uid) return j;
+      }
+    }
+    return manager.rows.length;
+  }
+
+  /// 把联系人字段写回已存在的行，只写有差异的单元格。
+  void _applyContactCells(TrinaRow row, CustomerContact contact) {
+    final Map<String, TrinaCell> source = ContactGridAdapter.toRow(contact)
+        .cells;
+    for (final MapEntry<String, TrinaCell> entry in source.entries) {
+      final TrinaCell? cell = row.cells[entry.key];
+      if (cell == null) continue;
+      final String value = '${entry.value.value ?? ''}';
+      if ('${cell.value ?? ''}' == value) continue;
+      _writeCell(cell, value);
+    }
   }
 
   void _handleChanged(TrinaGridOnChangedEvent event) {
@@ -213,6 +369,11 @@ class ContactGridState extends fm.State<ContactGrid> {
   void _setCell(TrinaRow row, String field, String value) {
     final TrinaCell? cell = row.cells[field];
     if (cell == null || cell.value == value) return;
+    _writeCell(cell, value);
+  }
+
+  /// 改写单元格值但不回调 `onChanged`（派生列刷新与外部同步共用）。
+  void _writeCell(TrinaCell cell, String value) {
     final TrinaGridStateManager? manager = _stateManager;
     if (manager == null) {
       cell.value = value;
