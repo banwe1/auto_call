@@ -8,6 +8,7 @@ import 'package:auto_call_pc/pc_hub/contact_grid_adapter.dart';
 import 'package:auto_call_pc/pc_hub/pc_hub_mdns.dart';
 import 'package:auto_call_pc/pc_hub/pc_hub_server.dart';
 import 'package:auto_call_pc/pc_hub/pc_hub_storage.dart';
+import 'package:auto_call_pc/pc_hub/pc_hub_ui_state.dart';
 import 'package:auto_call_pc/pc_hub/pc_xlsx_fixed_template.dart';
 import 'package:auto_call_pc/pc_hub/pc_xlsx_parser.dart';
 import 'package:auto_call_pc/pc_hub/tsv_paste.dart';
@@ -40,6 +41,7 @@ class PcHubHomePage extends StatefulWidget {
     this.server,
     this.storeFile,
     this.exportFile,
+    this.uiStateFile,
     this.autoStart = true,
   });
 
@@ -51,6 +53,9 @@ class PcHubHomePage extends StatefulWidget {
 
   /// 固定模板导入导出路径（默认 `Documents/auto_call/客户固定模板.xlsx`）。
   final File? exportFile;
+
+  /// 表格外观状态文件（默认 `Documents/auto_call/pc_hub_ui_state.json`）。
+  final File? uiStateFile;
 
   /// 是否在 initState 中启动服务（测试可关闭）。
   final bool autoStart;
@@ -74,6 +79,11 @@ class _PcHubHomePageState extends State<PcHubHomePage> {
       <String, CustomerContact>{};
   Timer? _flushTimer;
 
+  late final FilePcHubUiStateStorage _uiStorage;
+  PcHubUiState _viewState = PcHubUiState.empty;
+  Timer? _viewStateTimer;
+  bool _viewStateDirty = false;
+
   /// 快捷键说明（帮助对话框按两列渲染）。
   static const List<List<String>> _shortcutRows = <List<String>>[
     <String>['Ctrl + Z', '撤销最近一次单元格编辑（也可点「撤销」）'],
@@ -95,6 +105,10 @@ class _PcHubHomePageState extends State<PcHubHomePage> {
         widget.storeFile ?? File(_join(base, 'pc_hub_store.json'));
     _exportFile = widget.exportFile ?? File(_join(base, '客户固定模板.xlsx'));
     _server = widget.server ?? PcHubServer(storage: FilePcHubStorage(store));
+    _uiStorage = FilePcHubUiStateStorage.atPath(
+      widget.uiStateFile ?? File(_join(base, 'pc_hub_ui_state.json')),
+    );
+    unawaited(_loadViewState());
     if (widget.autoStart) {
       unawaited(_startServer());
     } else {
@@ -105,6 +119,8 @@ class _PcHubHomePageState extends State<PcHubHomePage> {
   @override
   void dispose() {
     _flushTimer?.cancel();
+    _viewStateTimer?.cancel();
+    if (_viewStateDirty) unawaited(_saveViewState());
     final PcHubMdnsBroadcaster? mdns = _mdns;
     if (mdns != null) unawaited(mdns.stop());
     unawaited(_stopServer());
@@ -224,11 +240,52 @@ class _PcHubHomePageState extends State<PcHubHomePage> {
     await _server.upsertMany(contacts);
   }
 
+  /// 读取表格外观状态；读失败按默认值继续，不影响联系人数据。
+  Future<void> _loadViewState() async {
+    final PcHubUiState state = await _uiStorage.load();
+    if (!mounted) return;
+    setState(() {
+      _viewState = state;
+      _filterRowVisible = state.showFilterRow;
+    });
+  }
+
+  /// 网格排序 / 列移动变化：更新内存状态并延后 300ms 落盘，避免连续拖拽写盘。
+  void _handleViewStateChanged(PcHubUiState next) {
+    if (next == _viewState) return;
+    setState(() => _viewState = next);
+    _markViewStateDirty();
+  }
+
+  void _markViewStateDirty() {
+    _viewStateDirty = true;
+    _viewStateTimer?.cancel();
+    _viewStateTimer = Timer(const Duration(milliseconds: 300), () {
+      unawaited(_saveViewState());
+    });
+  }
+
+  Future<void> _saveViewState() async {
+    _viewStateTimer?.cancel();
+    _viewStateTimer = null;
+    if (!_viewStateDirty) return;
+    _viewStateDirty = false;
+    try {
+      await _uiStorage.save(_viewState);
+    } catch (_) {
+      // 只是界面偏好：写盘失败不打断业务，下次状态变化时会重试。
+    }
+  }
+
   /// 切换列筛选行（每列下方一行筛选控件）。
   void _handleToggleFilterRow() {
     final bool visible = !_filterRowVisible;
     _gridKey.currentState?.setShowColumnFilter(visible);
-    setState(() => _filterRowVisible = visible);
+    setState(() {
+      _filterRowVisible = visible;
+      _viewState = _viewState.copyWith(showFilterRow: visible);
+    });
+    _markViewStateDirty();
   }
 
   void _handleClearFilters() {
@@ -448,6 +505,8 @@ class _PcHubHomePageState extends State<PcHubHomePage> {
                       contacts: records,
                       // 搜索或列筛选激活时隐藏草稿行，避免空行混进结果。
                       showDrafts: _query.trim().isEmpty && !_filterRowVisible,
+                      initialViewState: _viewState,
+                      onViewStateChanged: _handleViewStateChanged,
                       onContactChanged: _handleContactChanged,
                       onEditRequested: (CustomerContact contact) =>
                           _openEditor(existing: contact),

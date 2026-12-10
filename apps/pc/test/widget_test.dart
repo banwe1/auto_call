@@ -1,9 +1,28 @@
+import 'dart:io';
+
 import 'package:auto_call_contract/auto_call_contract.dart';
 import 'package:auto_call_pc/main.dart';
 import 'package:auto_call_pc/pc_hub/pc_hub_server.dart';
 import 'package:auto_call_pc/pc_hub/pc_hub_storage.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
+
+/// 每个用例独立的 UI 状态文件，避免读写真实 Documents 目录。
+Directory makeTempDir(String prefix) {
+  final Directory dir = Directory.systemTemp.createTempSync(prefix);
+  addTearDown(() => dir.deleteSync(recursive: true));
+  return dir;
+}
+
+Widget buildHome(PcHubServer server, Directory dir) {
+  return MaterialApp(
+    home: PcHubHomePage(
+      server: server,
+      autoStart: false,
+      uiStateFile: File('${dir.path}/ui_state.json'),
+    ),
+  );
+}
 
 void main() {
   testWidgets('PC Hub 首页渲染状态与工具栏', (WidgetTester tester) async {
@@ -13,9 +32,7 @@ void main() {
     );
     addTearDown(server.stop);
 
-    await tester.pumpWidget(
-      MaterialApp(home: PcHubHomePage(server: server, autoStart: false)),
-    );
+    await tester.pumpWidget(buildHome(server, makeTempDir('pc_hub_home')));
     await tester.pumpAndSettle();
 
     expect(find.text('Auto Call PC Hub'), findsOneWidget);
@@ -31,9 +48,7 @@ void main() {
     );
     addTearDown(server.stop);
 
-    await tester.pumpWidget(
-      MaterialApp(home: PcHubHomePage(server: server, autoStart: false)),
-    );
+    await tester.pumpWidget(buildHome(server, makeTempDir('pc_hub_home')));
     await tester.pumpAndSettle();
 
     await tester.tap(find.byIcon(Icons.help_outline));
@@ -65,9 +80,7 @@ void main() {
       ),
     ]);
 
-    await tester.pumpWidget(
-      MaterialApp(home: PcHubHomePage(server: server, autoStart: false)),
-    );
+    await tester.pumpWidget(buildHome(server, makeTempDir('pc_hub_home')));
     await tester.pumpAndSettle();
 
     await tester.tap(find.text('张三'));

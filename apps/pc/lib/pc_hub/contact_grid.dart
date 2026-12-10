@@ -1,5 +1,6 @@
 import 'package:auto_call_contract/auto_call_contract.dart';
 import 'package:auto_call_pc/pc_hub/contact_grid_adapter.dart';
+import 'package:auto_call_pc/pc_hub/pc_hub_ui_state.dart';
 import 'package:flutter/material.dart' as fm; // ignore: deprecated_member_use
 import 'package:flutter/services.dart'
     show HardwareKeyboard, KeyDownEvent, KeyEvent, LogicalKeyboardKey;
@@ -19,6 +20,8 @@ class ContactGrid extends fm.StatefulWidget {
     required this.onContactChanged,
     required this.onEditRequested,
     this.showDrafts = true,
+    this.initialViewState,
+    this.onViewStateChanged,
   });
 
   final List<CustomerContact> contacts;
@@ -27,6 +30,12 @@ class ContactGrid extends fm.StatefulWidget {
 
   /// 搜索时隐藏草稿行，避免未保存的数据混进结果。
   final bool showDrafts;
+
+  /// 启动时套用的列宽 / 列序 / 排序 / 筛选行状态；变化后重新套用。
+  final PcHubUiState? initialViewState;
+
+  /// 排序、列移动、筛选行开关变化时回调，供主页持久化。
+  final fm.ValueChanged<PcHubUiState>? onViewStateChanged;
 
   @override
   ContactGridState createState() => ContactGridState();
@@ -101,6 +110,10 @@ class ContactGridState extends fm.State<ContactGrid> {
       if (local != null && contact.version >= local.version) {
         _localEdits.remove(contact.uid);
       }
+    }
+    final PcHubUiState? nextView = widget.initialViewState;
+    if (nextView != null && nextView != oldWidget.initialViewState) {
+      _applyViewState(nextView);
     }
     _syncRowsFromSource();
   }
@@ -177,6 +190,84 @@ class ContactGridState extends fm.State<ContactGrid> {
     }
   }
 
+  /// 采集当前列宽 / 列序 / 排序 / 筛选行状态，供主页持久化。
+  PcHubUiState currentViewState() {
+    final TrinaGridStateManager? manager = _stateManager;
+    final List<TrinaColumn> columns = manager?.columns ?? _columns;
+    final List<String> order = <String>[];
+    final Map<String, double> widths = <String, double>{};
+    final List<String> sortKeys = <String>[];
+    for (final TrinaColumn column in columns) {
+      order.add(column.field);
+      widths[column.field] = column.width;
+      if (column.sort == TrinaColumnSort.ascending) {
+        sortKeys.add('${column.field}:asc');
+      } else if (column.sort == TrinaColumnSort.descending) {
+        sortKeys.add('${column.field}:desc');
+      }
+    }
+    return PcHubUiState(
+      columnWidths: widths,
+      columnOrder: order,
+      sortKeys: sortKeys,
+      showFilterRow: manager?.showColumnFilter ?? false,
+    );
+  }
+
+  void _emitViewState() {
+    widget.onViewStateChanged?.call(currentViewState());
+  }
+
+  /// 套用保存的列序、列宽、排序与筛选行状态。
+  ///
+  /// 列宽必须在首次布局前写入（[TrinaGrid] 的 `onLoaded` 阶段），
+  /// 因此主页在拿到保存状态后重新传入 [ContactGrid.initialViewState]。
+  void _applyViewState(PcHubUiState state) {
+    final TrinaGridStateManager? manager = _stateManager;
+    if (manager == null) return;
+
+    final List<String> order = state.columnOrder;
+    if (order.isNotEmpty) {
+      for (int i = 0; i < order.length; i++) {
+        final TrinaColumn? target = _columnOf(order[i]);
+        final List<TrinaColumn> current = manager.columns;
+        if (target == null || i >= current.length) continue;
+        if (identical(current[i], target)) continue;
+        manager.moveColumn(column: target, targetColumn: current[i]);
+      }
+    }
+
+    for (final MapEntry<String, double> entry in state.columnWidths.entries) {
+      final TrinaColumn? column = _columnOf(entry.key);
+      if (column == null) continue;
+      if (column.width == entry.value) continue;
+      column.width = entry.value;
+    }
+
+    for (int i = 0; i < state.sortKeys.length; i++) {
+      final List<String> parts = state.sortKeys[i].split(':');
+      final TrinaColumn? column = _columnOf(parts.first);
+      if (column == null) continue;
+      final bool append = i > 0;
+      if (parts.length > 1 && parts.last == 'desc') {
+        manager.sortDescending(column, append: append);
+      } else {
+        manager.sortAscending(column, append: append);
+      }
+    }
+
+    if (state.showFilterRow != manager.showColumnFilter) {
+      manager.setShowColumnFilter(state.showFilterRow);
+    }
+  }
+
+  TrinaColumn? _columnOf(String field) {
+    for (final TrinaColumn column in _columns) {
+      if (column.field == field) return column;
+    }
+    return null;
+  }
+
   @override
   fm.Widget build(fm.BuildContext context) {
     // trina_grid 只在初始化时读取 rows；之后的增删改由 [_syncRowsFromSource]
@@ -205,8 +296,13 @@ class ContactGridState extends fm.State<ContactGrid> {
             configuration: _gridConfiguration,
             onLoaded: (TrinaGridOnLoadedEvent event) {
               _stateManager = event.stateManager;
+              final PcHubUiState? initial = widget.initialViewState;
+              if (initial != null) _applyViewState(initial);
             },
             onChanged: _handleChanged,
+            onSorted: (TrinaGridOnSortedEvent event) => _emitViewState(),
+            onColumnsMoved: (TrinaGridOnColumnsMovedEvent event) =>
+                _emitViewState(),
             onRowDoubleTap: _handleRowDoubleTap,
             noRowsWidget: fm.Center(
               child: fm.Text(

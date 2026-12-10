@@ -1,6 +1,7 @@
 import 'package:auto_call_contract/auto_call_contract.dart';
 import 'package:auto_call_pc/pc_hub/contact_grid.dart';
 import 'package:auto_call_pc/pc_hub/contact_grid_adapter.dart';
+import 'package:auto_call_pc/pc_hub/pc_hub_ui_state.dart';
 import 'package:flutter/services.dart' show LogicalKeyboardKey;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
@@ -213,6 +214,58 @@ void main() {
 
     expect(row.cells[ContactGridFields.name]!.value, '张三');
     expect(key.currentState!.canUndo, isFalse);
+  });
+
+  testWidgets('启动时套用列宽、排序与筛选行，并在变化时回调', (WidgetTester tester) async {
+    final List<PcHubUiState> emitted = <PcHubUiState>[];
+    final GlobalKey<ContactGridState> key = GlobalKey<ContactGridState>();
+    const PcHubUiState initial = PcHubUiState(
+      columnWidths: <String, double>{'name': 220},
+      sortKeys: <String>['name:desc'],
+      showFilterRow: true,
+    );
+
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Scaffold(
+          body: SizedBox(
+            width: 1000,
+            height: 600,
+            child: ContactGrid(
+              key: key,
+              contacts: <CustomerContact>[_sampleContact()],
+              initialViewState: initial,
+              onViewStateChanged: emitted.add,
+              onContactChanged: (CustomerContact _) {},
+              onEditRequested: (CustomerContact _) {},
+            ),
+          ),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    final TrinaGridState grid = tester.state<TrinaGridState>(
+      find.byType(TrinaGrid),
+    );
+    expect(grid.stateManager.showColumnFilter, isTrue);
+
+    final TrinaColumn name = grid.stateManager.columns.firstWhere(
+      (TrinaColumn column) => column.field == ContactGridFields.name,
+    );
+    expect(name.width, 220);
+    expect(name.sort, TrinaColumnSort.descending);
+
+    final PcHubUiState current = key.currentState!.currentViewState();
+    expect(current.showFilterRow, isTrue);
+    expect(current.sortKeys, contains('name:desc'));
+    expect(current.columnWidths[ContactGridFields.name], 220);
+
+    // 点列标题切换排序，应把最新状态回传主页持久化。
+    await tester.tap(find.text('姓名').first);
+    await tester.pumpAndSettle();
+    expect(emitted, isNotEmpty);
+    expect(emitted.last.sortKeys, isNot(contains('name:desc')));
   });
 }
 
