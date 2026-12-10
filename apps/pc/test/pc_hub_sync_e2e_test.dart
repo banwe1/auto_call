@@ -6,107 +6,7 @@ import 'package:auto_call_contract/auto_call_contract.dart';
 import 'package:auto_call_pc/pc_hub/pc_hub_server.dart';
 import 'package:flutter_test/flutter_test.dart';
 
-/// 手机端最简客户端：只打 [SyncProtocol] 里定义的真实路由。
-///
-/// 用于验证配对鉴权、增量拉取、推送合并与 WebSocket 实时通知这条完整链路，
-/// 不引入任何手机端业务代码。
-class PhoneClient {
-  PhoneClient({required this.baseUrl});
-
-  final String baseUrl;
-  final HttpClient _client = HttpClient();
-  String? token;
-
-  Future<(int, Map<String, dynamic>)> _send(
-    String method,
-    String path, {
-    Map<String, dynamic>? body,
-    Map<String, String>? query,
-    bool authorized = true,
-  }) async {
-    final Uri uri = Uri.parse('$baseUrl$path')
-        .replace(queryParameters: query);
-    final HttpClientRequest request = await _client.openUrl(method, uri);
-    if (authorized && token != null) {
-      request.headers.set(
-        HttpHeaders.authorizationHeader,
-        'Bearer $token',
-      );
-    }
-    if (body != null) {
-      request.headers.contentType = ContentType.json;
-      request.write(jsonEncode(body));
-    }
-    final HttpClientResponse response = await request.close();
-    final String text = await utf8.decoder.bind(response).join();
-    final Map<String, dynamic> decoded = text.isEmpty
-        ? <String, dynamic>{}
-        : jsonDecode(text) as Map<String, dynamic>;
-    return (response.statusCode, decoded);
-  }
-
-  Future<(int, Map<String, dynamic>)> health() =>
-      _send('GET', SyncProtocol.healthPath, authorized: false);
-
-  Future<(int, Map<String, dynamic>)> pair(String code) async {
-    final (int status, Map<String, dynamic> body) = await _send(
-      'POST',
-      SyncProtocol.pairPath,
-      body: <String, dynamic>{'pairingCode': code},
-      authorized: false,
-    );
-    if (status == HttpStatus.ok) {
-      final Object? issued = body['token'];
-      token = issued?.toString();
-    }
-    return (status, body);
-  }
-
-  Future<(int, Map<String, dynamic>)> pull({DateTime? since}) => _send(
-        'GET',
-        SyncProtocol.changesPath,
-        query: since == null
-            ? null
-            : <String, String>{'since': since.toIso8601String()},
-      );
-
-  Future<(int, Map<String, dynamic>)> push(
-    List<CustomerContact> records,
-  ) =>
-      _send(
-        'POST',
-        SyncProtocol.pushPath,
-        body: <String, dynamic>{
-          'records': records
-              .map((CustomerContact contact) => contact.toJson())
-              .toList(growable: false),
-        },
-      );
-
-  Future<WebSocket> openSocket() => WebSocket.connect(
-        '${baseUrl.replaceFirst('http://', 'ws://')}'
-        '${SyncProtocol.websocketPath}?token=$token',
-      );
-
-  void close() => _client.close(force: true);
-}
-
-List<CustomerContact> _recordsOf(
-  Map<String, dynamic> body, [
-  String key = 'records',
-]) {
-  final dynamic raw = body[key];
-  if (raw is! List) return <CustomerContact>[];
-  return raw.whereType<Map<dynamic, dynamic>>().map((Map<dynamic, dynamic> item) {
-    final Map<String, dynamic> json = item.map(
-      (dynamic key, dynamic value) => MapEntry<String, dynamic>(
-        key.toString(),
-        value,
-      ),
-    );
-    return CustomerContact.fromJson(json);
-  }).toList(growable: false);
-}
+import 'support/phone_client.dart';
 
 CustomerContact _contact({
   required String uid,
@@ -127,6 +27,7 @@ CustomerContact _contact({
     updatedAt: updatedAt,
   );
 }
+
 const String pairingCode = '2468';
 
 void main() {
@@ -171,7 +72,7 @@ void main() {
 
     final (int okStatus, Map<String, dynamic> changes) = await phone.pull();
     expect(okStatus, HttpStatus.ok);
-    expect(_recordsOf(changes), isEmpty);
+    expect(recordsOf(changes), isEmpty);
 
     await expectLater(
       WebSocket.connect(
@@ -194,7 +95,7 @@ void main() {
       ),
     ]);
     final (_, Map<String, dynamic> firstPull) = await phone.pull();
-    final CustomerContact phoneCopy = _recordsOf(firstPull).single;
+    final CustomerContact phoneCopy = recordsOf(firstPull).single;
     expect(phoneCopy.uid, 'u1');
     expect(phoneCopy.version, 1);
 
@@ -210,7 +111,7 @@ void main() {
     final (_, Map<String, dynamic> incremental) = await phone.pull(
       since: DateTime.utc(2026, 2, 1),
     );
-    final List<CustomerContact> remote = _recordsOf(incremental);
+    final List<CustomerContact> remote = recordsOf(incremental);
     expect(remote.single.name, '张三改');
 
     final CustomerMergeResult moveToPhone = CustomerSyncEngine.merge(
@@ -233,7 +134,7 @@ void main() {
       ],
     );
     expect(pushStatus, HttpStatus.ok);
-    expect(_recordsOf(accepted, 'saved').single.name, '手机改名');
+    expect(recordsOf(accepted, 'saved').single.name, '手机改名');
     expect(accepted['toPush'], isEmpty);
     expect(server.records.firstWhere((CustomerContact c) => c.uid == 'u1').version, 3);
 
@@ -256,8 +157,8 @@ void main() {
         ),
       ],
     );
-    expect(_recordsOf(rejected, 'saved'), isEmpty);
-    final List<CustomerContact> handedBack = _recordsOf(rejected, 'toPush');
+    expect(recordsOf(rejected, 'saved'), isEmpty);
+    final List<CustomerContact> handedBack = recordsOf(rejected, 'toPush');
     final CustomerContact keptByPc =
         handedBack.firstWhere((CustomerContact c) => c.uid == 'u2');
     expect(keptByPc.name, '李四');
@@ -304,11 +205,11 @@ void main() {
     ]);
     final Map<String, dynamic> created = await nextMessage();
     expect(created['type'], 'changes');
-    expect(_recordsOf(created).single.uid, 'u3');
+    expect(recordsOf(created).single.uid, 'u3');
 
     await server.delete('u3');
     final Map<String, dynamic> deleted = await nextMessage();
-    final CustomerContact tombstone = _recordsOf(deleted).single;
+    final CustomerContact tombstone = recordsOf(deleted).single;
     expect(tombstone.uid, 'u3');
     expect(tombstone.deleted, isTrue);
     expect(server.records, isEmpty);
@@ -317,7 +218,7 @@ void main() {
       since: DateTime.utc(2026, 3, 2),
     );
     expect(
-      _recordsOf(afterDelete).any(
+      recordsOf(afterDelete).any(
         (CustomerContact contact) => contact.uid == 'u3' && contact.deleted,
       ),
       isTrue,
@@ -325,13 +226,13 @@ void main() {
 
     await server.restore('u3');
     final Map<String, dynamic> restored = await nextMessage();
-    final CustomerContact revived = _recordsOf(restored).single;
+    final CustomerContact revived = recordsOf(restored).single;
     expect(revived.uid, 'u3');
     expect(revived.deleted, isFalse);
     expect(revived.version, greaterThan(tombstone.version));
 
     final (_, Map<String, dynamic> fullPull) = await phone.pull();
-    expect(_recordsOf(fullPull).single.deleted, isFalse);
+    expect(recordsOf(fullPull).single.deleted, isFalse);
     expect(server.records.single.uid, 'u3');
   });
 }

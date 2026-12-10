@@ -1,0 +1,61 @@
+name: Smoke Sync (PC Hub)
+
+# 只跑测试，不产出可分发包，因此不受「push → Aikido 扫描 → 确认合规 → 构建」的顺序约束：
+# 这条工作流的作用是尽早暴露同步协议回归（配对 / 增量拉取 / 推送合并 / 墓碑 / WebSocket）。
+#
+# 触发：
+#   - push 到 master 或 local-win 且改动落在 apps/pc、共享契约或本文件；
+#   - Actions 页面手动 Run workflow（任意分支）。
+on:
+  workflow_dispatch:
+  push:
+    branches:
+      - master
+      - local-win
+    paths:
+      - 'apps/pc/**'
+      - 'packages/auto_call_contract/**'
+      - '.github/workflows/smoke-sync.yml'
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  sync-e2e:
+    name: PC Hub sync end-to-end
+    runs-on: windows-latest
+    timeout-minutes: 20
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v5
+        with:
+          # 不把 token 留在 .git/config：测试步骤拿到凭据没有意义
+          persist-credentials: false
+
+      # 与 build-windows.yml / build-apk.yml 锁同一版本，避免工具链差异
+      - name: Set up Flutter 3.50.1
+        uses: subosito/flutter-action@1a449444c387b1966244ae4d4f8c696479add0b2 # v2.23.0
+        with:
+          flutter-version: '3.50.1'
+          channel: stable
+          cache: true
+
+      # 依赖解析在 apps/pc 内进行（其通过 path 引用 packages/auto_call_contract）
+      - name: Resolve dependencies
+        working-directory: apps/pc
+        run: flutter pub get
+
+      # 先单独跑同步链路，失败信号更直观（约 1s，用端口 0，不占默认端口）
+      - name: Sync end-to-end tests
+        working-directory: apps/pc
+        run: flutter test test/pc_hub_sync_e2e_test.dart
+
+      # 再跑全量单测，覆盖 UI 与适配层
+      - name: Full unit tests
+        working-directory: apps/pc
+        run: flutter test

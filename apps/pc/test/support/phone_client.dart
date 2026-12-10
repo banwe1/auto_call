@@ -1,0 +1,117 @@
+import 'dart:convert';
+import 'dart:io';
+
+import 'package:auto_call_contract/auto_call_contract.dart';
+
+/// 手机端最简同步客户端，只打 [SyncProtocol] 里定义的真实路由。
+///
+/// 供端到端测试与联调脚本复用；不依赖手机端业务代码，只依赖共享契约。
+class PhoneClient {
+  /// [baseUrl] 形如 `http://127.0.0.1:<port>`（PC Hub 本机回环例外，允许明文）。
+  PhoneClient({required this.baseUrl});
+
+  /// PC Hub 的根地址，末尾不带斜杠。
+  final String baseUrl;
+
+  final HttpClient _client = HttpClient();
+
+  /// 配对成功后由 [pair] 写入；之后所有请求自动带 `Authorization`。
+  String? token;
+
+  Future<(int, Map<String, dynamic>)> _send(
+    String method,
+    String path, {
+    Map<String, dynamic>? body,
+    Map<String, String>? query,
+    bool authorized = true,
+  }) async {
+    final Uri uri = Uri.parse('$baseUrl$path')
+        .replace(queryParameters: query);
+    final HttpClientRequest request = await _client.openUrl(method, uri);
+    if (authorized && token != null) {
+      request.headers.set(
+        HttpHeaders.authorizationHeader,
+        'Bearer $token',
+      );
+    }
+    if (body != null) {
+      request.headers.contentType = ContentType.json;
+      request.write(jsonEncode(body));
+    }
+    final HttpClientResponse response = await request.close();
+    final String text = await utf8.decoder.bind(response).join();
+    final Map<String, dynamic> decoded = text.isEmpty
+        ? <String, dynamic>{}
+        : jsonDecode(text) as Map<String, dynamic>;
+    return (response.statusCode, decoded);
+  }
+
+  /// `GET /api/health`，免鉴权。
+  Future<(int, Map<String, dynamic>)> health() =>
+      _send('GET', SyncProtocol.healthPath, authorized: false);
+
+  /// `POST /api/pair`；成功时把返回的 token 记到 [token]。
+  Future<(int, Map<String, dynamic>)> pair(String code) async {
+    final (int status, Map<String, dynamic> body) = await _send(
+      'POST',
+      SyncProtocol.pairPath,
+      body: <String, dynamic>{'pairingCode': code},
+      authorized: false,
+    );
+    if (status == HttpStatus.ok) {
+      final Object? issued = body['token'];
+      token = issued?.toString();
+    }
+    return (status, body);
+  }
+
+  /// `GET /api/sync/changes`；传入 [since] 时只取更新时间更晚的记录。
+  Future<(int, Map<String, dynamic>)> pull({DateTime? since}) => _send(
+        'GET',
+        SyncProtocol.changesPath,
+        query: since == null
+            ? null
+            : <String, String>{'since': since.toIso8601String()},
+      );
+
+  /// `POST /api/sync/push`，响应含 `saved` / `toPush` / `remoteNewer` / `localNewer`。
+  Future<(int, Map<String, dynamic>)> push(
+    List<CustomerContact> records,
+  ) =>
+      _send(
+        'POST',
+        SyncProtocol.pushPath,
+        body: <String, dynamic>{
+          'records': records
+              .map((CustomerContact contact) => contact.toJson())
+              .toList(growable: false),
+        },
+      );
+
+  /// 用当前 [token] 建立 WebSocket；未配对时的连接会被服务端拒绝。
+  Future<WebSocket> openSocket() => WebSocket.connect(
+        '${baseUrl.replaceFirst('http://', 'ws://')}'
+        '${SyncProtocol.websocketPath}?token=$token',
+      );
+
+  /// 释放底层 HTTP 连接。
+  void close() => _client.close(force: true);
+}
+
+/// 从响应体的列表字段解析联系人，默认读 `records`（push 可用 `saved` / `toPush`）。
+List<CustomerContact> recordsOf(
+  Map<String, dynamic> body, [
+  String key = 'records',
+]) {
+  final dynamic raw = body[key];
+  if (raw is! List) return <CustomerContact>[];
+  return raw.whereType<Map<dynamic, dynamic>>().map((Map<dynamic, dynamic> item) {
+    final Map<String, dynamic> json = item.map(
+      (dynamic field, dynamic value) => MapEntry<String, dynamic>(
+        field.toString(),
+        value,
+      ),
+    );
+    return CustomerContact.fromJson(json);
+  }).toList(growable: false);
+}
