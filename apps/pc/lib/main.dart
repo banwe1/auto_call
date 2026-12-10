@@ -10,6 +10,8 @@ import 'package:auto_call_pc/pc_hub/pc_hub_server.dart';
 import 'package:auto_call_pc/pc_hub/pc_hub_storage.dart';
 import 'package:auto_call_pc/pc_hub/pc_xlsx_fixed_template.dart';
 import 'package:auto_call_pc/pc_hub/pc_xlsx_parser.dart';
+import 'package:auto_call_pc/pc_hub/tsv_paste.dart';
+import 'package:flutter/services.dart' show Clipboard, ClipboardData;
 import 'package:material_ui/material_ui.dart';
 
 void main() => runApp(const PcHubApp());
@@ -224,6 +226,42 @@ class _PcHubHomePageState extends State<PcHubHomePage> {
   void _handleAddRow() {
     if (_starting) return;
     _gridKey.currentState?.addDraftRow();
+  }
+
+  /// 撤销网格里最近一次单元格编辑（与网格内 Ctrl+Z 等价）。
+  void _handleUndo() {
+    final bool done = _gridKey.currentState?.undo() ?? false;
+    if (!done) _toast('没有可撤销的编辑');
+  }
+
+  /// 从剪贴板粘贴 Excel / 在线表格的一整块内容（制表符分隔）。
+  ///
+  /// 列顺序：姓名 / 电话1 / 电话2 / 类型 / 标签 / 备注 / 联系时间 / 间隔(天)；
+  /// 同电话的已有记录按更新处理，电话为空的行跳过。
+  Future<void> _handlePasteRows() async {
+    if (_starting) return;
+    final ClipboardData? data = await Clipboard.getData(Clipboard.kTextPlain);
+    final List<List<String>> rows = TsvPaste.parse(data?.text ?? '');
+    if (rows.isEmpty) {
+      _toast('剪贴板没有可粘贴的表格内容，请先在 Excel 里复制一块区域');
+      return;
+    }
+    final TsvPasteResult result = TsvPaste.toContacts(
+      rows,
+      existing: _server.records,
+      now: DateTime.now(),
+    );
+    if (result.contacts.isEmpty) {
+      _toast('这 ${rows.length} 行都缺少电话，未写入');
+      return;
+    }
+    await _flushPendingEdits();
+    await _server.upsertMany(result.contacts);
+    if (mounted) setState(() {});
+    final String skipped = result.skipped > 0
+        ? '，跳过 ${result.skipped} 条（无电话）'
+        : '';
+    _toast('粘贴完成：新增 ${result.added} 条，更新 ${result.updated} 条$skipped');
   }
 
   Future<void> _handleDeleteSelected() async {
@@ -448,6 +486,16 @@ class _PcHubHomePageState extends State<PcHubHomePage> {
               onPressed: _starting ? null : _handleDeleteSelected,
               icon: const Icon(Icons.delete_outline),
               label: const Text('删除选中'),
+            ),
+            OutlinedButton.icon(
+              onPressed: _starting ? null : _handlePasteRows,
+              icon: const Icon(Icons.content_paste),
+              label: const Text('粘贴表格'),
+            ),
+            OutlinedButton.icon(
+              onPressed: _starting ? null : _handleUndo,
+              icon: const Icon(Icons.undo),
+              label: const Text('撤销'),
             ),
             OutlinedButton.icon(
               onPressed: _starting ? null : _handleToggleFilterRow,

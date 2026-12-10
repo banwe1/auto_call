@@ -1,5 +1,7 @@
 import 'package:auto_call_contract/auto_call_contract.dart';
 import 'package:auto_call_pc/pc_hub/contact_grid.dart';
+import 'package:auto_call_pc/pc_hub/contact_grid_adapter.dart';
+import 'package:flutter/services.dart' show LogicalKeyboardKey;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:trina_grid/trina_grid.dart';
@@ -121,6 +123,96 @@ void main() {
     key.currentState!.setShowColumnFilter(false);
     await tester.pumpAndSettle();
     expect(grid.stateManager.showColumnFilter, isFalse);
+  });
+  testWidgets('编辑单元格后可撤销回原值', (WidgetTester tester) async {
+    final List<CustomerContact> changed = <CustomerContact>[];
+    final GlobalKey<ContactGridState> key = GlobalKey<ContactGridState>();
+
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Scaffold(
+          body: SizedBox(
+            width: 1000,
+            height: 600,
+            child: ContactGrid(
+              key: key,
+              contacts: <CustomerContact>[_sampleContact()],
+              onContactChanged: (CustomerContact contact) {
+                changed.add(contact);
+              },
+              onEditRequested: (CustomerContact _) {},
+            ),
+          ),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    final TrinaGridState grid = tester.state<TrinaGridState>(
+      find.byType(TrinaGrid),
+    );
+    final TrinaRow row = grid.stateManager.rows.first;
+    grid.stateManager.changeCellValue(
+      row.cells[ContactGridFields.name]!,
+      '李四',
+      force: true,
+    );
+    await tester.pumpAndSettle();
+
+    expect(changed.last.name, '李四');
+    expect(key.currentState!.canUndo, isTrue);
+
+    final bool undone = key.currentState!.undo();
+    await tester.pumpAndSettle();
+
+    expect(undone, isTrue);
+    expect(row.cells[ContactGridFields.name]!.value, '张三');
+    expect(changed.last.name, '张三');
+    expect(key.currentState!.canUndo, isFalse);
+    expect(key.currentState!.undo(), isFalse);
+  });
+
+  testWidgets('Ctrl+Z 键盘触发撤销', (WidgetTester tester) async {
+    final GlobalKey<ContactGridState> key = GlobalKey<ContactGridState>();
+
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Scaffold(
+          body: SizedBox(
+            width: 1000,
+            height: 600,
+            child: ContactGrid(
+              key: key,
+              contacts: <CustomerContact>[_sampleContact()],
+              onContactChanged: (CustomerContact _) {},
+              onEditRequested: (CustomerContact _) {},
+            ),
+          ),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    final TrinaGridState grid = tester.state<TrinaGridState>(
+      find.byType(TrinaGrid),
+    );
+    final TrinaRow row = grid.stateManager.rows.first;
+    grid.stateManager.changeCellValue(
+      row.cells[ContactGridFields.name]!,
+      '李四',
+      force: true,
+    );
+    await tester.pumpAndSettle();
+    expect(key.currentState!.canUndo, isTrue);
+
+    // 全局键盘监听不依赖焦点链，直接模拟 Ctrl+Z。
+    await tester.sendKeyDownEvent(LogicalKeyboardKey.controlLeft);
+    await tester.sendKeyEvent(LogicalKeyboardKey.keyZ);
+    await tester.sendKeyUpEvent(LogicalKeyboardKey.controlLeft);
+    await tester.pumpAndSettle();
+
+    expect(row.cells[ContactGridFields.name]!.value, '张三');
+    expect(key.currentState!.canUndo, isFalse);
   });
 }
 

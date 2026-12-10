@@ -1,6 +1,8 @@
 import 'package:auto_call_contract/auto_call_contract.dart';
 import 'package:auto_call_pc/pc_hub/contact_grid_adapter.dart';
 import 'package:flutter/material.dart' as fm; // ignore: deprecated_member_use
+import 'package:flutter/services.dart'
+    show HardwareKeyboard, KeyDownEvent, KeyEvent, LogicalKeyboardKey;
 import 'package:material_ui/material_ui.dart' as mui;
 import 'package:trina_grid/trina_grid.dart';
 
@@ -48,6 +50,42 @@ class ContactGridState extends fm.State<ContactGrid> {
   /// trina_grid 只在 `_initStateManager()` 时读取 `rows`，之后的增删改必须经
   /// `stateManager`，因此这里只缓存初始化结果，重建时不再覆盖。
   List<TrinaRow> _rowsCache = const <TrinaRow>[];
+
+  /// 单元格撤销栈上限；草稿行编辑不入栈（草稿本身还没落库）。
+  static const int _undoLimit = 50;
+  final List<_CellEdit> _undoStack = <_CellEdit>[];
+
+  /// 是否有可撤销的单元格编辑（工具栏据此提示）。
+  bool get canUndo => _undoStack.isNotEmpty;
+
+  @override
+  void initState() {
+    super.initState();
+    HardwareKeyboard.instance.addHandler(_handleGlobalKey);
+  }
+
+  @override
+  void dispose() {
+    HardwareKeyboard.instance.removeHandler(_handleGlobalKey);
+    super.dispose();
+  }
+
+  /// Ctrl+Z 兜底：网格内部的焦点节点不一定拿到快捷键，这里直接监听键盘。
+  ///
+  /// 输入框（单元格编辑器、编辑对话框）自带撤销，这条路径不抢先处理。
+  bool _handleGlobalKey(KeyEvent event) {
+    if (event is! KeyDownEvent) return false;
+    if (event.logicalKey != LogicalKeyboardKey.keyZ) return false;
+    if (!HardwareKeyboard.instance.isControlPressed) return false;
+    if (_undoStack.isEmpty) return false;
+    final fm.BuildContext? focus =
+        fm.FocusManager.instance.primaryFocus?.context;
+    if (focus != null &&
+        focus.findAncestorStateOfType<fm.EditableTextState>() != null) {
+      return false;
+    }
+    return undo();
+  }
 
   @override
   void didUpdateWidget(ContactGrid oldWidget) {
@@ -334,7 +372,67 @@ class ContactGridState extends fm.State<ContactGrid> {
       (CustomerContact draft) => draft.uid == uid,
     );
     if (isDraft && updated.phone.trim().isEmpty) return;
+    if (!isDraft) {
+      _pushUndo(uid: uid, field: event.column.field, oldValue: event.oldValue);
+    }
     widget.onContactChanged(updated);
+  }
+
+  /// 记录一次可撤销的单元格编辑；同一单元格 1.5 秒内的连续改动合并成一步。
+  void _pushUndo({
+    required String uid,
+    required String field,
+    required dynamic oldValue,
+  }) {
+    final DateTime now = DateTime.now();
+    if (_undoStack.isNotEmpty) {
+      final _CellEdit last = _undoStack.last;
+      if (last.uid == uid &&
+          last.field == field &&
+          now.difference(last.at) < const Duration(milliseconds: 1500)) {
+        last.at = now;
+        return;
+      }
+    }
+    _undoStack.add(
+      _CellEdit(uid: uid, field: field, oldValue: oldValue, at: now),
+    );
+    if (_undoStack.length > _undoLimit) _undoStack.removeAt(0);
+  }
+
+  /// 撤销最近一次单元格编辑：恢复旧值并立即持久化。
+  ///
+  /// 返回是否真正撤销成功；行已被删除时跳过该步继续往前找。
+  bool undo() {
+    while (_undoStack.isNotEmpty) {
+      final _CellEdit edit = _undoStack.removeLast();
+      final TrinaRow? row = _rowOfUid(edit.uid);
+      if (row == null) continue;
+      final TrinaCell? cell = row.cells[edit.field];
+      if (cell == null) continue;
+      final CustomerContact? base =
+          _findPersisted(edit.uid) ?? _findByUid(edit.uid);
+      if (base == null) continue;
+      _writeCell(cell, '${edit.oldValue ?? ''}');
+      final CustomerContact? restored = ContactGridAdapter.contactFromRow(
+        row: row,
+        base: base,
+        now: DateTime.now(),
+      );
+      if (restored == null) continue;
+      _localEdits[edit.uid] = restored;
+      _applyDerivedCells(row, restored);
+      widget.onContactChanged(restored);
+      return true;
+    }
+    return false;
+  }
+
+  TrinaRow? _rowOfUid(String uid) {
+    for (final MapEntry<TrinaRow, String> entry in _rowUids.entries) {
+      if (entry.value == uid) return entry.key;
+    }
+    return null;
   }
 
   void _handleRowDoubleTap(TrinaGridOnRowDoubleTapEvent event) {
@@ -411,4 +509,21 @@ class ContactGridState extends fm.State<ContactGrid> {
     }
     return null;
   }
+}
+
+/// 一次可撤销的单元格编辑：只记旧值，撤销时写回并重新持久化。
+class _CellEdit {
+  _CellEdit({
+    required this.uid,
+    required this.field,
+    required this.oldValue,
+    required this.at,
+  });
+
+  final String uid;
+  final String field;
+  final dynamic oldValue;
+
+  /// 最近一次合并时间，用于把同一单元格的连续改动并成一步。
+  DateTime at;
 }
