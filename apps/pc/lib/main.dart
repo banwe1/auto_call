@@ -3,6 +3,7 @@ import 'dart:io';
 import 'dart:typed_data';
 
 import 'package:auto_call_contract/auto_call_contract.dart';
+import 'package:auto_call_pc/pc_hub/contact_dedupe.dart';
 import 'package:auto_call_pc/pc_hub/contact_grid.dart';
 import 'package:auto_call_pc/pc_hub/contact_grid_adapter.dart';
 import 'package:auto_call_pc/pc_hub/pc_hub_mdns.dart';
@@ -370,6 +371,57 @@ class _PcHubHomePageState extends State<PcHubHomePage> {
     _toast('已删除 ${selected.length} 位客户');
   }
 
+  /// 按电话查重合并：保留每组最新一条，其余写软删除标记并参与同步。
+  Future<void> _handleDedupe() async {
+    if (_starting) return;
+    final List<DedupeGroup> groups = ContactDedupe.scan(_server.records);
+    if (groups.isEmpty) {
+      _toast('没有发现重复电话');
+      return;
+    }
+    final int duplicateCount = groups.fold<int>(
+      0,
+      (int sum, DedupeGroup group) => sum + group.duplicates.length,
+    );
+    final bool? confirmed = await showDialog<bool>(
+      context: context,
+      builder: (BuildContext ctx) => AlertDialog(
+        title: const Text('查重合并'),
+        content: Text(
+          '发现 ${groups.length} 组重复电话，共 $duplicateCount 条会被合并。\n'
+          '每组保留更新时间最新的一条，其余写删除标记并参与同步。',
+        ),
+        actions: <Widget>[
+          TextButton(
+            onPressed: () => Navigator.of(ctx).pop(false),
+            child: const Text('取消'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.of(ctx).pop(true),
+            child: const Text('合并'),
+          ),
+        ],
+      ),
+    );
+    if (confirmed != true) return;
+
+    await _flushPendingEdits();
+    final DateTime now = DateTime.now();
+    final List<CustomerContact> merged = groups
+        .map((DedupeGroup group) => ContactDedupe.merge(group, now: now))
+        .toList(growable: false);
+    final List<CustomerContact> removed = groups
+        .expand(
+          (DedupeGroup group) => ContactDedupe.tombstones(group, now: now),
+        )
+        .toList(growable: false);
+    await _server.upsertMany(<CustomerContact>[...merged, ...removed]);
+    if (mounted) setState(() {});
+    _toast(
+      '合并 ${groups.length} 组：保留 ${merged.length} 条，标记删除 ${removed.length} 条',
+    );
+  }
+
   Future<void> _openEditor({CustomerContact? existing}) async {
     final CustomerContact? result = await showDialog<CustomerContact>(
       context: context,
@@ -618,6 +670,11 @@ class _PcHubHomePageState extends State<PcHubHomePage> {
               onPressed: _starting ? null : _handlePasteRows,
               icon: const Icon(Icons.content_paste),
               label: const Text('粘贴表格'),
+            ),
+            OutlinedButton.icon(
+              onPressed: _starting ? null : _handleDedupe,
+              icon: const Icon(Icons.cleaning_services_outlined),
+              label: const Text('查重合并'),
             ),
             OutlinedButton.icon(
               onPressed: _starting ? null : _handleUndo,

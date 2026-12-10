@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:auto_call_contract/auto_call_contract.dart';
 import 'package:auto_call_pc/pc_hub/contact_grid_adapter.dart';
 import 'package:auto_call_pc/pc_hub/pc_hub_ui_state.dart';
@@ -54,6 +56,12 @@ class ContactGridState extends fm.State<ContactGrid> {
   TrinaGridStateManager? _stateManager;
   bool _applyingDerived = false;
 
+  /// 列宽拖拽没有专用回调，只能监听 stateManager：任何尺寸/排序变化
+  /// 都会 notify，去抖后比对上次快照再回传，避免拖一次写一次。
+  TrinaGridStateManager? _listenedManager;
+  Timer? _viewStateDebounce;
+  PcHubUiState? _lastEmittedViewState;
+
   /// 首次喂给 [TrinaGrid] 的行列表。
   ///
   /// trina_grid 只在 `_initStateManager()` 时读取 `rows`，之后的增删改必须经
@@ -76,6 +84,9 @@ class ContactGridState extends fm.State<ContactGrid> {
   @override
   void dispose() {
     HardwareKeyboard.instance.removeHandler(_handleGlobalKey);
+    _viewStateDebounce?.cancel();
+    _listenedManager?.removeListener(_handleManagerNotified);
+    _listenedManager = null;
     super.dispose();
   }
 
@@ -215,7 +226,27 @@ class ContactGridState extends fm.State<ContactGrid> {
   }
 
   void _emitViewState() {
-    widget.onViewStateChanged?.call(currentViewState());
+    final PcHubUiState next = currentViewState();
+    if (next == _lastEmittedViewState) return;
+    _lastEmittedViewState = next;
+    widget.onViewStateChanged?.call(next);
+  }
+
+  /// 接管 stateManager 监听：拖列宽、排序、移动列都会触发 notify。
+  void _attachManagerListener(TrinaGridStateManager manager) {
+    if (identical(_listenedManager, manager)) return;
+    _listenedManager?.removeListener(_handleManagerNotified);
+    _listenedManager = manager;
+    manager.addListener(_handleManagerNotified);
+  }
+
+  void _handleManagerNotified() {
+    if (!mounted) return;
+    _viewStateDebounce?.cancel();
+    _viewStateDebounce = Timer(
+      const Duration(milliseconds: 400),
+      _emitViewState,
+    );
   }
 
   /// 套用保存的列序、列宽、排序与筛选行状态。
@@ -296,6 +327,7 @@ class ContactGridState extends fm.State<ContactGrid> {
             configuration: _gridConfiguration,
             onLoaded: (TrinaGridOnLoadedEvent event) {
               _stateManager = event.stateManager;
+              _attachManagerListener(event.stateManager);
               final PcHubUiState? initial = widget.initialViewState;
               if (initial != null) _applyViewState(initial);
             },

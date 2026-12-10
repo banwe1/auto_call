@@ -96,4 +96,65 @@ void main() {
     expect(find.textContaining('电话1只能含数字'), findsOneWidget);
     expect(find.text('编辑客户'), findsOneWidget);
   });
+
+  testWidgets('查重合并保留最新一条并软删除其余', (WidgetTester tester) async {
+    final PcHubServer server = PcHubServer(
+      port: 0,
+      storage: InMemoryPcHubStorage(),
+    );
+    addTearDown(server.stop);
+
+    await server.upsertMany(<CustomerContact>[
+      CustomerContact(
+        uid: 'u_old',
+        name: '13800000001',
+        phone: '13800000001',
+        tag: '客户',
+        rating: 1,
+        createdAt: DateTime(2026, 1, 1),
+        note: <String, dynamic>{'uid': 'u_old', 'type': 'A'},
+        version: 1,
+        updatedAt: DateTime(2026, 1, 2),
+      ),
+      CustomerContact(
+        uid: 'u_new',
+        name: '张三',
+        phone: '138-0000-0001',
+        phone2: '13700000009',
+        tag: 'VIP',
+        rating: 1,
+        createdAt: DateTime(2026, 1, 3),
+        note: <String, dynamic>{
+          'uid': 'u_new',
+          'type': 'B',
+          'remark': '老客户',
+          'intervalDays': 30,
+        },
+        version: 2,
+        updatedAt: DateTime(2026, 2, 1),
+      ),
+    ]);
+
+    await tester.pumpWidget(buildHome(server, makeTempDir('pc_hub_home')));
+    await tester.pumpAndSettle();
+
+    await tester.tap(find.text('查重合并'));
+    await tester.pumpAndSettle();
+    expect(find.textContaining('1 组重复电话'), findsOneWidget);
+
+    await tester.tap(find.widgetWithText(FilledButton, '合并'));
+    await tester.pumpAndSettle();
+
+    final List<CustomerContact> active = server.records
+        .where((CustomerContact contact) => !contact.deleted)
+        .toList(growable: false);
+    expect(active.length, 1);
+    expect(active.single.uid, 'u_new');
+    expect(active.single.phone2, '13700000009');
+    expect(active.single.tag, 'VIP');
+    expect(active.single.note['remark'], '老客户');
+    expect(active.single.version, 3);
+    // records 只返回未删除项；recordCount 走 _store，仍保留 tombstone。
+    expect(server.recordCount, 2);
+  });
 }
