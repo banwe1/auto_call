@@ -74,6 +74,19 @@ class _PcHubHomePageState extends State<PcHubHomePage> {
       <String, CustomerContact>{};
   Timer? _flushTimer;
 
+  /// 快捷键说明（帮助对话框按两列渲染）。
+  static const List<List<String>> _shortcutRows = <List<String>>[
+    <String>['Ctrl + Z', '撤销最近一次单元格编辑（也可点「撤销」）'],
+    <String>['双击行', '打开编辑弹窗'],
+    <String>['点击列标题', '排序：升序 → 降序 → 取消'],
+    <String>['Shift / Ctrl + 点列标题', '多列排序，后点的作为次级条件'],
+    <String>['Ctrl + C / Ctrl + V', '复制、粘贴单元格（表格内置）'],
+    <String>['Ctrl + A', '选中整块单元格区域（表格内置）'],
+    <String>['粘贴表格', '先在 Excel 复制一块区域，再点此按钮导入'],
+    <String>['筛选', '打开每列下方的筛选行；类型列支持多选'],
+    <String>['搜索框', '姓名 / 电话 / 标签 / 类型 / 备注 模糊匹配，与列筛选叠加'],
+  ];
+
   @override
   void initState() {
     super.initState();
@@ -349,6 +362,56 @@ class _PcHubHomePageState extends State<PcHubHomePage> {
     }
   }
 
+  /// 快捷键与操作说明对话框。
+  Future<void> _showShortcutsHelp() async {
+    await showDialog<void>(
+      context: context,
+      builder: (BuildContext ctx) => AlertDialog(
+        title: const Text('快捷键与操作说明'),
+        content: SizedBox(
+          width: 520,
+          child: SingleChildScrollView(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              mainAxisSize: MainAxisSize.min,
+              children: <Widget>[
+                for (final List<String> row in _shortcutRows)
+                  Padding(
+                    padding: const EdgeInsets.symmetric(vertical: 4),
+                    child: Row(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: <Widget>[
+                        SizedBox(
+                          width: 200,
+                          child: Text(
+                            row.first,
+                            style: const TextStyle(fontWeight: FontWeight.w600),
+                          ),
+                        ),
+                        Expanded(child: Text(row.last)),
+                      ],
+                    ),
+                  ),
+                const SizedBox(height: 12),
+                const Text(
+                  '粘贴列顺序：姓名 / 电话1 / 电话2 / 类型 / 标签 / 备注 / 联系时间 / 间隔(天)；'
+                  '电话相同的行会更新原有记录，缺电话的行跳过。',
+                  style: TextStyle(fontSize: 12),
+                ),
+              ],
+            ),
+          ),
+        ),
+        actions: <Widget>[
+          TextButton(
+            onPressed: () => Navigator.of(ctx).pop(),
+            child: const Text('知道了'),
+          ),
+        ],
+      ),
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     final List<CustomerContact> records = _filtered(_server.records);
@@ -356,6 +419,11 @@ class _PcHubHomePageState extends State<PcHubHomePage> {
       appBar: AppBar(
         title: const Text('Auto Call PC Hub'),
         actions: <Widget>[
+          IconButton(
+            tooltip: '快捷键与操作说明',
+            icon: const Icon(Icons.help_outline),
+            onPressed: _showShortcutsHelp,
+          ),
           IconButton(
             tooltip: '刷新',
             icon: const Icon(Icons.refresh),
@@ -542,6 +610,9 @@ class _ContactEditorDialog extends StatefulWidget {
 class _ContactEditorDialogState extends State<_ContactEditorDialog> {
   static const List<String> _types = <String>['A', 'B', 'C', 'D', 'E'];
 
+  /// 电话允许数字、前导 +、短横、括号与空格，长度 5–20。
+  static final RegExp _phonePattern = RegExp(r'^[+0-9][0-9+\-() ]{4,19}$');
+
   late final TextEditingController _name;
   late final TextEditingController _phone;
   late final TextEditingController _phone2;
@@ -579,6 +650,10 @@ class _ContactEditorDialogState extends State<_ContactEditorDialog> {
     final String phone = _phone.text.trim();
     if (phone.isEmpty) {
       setState(() => _error = '电话1不能为空');
+      return;
+    }
+    if (!_phonePattern.hasMatch(phone)) {
+      setState(() => _error = '电话1只能含数字、+、-、括号和空格，5–20 位');
       return;
     }
     final CustomerContact? e = widget.existing;
@@ -621,16 +696,21 @@ class _ContactEditorDialogState extends State<_ContactEditorDialog> {
             children: <Widget>[
               TextField(
                 controller: _name,
+                autofocus: widget.existing == null,
+                textInputAction: TextInputAction.next,
                 decoration: const InputDecoration(labelText: '姓名 / 楼盘房号'),
               ),
               const SizedBox(height: 8),
               TextField(
                 controller: _phone,
+                textInputAction: TextInputAction.next,
                 decoration: const InputDecoration(labelText: '电话1（必填）'),
               ),
               const SizedBox(height: 8),
               TextField(
                 controller: _phone2,
+                textInputAction: TextInputAction.done,
+                onSubmitted: (String _) => _submit(),
                 decoration: const InputDecoration(labelText: '电话2（可选）'),
               ),
               const SizedBox(height: 8),
