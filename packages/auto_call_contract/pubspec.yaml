@@ -5,3 +5,7 @@ publish_to: "none"
 
 environment:
   sdk: ">=3.3.0 <4.0.0"
+
+# 仅测试用：不进 App 产物，path 依赖方（apps/pc、手机端）解析时不会带上它。
+dev_dependencies:
+  test: ^1.25.0

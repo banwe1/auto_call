@@ -1,7 +1,8 @@
 name: Smoke Sync (PC Hub)
 
 # 只跑测试，不产出可分发包，因此不受「push → Aikido 扫描 → 确认合规 → 构建」的顺序约束：
-# 这条工作流的作用是尽早暴露同步协议回归（配对 / 增量拉取 / 推送合并 / 墓碑 / WebSocket）。
+# 这条工作流的作用是尽早暴露同步协议回归（配对 / 增量拉取 / 推送合并 / 墓碑 / WebSocket）
+# 以及共享契约层（序列化 / 合并判定 / 协议常量 / UID）的回归。
 #
 # 触发：
 #   - push 到 master 或 local-win 且改动落在 apps/pc、共享契约或本文件；
@@ -49,6 +50,15 @@ jobs:
       - name: Resolve dependencies
         working-directory: apps/pc
         run: flutter pub get
+
+      # 契约层零运行时依赖，先单独跑：合并/序列化回归的失败信号最快
+      - name: Resolve dependencies (contract)
+        working-directory: packages/auto_call_contract
+        run: dart pub get
+
+      - name: Contract unit tests
+        working-directory: packages/auto_call_contract
+        run: dart test
 
       # 先单独跑同步链路，失败信号更直观（约 1s，用端口 0，不占默认端口）
       - name: Sync end-to-end tests

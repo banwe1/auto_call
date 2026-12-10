@@ -14,7 +14,9 @@ Shared contract for the auto_call phone app and PC Hub.
 ```powershell
 cd packages/auto_call_contract
 dart pub get
+dart test
 dart run bin/verify_contract.dart
 ```
 
-Expected output: `CONTRACT OK`.
+`dart test` 覆盖序列化、合并判定、协议常量与 UID 生成；`bin/verify_contract.dart` 为最小自检，
+离线环境下也能运行，预期输出 `CONTRACT OK`。
