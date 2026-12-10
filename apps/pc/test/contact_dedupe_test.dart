@@ -150,6 +150,27 @@ void main() {
     });
   });
 
+  group('ContactDedupe.findActiveByPhone', () {
+    test('按归一化号码命中活跃记录，跳过已删除与空号', () {
+      final List<CustomerContact> contacts = <CustomerContact>[
+        buildContact(uid: 'a', phone: '13800000001'),
+        buildContact(
+          uid: 'b',
+          phone: '13800000001',
+          deletedAt: DateTime(2026, 3, 1),
+        ),
+      ];
+
+      expect(
+        ContactDedupe.findActiveByPhone(contacts, '138-0000-0001')?.uid,
+        'a',
+      );
+      expect(ContactDedupe.findActiveByPhone(contacts, '13700000000'), isNull);
+      expect(ContactDedupe.findActiveByPhone(contacts, ''), isNull);
+      expect(ContactDedupe.findActiveByPhone(contacts, '--'), isNull);
+    });
+  });
+
   group('ContactDedupe.tombstones', () {
     test('重复项写删除标记并提升版本', () {
       final DateTime now = DateTime(2026, 6, 1);

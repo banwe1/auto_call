@@ -206,4 +206,65 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.text('王五'), findsOneWidget);
   });
+
+  testWidgets('恢复同号记录先提示，取消则留在回收站', (WidgetTester tester) async {
+    final PcHubServer server = PcHubServer(
+      port: 0,
+      storage: InMemoryPcHubStorage(),
+    );
+    addTearDown(server.stop);
+
+    await server.upsertMany(<CustomerContact>[
+      CustomerContact(
+        uid: 'u_live',
+        name: '张三',
+        phone: '13800000001',
+        tag: '客户',
+        rating: 1,
+        createdAt: DateTime(2026, 1, 1),
+        note: <String, dynamic>{'uid': 'u_live', 'type': 'A'},
+        version: 1,
+        updatedAt: DateTime(2026, 1, 2),
+      ),
+      CustomerContact(
+        uid: 'u_dup',
+        name: '张三旧',
+        phone: '138-0000-0001',
+        tag: '客户',
+        rating: 1,
+        createdAt: DateTime(2026, 1, 1),
+        note: <String, dynamic>{'uid': 'u_dup', 'type': 'A'},
+        version: 1,
+        updatedAt: DateTime(2026, 1, 3),
+      ),
+    ]);
+    await server.delete('u_dup');
+    expect(server.records.length, 1);
+
+    await tester.pumpWidget(buildHome(server, makeTempDir('pc_hub_home')));
+    await tester.pumpAndSettle();
+
+    await tester.tap(find.text('回收站'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('恢复'));
+    await tester.pumpAndSettle();
+
+    expect(find.text('该号码已有活跃客户'), findsOneWidget);
+    expect(find.textContaining('继续恢复会出现两条同号记录'), findsOneWidget);
+
+    await tester.tap(find.text('取消'));
+    await tester.pumpAndSettle();
+    expect(server.deletedRecords.length, 1);
+    expect(server.records.length, 1);
+    expect(find.text('回收站（1 条）'), findsOneWidget);
+
+    await tester.tap(find.text('恢复'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('继续恢复'));
+    await tester.pumpAndSettle();
+
+    expect(server.deletedRecords, isEmpty);
+    expect(server.records.length, 2);
+    expect(find.text('回收站是空的'), findsOneWidget);
+  });
 }

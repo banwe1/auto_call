@@ -160,6 +160,23 @@ class ContactDedupe {
     );
   }
 
+  /// 找到与 [phone] 同号（按数字归一化）的未删除记录。
+  ///
+  /// 用于回收站恢复前的同号提示：恢复一条已被查重合并掉的记录时，
+  /// 主记录往往还在用同一个号码。
+  static CustomerContact? findActiveByPhone(
+    Iterable<CustomerContact> contacts,
+    String phone,
+  ) {
+    final String key = TsvPaste.phoneKey(phone);
+    if (key.isEmpty) return null;
+    for (final CustomerContact contact in contacts) {
+      if (contact.deletedAt != null) continue;
+      if (TsvPaste.phoneKey(contact.phone) == key) return contact;
+    }
+    return null;
+  }
+
   /// 被合并掉的记录：软删除（版本 +1、写 deletedAt），保证同步能传播删除。
   static List<CustomerContact> tombstones(
     DedupeGroup group, {

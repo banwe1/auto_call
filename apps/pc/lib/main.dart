@@ -444,10 +444,43 @@ class _PcHubHomePageState extends State<PcHubHomePage> {
   }
 
   /// 恢复一条记录：清删除标记、版本 +1，表格行随数据源自动回填。
+  ///
+  /// 同号已有活跃记录时先提示（多为查重合并后又把重复项恢复了），
+  /// 用户确认才继续，避免悄悄产生同号重复。
   Future<void> _restoreFromTrash(
     CustomerContact contact,
     StateSetter setDialogState,
   ) async {
+    final CustomerContact? active = ContactDedupe.findActiveByPhone(
+      _server.records,
+      contact.phone,
+    );
+    if (active != null) {
+      final String activeName = active.name.trim();
+      final bool? proceed = await showDialog<bool>(
+        context: context,
+        builder: (BuildContext ctx) => AlertDialog(
+          title: const Text('该号码已有活跃客户'),
+          content: Text(
+            '「${activeName.isEmpty ? active.phone : activeName}」正在使用 '
+            '${active.phone}。\n'
+            '继续恢复会出现两条同号记录，可再用「查重合并」处理。',
+          ),
+          actions: <Widget>[
+            TextButton(
+              onPressed: () => Navigator.of(ctx).pop(false),
+              child: const Text('取消'),
+            ),
+            FilledButton(
+              onPressed: () => Navigator.of(ctx).pop(true),
+              child: const Text('继续恢复'),
+            ),
+          ],
+        ),
+      );
+      if (proceed != true) return;
+      if (!mounted) return;
+    }
     await _server.restore(contact.uid);
     if (!mounted) return;
     setDialogState(() {});
