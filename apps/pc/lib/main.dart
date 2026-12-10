@@ -4,6 +4,7 @@ import 'dart:typed_data';
 
 import 'package:auto_call_contract/auto_call_contract.dart';
 import 'package:auto_call_pc/pc_hub/contact_grid.dart';
+import 'package:auto_call_pc/pc_hub/contact_grid_adapter.dart';
 import 'package:auto_call_pc/pc_hub/pc_hub_mdns.dart';
 import 'package:auto_call_pc/pc_hub/pc_hub_server.dart';
 import 'package:auto_call_pc/pc_hub/pc_hub_storage.dart';
@@ -63,6 +64,7 @@ class _PcHubHomePageState extends State<PcHubHomePage> {
   bool _starting = true;
   String? _error;
   String _query = '';
+  bool _filterRowVisible = false;
   PcHubMdnsBroadcaster? _mdns;
 
   final GlobalKey<ContactGridState> _gridKey = GlobalKey<ContactGridState>();
@@ -138,19 +140,24 @@ class _PcHubHomePageState extends State<PcHubHomePage> {
   static String _join(String a, String b) =>
       <String>[a, b].join(Platform.pathSeparator);
 
+  /// 搜索过滤 + 默认排序：按「下次联系」升序，无联系时间的排最后。
   List<CustomerContact> _filtered(List<CustomerContact> all) {
     final String query = _query.trim().toLowerCase();
-    if (query.isEmpty) return all;
-    return all
-        .where((CustomerContact contact) {
-          final String haystack =
-              '${contact.name} ${contact.phone} ${contact.phone2 ?? ''} '
-                      '${contact.tag} ${contact.note['type'] ?? ''} '
-                      '${contact.note['remark'] ?? ''}'
-                  .toLowerCase();
-          return haystack.contains(query);
-        })
-        .toList(growable: false);
+    final List<CustomerContact> result = <CustomerContact>[];
+    for (final CustomerContact contact in all) {
+      if (query.isEmpty) {
+        result.add(contact);
+        continue;
+      }
+      final String haystack =
+          '${contact.name} ${contact.phone} ${contact.phone2 ?? ''} '
+                  '${contact.tag} ${contact.note['type'] ?? ''} '
+                  '${contact.note['remark'] ?? ''}'
+              .toLowerCase();
+      if (haystack.contains(query)) result.add(contact);
+    }
+    result.sort(ContactGridAdapter.compareByNextContact);
+    return result;
   }
 
   String _statusText() {
@@ -176,7 +183,6 @@ class _PcHubHomePageState extends State<PcHubHomePage> {
     return '${token.substring(0, 4)}…${token.substring(token.length - 4)}';
   }
 
-
   void _toast(String message) {
     if (!mounted) return;
     ScaffoldMessenger.of(context)
@@ -201,6 +207,18 @@ class _PcHubHomePageState extends State<PcHubHomePage> {
     );
     _pendingEdits.clear();
     await _server.upsertMany(contacts);
+  }
+
+  /// 切换列筛选行（每列下方一行筛选控件）。
+  void _handleToggleFilterRow() {
+    final bool visible = !_filterRowVisible;
+    _gridKey.currentState?.setShowColumnFilter(visible);
+    setState(() => _filterRowVisible = visible);
+  }
+
+  void _handleClearFilters() {
+    _gridKey.currentState?.clearColumnFilters();
+    _toast('已清除列筛选');
   }
 
   void _handleAddRow() {
@@ -322,7 +340,8 @@ class _PcHubHomePageState extends State<PcHubHomePage> {
                   : ContactGrid(
                       key: _gridKey,
                       contacts: records,
-                      showDrafts: _query.trim().isEmpty,
+                      // 搜索或列筛选激活时隐藏草稿行，避免空行混进结果。
+                      showDrafts: _query.trim().isEmpty && !_filterRowVisible,
                       onContactChanged: _handleContactChanged,
                       onEditRequested: (CustomerContact contact) =>
                           _openEditor(existing: contact),
@@ -431,6 +450,21 @@ class _PcHubHomePageState extends State<PcHubHomePage> {
               label: const Text('删除选中'),
             ),
             OutlinedButton.icon(
+              onPressed: _starting ? null : _handleToggleFilterRow,
+              icon: Icon(
+                _filterRowVisible
+                    ? Icons.filter_alt
+                    : Icons.filter_alt_outlined,
+              ),
+              label: Text(_filterRowVisible ? '隐藏筛选' : '筛选'),
+            ),
+            if (_filterRowVisible)
+              OutlinedButton.icon(
+                onPressed: _handleClearFilters,
+                icon: const Icon(Icons.filter_alt_off_outlined),
+                label: const Text('清除筛选'),
+              ),
+            OutlinedButton.icon(
               onPressed: _importTemplate,
               icon: const Icon(Icons.file_upload_outlined),
               label: const Text('导入模板'),
@@ -445,7 +479,6 @@ class _PcHubHomePageState extends State<PcHubHomePage> {
       ],
     );
   }
-
 }
 
 /// 新增/编辑客户对话框；返回填好的 [CustomerContact]，取消时返回 null。

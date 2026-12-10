@@ -58,6 +58,8 @@ class ContactGridAdapter {
         width: 80,
         textAlign: TrinaColumnTextAlign.center,
         validator: validateType,
+        filterWidgetDelegate:
+            const TrinaFilterColumnWidgetDelegate.multiSelect(),
       ),
       TrinaColumn(
         title: '标签',
@@ -101,6 +103,8 @@ class ContactGridAdapter {
         width: 90,
         readOnly: true,
         enableEditingMode: false,
+        // 文案是「3天后 / 逾期2天」，按字符串排序没有业务含义。
+        enableSorting: false,
         textAlign: TrinaColumnTextAlign.center,
       ),
       TrinaColumn(
@@ -181,8 +185,10 @@ class ContactGridAdapter {
     if (phone.isEmpty) return null;
     final String name = cellText(row, ContactGridFields.name).trim();
     final String phone2 = cellText(row, ContactGridFields.phone2).trim();
-    final String type =
-        cellText(row, ContactGridFields.type).trim().toUpperCase();
+    final String type = cellText(
+      row,
+      ContactGridFields.type,
+    ).trim().toUpperCase();
     final String tag = cellText(row, ContactGridFields.tag).trim();
     final String remark = cellText(row, ContactGridFields.remark).trim();
     final DateTime? contactAt = parseDate(
@@ -233,6 +239,21 @@ class ContactGridAdapter {
     return DateTime(base.year, base.month, base.day).add(Duration(days: days));
   }
 
+  /// 默认排序：按「下次联系」升序，无联系时间的排最后。
+  ///
+  /// 逾期项自然排在最前，符合「该打的电话先打」的使用顺序；同一天的
+  /// 按更新时间倒序，让刚处理过的沉到后面。
+  static int compareByNextContact(CustomerContact a, CustomerContact b) {
+    final DateTime? na = nextContactAt(a);
+    final DateTime? nb = nextContactAt(b);
+    if (na == null && nb == null) return 0;
+    if (na == null) return 1;
+    if (nb == null) return -1;
+    final int byDate = na.compareTo(nb);
+    if (byDate != 0) return byDate;
+    return b.updatedAt.compareTo(a.updatedAt);
+  }
+
   /// 解析 `yyyy-MM-dd`、`yyyy/MM/dd` 或 ISO 时间。
   ///
   /// 纯日期格式先做严格校验：`DateTime.parse` 会把 `2026-02-31` 自动进位成
@@ -240,9 +261,8 @@ class ContactGridAdapter {
   static DateTime? parseDate(String input) {
     final String text = input.trim();
     if (text.isEmpty) return null;
-    final RegExpMatch? match = RegExp(
-      r'^(\d{4})[/-](\d{1,2})[/-](\d{1,2})$',
-    ).firstMatch(text);
+    final RegExpMatch? match = RegExp(r'^(\d{4})[/-](\d{1,2})[/-](\d{1,2})$')
+        .firstMatch(text);
     if (match != null) {
       final int? year = int.tryParse(match.group(1)!);
       final int? month = int.tryParse(match.group(2)!);
@@ -321,4 +341,3 @@ class ContactGridAdapter {
     return int.tryParse('${value ?? ''}'.trim()) ?? 0;
   }
 }
-

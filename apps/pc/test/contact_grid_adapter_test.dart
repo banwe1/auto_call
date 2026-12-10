@@ -118,4 +118,45 @@ void main() {
       '1天后',
     );
   });
+
+  test('compareByNextContact：逾期在前，无联系时间排最后', () {
+    CustomerContact make(String uid, DateTime? contactAt, int interval) {
+      final Map<String, dynamic> note = <String, dynamic>{
+        'uid': uid,
+        'type': 'A',
+        'intervalDays': interval,
+      };
+      if (contactAt != null) {
+        note['contactAt'] = contactAt.toIso8601String();
+      }
+      return CustomerContact(
+        uid: uid,
+        name: uid,
+        phone: '13800000000',
+        tag: '客户',
+        rating: 1,
+        createdAt: createdAt,
+        note: note,
+        version: 1,
+        updatedAt: createdAt,
+      );
+    }
+
+    final CustomerContact overdue = make('overdue', DateTime(2026, 12, 1), 5);
+    final CustomerContact soon = make('soon', DateTime(2026, 12, 9), 3);
+    final CustomerContact later = make('later', DateTime(2026, 12, 10), 30);
+    final CustomerContact noDate = make('nodate', null, 0);
+
+    final List<CustomerContact> list = <CustomerContact>[
+      noDate,
+      later,
+      soon,
+      overdue,
+    ];
+    list.sort(ContactGridAdapter.compareByNextContact);
+    expect(
+      list.map((CustomerContact contact) => contact.uid).toList(),
+      <String>['overdue', 'soon', 'later', 'nodate'],
+    );
+  });
 }
