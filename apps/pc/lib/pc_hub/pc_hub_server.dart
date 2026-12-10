@@ -48,6 +48,18 @@ class PcHubServer {
     return result;
   }
 
+  /// 回收站：只含软删除记录，按删除时间倒序。
+  List<CustomerContact> get deletedRecords {
+    final List<CustomerContact> result = _store.values
+        .where((CustomerContact contact) => contact.deleted)
+        .toList();
+    result.sort(
+      (CustomerContact a, CustomerContact b) => (b.deletedAt ?? b.updatedAt)
+          .compareTo(a.deletedAt ?? a.updatedAt),
+    );
+    return result;
+  }
+
   /// 最近一次落盘失败信息；正常时为 null。
   String? get persistenceError => _persistenceError;
 
@@ -277,6 +289,33 @@ class PcHubServer {
     _broadcast(<String, dynamic>{
       'type': 'changes',
       'records': <Map<String, dynamic>>[tombstone.toJson()],
+    });
+    await _persist();
+  }
+
+  /// 从回收站恢复：清掉 deletedAt，版本 +1 继续参与同步。
+  ///
+  /// [CustomerContact.copyWith] 无法把 deletedAt 置回 null，这里重建对象。
+  Future<void> restore(String uid) async {
+    final CustomerContact? existing = _store[uid];
+    if (existing == null || !existing.deleted) return;
+    final DateTime now = DateTime.now();
+    final CustomerContact restored = CustomerContact(
+      uid: existing.uid,
+      name: existing.name,
+      phone: existing.phone,
+      phone2: existing.phone2,
+      tag: existing.tag,
+      rating: existing.rating,
+      createdAt: existing.createdAt,
+      note: existing.note,
+      version: existing.version + 1,
+      updatedAt: now,
+    );
+    _store[uid] = restored;
+    _broadcast(<String, dynamic>{
+      'type': 'changes',
+      'records': <Map<String, dynamic>>[restored.toJson()],
     });
     await _persist();
   }

@@ -16,6 +16,14 @@ import 'package:auto_call_pc/pc_hub/tsv_paste.dart';
 import 'package:flutter/services.dart' show Clipboard, ClipboardData;
 import 'package:material_ui/material_ui.dart';
 
+/// 回收站列表显示的删除时间（本地时区，精确到分钟）。
+String _formatDeletedAt(DateTime value) {
+  final DateTime local = value.toLocal();
+  String two(int n) => n.toString().padLeft(2, '0');
+  return '${local.year}-${two(local.month)}-${two(local.day)} '
+      '${two(local.hour)}:${two(local.minute)}';
+}
+
 void main() => runApp(const PcHubApp());
 
 /// 应用根组件。
@@ -371,6 +379,83 @@ class _PcHubHomePageState extends State<PcHubHomePage> {
     _toast('已删除 ${selected.length} 位客户');
   }
 
+  /// 回收站：查看软删除记录并逐条恢复。
+  Future<void> _openRecycleBin() async {
+    if (_starting) return;
+    await _flushPendingEdits();
+    if (!mounted) return;
+    await showDialog<void>(
+      context: context,
+      builder: (BuildContext ctx) => StatefulBuilder(
+        builder: (BuildContext ctx, StateSetter setDialogState) {
+          final List<CustomerContact> deleted = _server.deletedRecords;
+          return AlertDialog(
+            title: Text('回收站（${deleted.length} 条）'),
+            content: SizedBox(
+              width: 520,
+              height: 360,
+              child: deleted.isEmpty
+                  ? const Center(child: Text('回收站是空的'))
+                  : ListView.separated(
+                      itemCount: deleted.length,
+                      separatorBuilder: (BuildContext _, int _) =>
+                          const Divider(height: 1),
+                      itemBuilder: (BuildContext itemCtx, int index) {
+                        final CustomerContact contact = deleted[index];
+                        final String name = contact.name.trim();
+                        final String label = name.isEmpty
+                            ? contact.phone
+                            : '$name（${contact.phone}）';
+                        final String subtitle =
+                            '删除于 ${_formatDeletedAt(contact.deletedAt ?? contact.updatedAt)}'
+                            ' · ${contact.tag}';
+                        return ListTile(
+                          dense: true,
+                          title: Text(
+                            label,
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                          ),
+                          subtitle: Text(
+                            subtitle,
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                          ),
+                          trailing: TextButton(
+                            onPressed: () =>
+                                _restoreFromTrash(contact, setDialogState),
+                            child: const Text('恢复'),
+                          ),
+                        );
+                      },
+                    ),
+            ),
+            actions: <Widget>[
+              TextButton(
+                onPressed: () => Navigator.of(ctx).pop(),
+                child: const Text('关闭'),
+              ),
+            ],
+          );
+        },
+      ),
+    );
+    if (mounted) setState(() {});
+  }
+
+  /// 恢复一条记录：清删除标记、版本 +1，表格行随数据源自动回填。
+  Future<void> _restoreFromTrash(
+    CustomerContact contact,
+    StateSetter setDialogState,
+  ) async {
+    await _server.restore(contact.uid);
+    if (!mounted) return;
+    setDialogState(() {});
+    setState(() {});
+    final String name = contact.name.trim();
+    _toast('已恢复 ${name.isEmpty ? contact.phone : name}');
+  }
+
   /// 按电话查重合并：保留每组最新一条，其余写软删除标记并参与同步。
   Future<void> _handleDedupe() async {
     if (_starting) return;
@@ -675,6 +760,11 @@ class _PcHubHomePageState extends State<PcHubHomePage> {
               onPressed: _starting ? null : _handleDedupe,
               icon: const Icon(Icons.cleaning_services_outlined),
               label: const Text('查重合并'),
+            ),
+            OutlinedButton.icon(
+              onPressed: _starting ? null : _openRecycleBin,
+              icon: const Icon(Icons.restore_from_trash_outlined),
+              label: const Text('回收站'),
             ),
             OutlinedButton.icon(
               onPressed: _starting ? null : _handleUndo,

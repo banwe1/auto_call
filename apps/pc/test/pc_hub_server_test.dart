@@ -154,4 +154,52 @@ void main() {
         jsonDecode(reply as String) as Map<String, dynamic>;
     expect(message['type'], 'pong');
   });
+
+  test('删除后进回收站，恢复清删除标记并提升版本', () async {
+    final PcHubServer server = PcHubServer(
+      port: 0,
+      token: _testToken,
+      pairingCode: '1234',
+    );
+    addTearDown(server.stop);
+
+    await server.upsertMany(<CustomerContact>[
+      _contact(uid: 'u1'),
+      _contact(uid: 'u2', name: '李四'),
+    ]);
+    expect(server.records.length, 2);
+    expect(server.deletedRecords, isEmpty);
+
+    await server.delete('u1');
+    expect(server.records.length, 1);
+    final List<CustomerContact> trash = server.deletedRecords;
+    expect(trash.length, 1);
+    expect(trash.single.uid, 'u1');
+    expect(trash.single.deletedAt, isNotNull);
+
+    await server.restore('u1');
+    expect(server.deletedRecords, isEmpty);
+    final CustomerContact restored = server.records.firstWhere(
+      (CustomerContact contact) => contact.uid == 'u1',
+    );
+    expect(restored.deletedAt, isNull);
+    expect(restored.phone, '13800138000');
+    expect(restored.version, 3);
+  });
+
+  test('恢复未删除或不存在的记录不改变版本', () async {
+    final PcHubServer server = PcHubServer(
+      port: 0,
+      token: _testToken,
+      pairingCode: '1234',
+    );
+    addTearDown(server.stop);
+
+    await server.upsertMany(<CustomerContact>[_contact(uid: 'u1')]);
+    await server.restore('u1');
+    await server.restore('missing');
+    expect(server.records.single.version, 1);
+    expect(server.records.single.deletedAt, isNull);
+    expect(server.recordCount, 1);
+  });
 }

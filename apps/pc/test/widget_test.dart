@@ -157,4 +157,53 @@ void main() {
     // records 只返回未删除项；recordCount 走 _store，仍保留 tombstone。
     expect(server.recordCount, 2);
   });
+
+  testWidgets('回收站列出已删除客户并可恢复', (WidgetTester tester) async {
+    final PcHubServer server = PcHubServer(
+      port: 0,
+      storage: InMemoryPcHubStorage(),
+    );
+    addTearDown(server.stop);
+
+    await server.upsertMany(<CustomerContact>[
+      CustomerContact(
+        uid: 'u_trash',
+        name: '王五',
+        phone: '13900000005',
+        tag: '客户',
+        rating: 1,
+        createdAt: DateTime(2026, 1, 1),
+        note: <String, dynamic>{'uid': 'u_trash', 'type': 'A'},
+        version: 1,
+        updatedAt: DateTime(2026, 1, 2),
+      ),
+    ]);
+    await server.delete('u_trash');
+    expect(server.records, isEmpty);
+    expect(server.deletedRecords.length, 1);
+
+    await tester.pumpWidget(buildHome(server, makeTempDir('pc_hub_home')));
+    await tester.pumpAndSettle();
+    expect(find.textContaining('暂无客户'), findsOneWidget);
+
+    await tester.tap(find.text('回收站'));
+    await tester.pumpAndSettle();
+    expect(find.text('回收站（1 条）'), findsOneWidget);
+    expect(find.textContaining('王五'), findsOneWidget);
+    expect(find.textContaining('删除于'), findsOneWidget);
+
+    await tester.tap(find.text('恢复'));
+    await tester.pumpAndSettle();
+
+    expect(find.text('回收站是空的'), findsOneWidget);
+    expect(server.records.length, 1);
+    expect(server.records.single.uid, 'u_trash');
+    // 删除已把版本提到 2，恢复再 +1，避免与旧墓碑版本撞车。
+    expect(server.records.single.version, 3);
+    expect(server.deletedRecords, isEmpty);
+
+    await tester.tap(find.text('关闭'));
+    await tester.pumpAndSettle();
+    expect(find.text('王五'), findsOneWidget);
+  });
 }
