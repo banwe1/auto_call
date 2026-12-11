@@ -16,6 +16,10 @@ class ContactGridFields {
   static const String nextAt = 'nextAt';
   static const String reminder = 'reminder';
   static const String updatedAt = 'updatedAt';
+  static const String records = 'records';
+  static const String records2 = 'records2';
+  static const String phone3 = 'phone3';
+  static const String records3 = 'records3';
 }
 
 /// 联系人 ⇄ trina_grid 行的双向适配与校验。
@@ -30,49 +34,6 @@ class ContactGridAdapter {
   /// 表格列定义（只创建一次，避免重建时丢失排序/筛选状态）。
   static List<TrinaColumn> columns() {
     return <TrinaColumn>[
-      TrinaColumn(
-        title: '姓名',
-        field: ContactGridFields.name,
-        type: TrinaColumnType.text(),
-        width: 160,
-        frozen: TrinaColumnFrozen.start,
-        enableRowChecked: true,
-      ),
-      TrinaColumn(
-        title: '电话1',
-        field: ContactGridFields.phone,
-        type: TrinaColumnType.text(),
-        width: 150,
-        validator: validatePhone,
-      ),
-      TrinaColumn(
-        title: '电话2',
-        field: ContactGridFields.phone2,
-        type: TrinaColumnType.text(),
-        width: 140,
-      ),
-      TrinaColumn(
-        title: '类型',
-        field: ContactGridFields.type,
-        type: TrinaColumnType.select(types),
-        width: 80,
-        textAlign: TrinaColumnTextAlign.center,
-        validator: validateType,
-        filterWidgetDelegate:
-            const TrinaFilterColumnWidgetDelegate.multiSelect(),
-      ),
-      TrinaColumn(
-        title: '标签',
-        field: ContactGridFields.tag,
-        type: TrinaColumnType.text(),
-        width: 100,
-      ),
-      TrinaColumn(
-        title: '备注',
-        field: ContactGridFields.remark,
-        type: TrinaColumnType.text(),
-        width: 220,
-      ),
       TrinaColumn(
         title: '联系时间',
         field: ContactGridFields.contactAt,
@@ -106,6 +67,82 @@ class ContactGridAdapter {
         // 文案是「3天后 / 逾期2天」，按字符串排序没有业务含义。
         enableSorting: false,
         textAlign: TrinaColumnTextAlign.center,
+      ),
+      TrinaColumn(
+        title: '姓名',
+        field: ContactGridFields.name,
+        type: TrinaColumnType.text(),
+        width: 160,
+        enableRowChecked: true,
+      ),
+      TrinaColumn(
+        title: '电话1',
+        field: ContactGridFields.phone,
+        type: TrinaColumnType.text(),
+        width: 150,
+        validator: validatePhone,
+      ),
+      TrinaColumn(
+        title: '电话1跟进记录',
+        field: ContactGridFields.records,
+        type: TrinaColumnType.text(),
+        width: 220,
+        readOnly: true,
+        enableEditingMode: false,
+        // 摘要由弹窗维护，按字符串排序会误导。
+        enableSorting: false,
+      ),
+      TrinaColumn(
+        title: '电话2',
+        field: ContactGridFields.phone2,
+        type: TrinaColumnType.text(),
+        width: 140,
+      ),
+      TrinaColumn(
+        title: '电话2跟进记录',
+        field: ContactGridFields.records2,
+        type: TrinaColumnType.text(),
+        width: 220,
+        readOnly: true,
+        enableEditingMode: false,
+        enableSorting: false,
+      ),
+      TrinaColumn(
+        title: '电话3',
+        field: ContactGridFields.phone3,
+        type: TrinaColumnType.text(),
+        width: 140,
+      ),
+      TrinaColumn(
+        title: '电话3跟进记录',
+        field: ContactGridFields.records3,
+        type: TrinaColumnType.text(),
+        width: 220,
+        readOnly: true,
+        enableEditingMode: false,
+        enableSorting: false,
+      ),
+      TrinaColumn(
+        title: '客户类型',
+        field: ContactGridFields.type,
+        type: TrinaColumnType.select(types),
+        width: 80,
+        textAlign: TrinaColumnTextAlign.center,
+        validator: validateType,
+        filterWidgetDelegate:
+            const TrinaFilterColumnWidgetDelegate.multiSelect(),
+      ),
+      TrinaColumn(
+        title: '标签',
+        field: ContactGridFields.tag,
+        type: TrinaColumnType.text(),
+        width: 100,
+      ),
+      TrinaColumn(
+        title: '备注',
+        field: ContactGridFields.remark,
+        type: TrinaColumnType.text(),
+        width: 220,
       ),
       TrinaColumn(
         title: '更新时间',
@@ -169,7 +206,19 @@ class ContactGridAdapter {
           value: next == null ? '' : reminderText(next),
         ),
         ContactGridFields.updatedAt: TrinaCell(
-          value: formatDateTime(contact.updatedAt),
+          value: formatDate(contact.updatedAt),
+        ),
+        ContactGridFields.records: TrinaCell(
+          value: recordsSummary(contact.note['records']),
+        ),
+        ContactGridFields.records2: TrinaCell(
+          value: recordsSummary(contact.note['records2']),
+        ),
+        ContactGridFields.phone3: TrinaCell(
+          value: '${contact.note['phone3'] ?? ''}',
+        ),
+        ContactGridFields.records3: TrinaCell(
+          value: recordsSummary(contact.note['records3']),
         ),
       },
     );
@@ -185,6 +234,7 @@ class ContactGridAdapter {
     if (phone.isEmpty) return null;
     final String name = cellText(row, ContactGridFields.name).trim();
     final String phone2 = cellText(row, ContactGridFields.phone2).trim();
+    final String phone3 = cellText(row, ContactGridFields.phone3).trim();
     final String type = cellText(
       row,
       ContactGridFields.type,
@@ -207,6 +257,11 @@ class ContactGridAdapter {
       note.remove('contactAt');
     } else {
       note['contactAt'] = contactAt.toIso8601String();
+    }
+    if (phone3.isEmpty) {
+      note.remove('phone3');
+    } else {
+      note['phone3'] = phone3;
     }
 
     return CustomerContact(
@@ -281,6 +336,49 @@ class ContactGridAdapter {
       '${value.year.toString().padLeft(4, '0')}-'
       '${value.month.toString().padLeft(2, '0')}-'
       '${value.day.toString().padLeft(2, '0')}';
+
+  /// 网格里的跟进记录摘要：显示最后一条（追加顺序最新），多条时带条数。
+  static String recordsSummary(Object? raw) {
+    final List<Map<String, dynamic>> items = recordItems(raw);
+    if (items.isEmpty) return '';
+    final String line = formatRecordLine(items.last);
+    if (items.length == 1) return line;
+    return '$line（共${items.length}条）';
+  }
+
+  /// 把 note 里的跟进记录拆成只含 `at` / `text` 的干净列表。
+  ///
+  /// 兼容历史数据：纯字符串按无时间内容处理，避免脏字段透传到 UI。
+  static List<Map<String, dynamic>> recordItems(Object? raw) {
+    if (raw is! List) return const <Map<String, dynamic>>[];
+    final List<Map<String, dynamic>> result = <Map<String, dynamic>>[];
+    for (final Object? item in raw) {
+      if (item is Map) {
+        final String at = '${item['at'] ?? ''}'.trim();
+        final String text = '${item['text'] ?? ''}'.trim();
+        if (at.isEmpty && text.isEmpty) continue;
+        result.add(<String, dynamic>{'at': at, 'text': text});
+      } else {
+        final String text = '$item'.trim();
+        if (text.isNotEmpty) {
+          result.add(<String, dynamic>{'at': '', 'text': text});
+        }
+      }
+    }
+    return result;
+  }
+
+  /// 单条记录 → `yyyy-MM-dd 内容`（[separator] 用于 xlsx 的「：」分隔）。
+  static String formatRecordLine(
+    Map<String, dynamic> item, {
+    String separator = ' ',
+  }) {
+    final DateTime? at = parseDate('${item['at'] ?? ''}');
+    final String text = '${item['text'] ?? ''}'.trim();
+    if (at == null) return text;
+    final String date = formatDate(at);
+    return text.isEmpty ? date : '$date$separator$text';
+  }
 
   static String formatDateTime(DateTime value) {
     final DateTime local = value.toLocal();

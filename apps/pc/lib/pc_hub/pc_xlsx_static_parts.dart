@@ -41,7 +41,7 @@ class PcXlsxStaticParts {
       '''<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
 <styleSheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">
   <numFmts count="1">
-    <numFmt numFmtId="165" formatCode="yyyy/m/d h:mm:ss"/>
+    <numFmt numFmtId="165" formatCode="yyyy/m/d"/>
   </numFmts>
   <fonts count="2">
     <font><sz val="11"/><name val="Calibri"/></font>
@@ -91,4 +91,63 @@ class PcXlsxStaticParts {
   </dxfs>
   <tableStyles count="0" defaultTableStyle="TableStyleMedium2" defaultPivotStyle="PivotStyleLight16"/>
 </styleSheet>''';
+
+  /// 多工作表版 `[Content_Types].xml`：按工作表数量登记 Override。
+  static String contentTypesFor(int sheetCount) {
+    final StringBuffer worksheets = StringBuffer();
+    for (int i = 1; i <= sheetCount; i++) {
+      worksheets.writeln(
+        '  <Override PartName="/xl/worksheets/sheet$i.xml" '
+        'ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml"/>',
+      );
+    }
+    return '''<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types">
+  <Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/>
+  <Default Extension="xml" ContentType="application/xml"/>
+  <Override PartName="/xl/workbook.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet.main+xml"/>
+$worksheets  <Override PartName="/xl/styles.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.styles+xml"/>
+</Types>''';
+  }
+
+  /// 多工作表版 `xl/workbook.xml`；第一个工作表为默认选中。
+  static String workbookFor(List<String> sheetNames) {
+    final List<String> entries = <String>[
+      for (int i = 0; i < sheetNames.length; i++)
+        '    <sheet name="${_escapeXml(sheetNames[i])}" sheetId="${i + 1}" '
+            'r:id="rId${i + 1}"/>',
+    ];
+    return '''<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<workbook xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"
+          xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships">
+  <sheets>
+${entries.join('\n')}
+  </sheets>
+  <calcPr calcId="191029"/>
+</workbook>''';
+  }
+
+  /// 多工作表版 `xl/_rels/workbook.xml.rels`；styles 用最后一个 rId。
+  static String workbookRelsFor(int sheetCount) {
+    final List<String> rels = <String>[
+      for (int i = 1; i <= sheetCount; i++)
+        '  <Relationship Id="rId$i" '
+            'Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet" '
+            'Target="worksheets/sheet$i.xml"/>',
+      '  <Relationship Id="rId${sheetCount + 1}" '
+          'Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/styles" '
+          'Target="styles.xml"/>',
+    ];
+    return '''<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">
+${rels.join('\n')}
+</Relationships>''';
+  }
+
+  /// XML 属性转义（工作表名可能含 `&`、`<`、`"`）。
+  static String _escapeXml(String value) => value
+      .replaceAll('&', '&amp;')
+      .replaceAll('<', '&lt;')
+      .replaceAll('>', '&gt;')
+      .replaceAll('"', '&quot;');
 }

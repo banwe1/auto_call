@@ -54,8 +54,8 @@ class PcHubServer {
         .where((CustomerContact contact) => contact.deleted)
         .toList();
     result.sort(
-      (CustomerContact a, CustomerContact b) => (b.deletedAt ?? b.updatedAt)
-          .compareTo(a.deletedAt ?? a.updatedAt),
+      (CustomerContact a, CustomerContact b) =>
+          (b.deletedAt ?? b.updatedAt).compareTo(a.deletedAt ?? a.updatedAt),
     );
     return result;
   }
@@ -219,12 +219,8 @@ class PcHubServer {
     final List<CustomerContact> incoming = _contactsOf(body['records']);
     final CustomerMergeResult result = _mergeIncoming(incoming);
     await _json(request.response, HttpStatus.ok, <String, dynamic>{
-      'saved': result.toSave
-          .map((CustomerContact contact) => contact.toJson())
-          .toList(growable: false),
-      'toPush': result.toPush
-          .map((CustomerContact contact) => contact.toJson())
-          .toList(growable: false),
+      'saved': _toWireList(result.toSave),
+      'toPush': _toWireList(result.toPush),
       'remoteNewer': result.remoteNewer,
       'localNewer': result.localNewer,
     });
@@ -236,15 +232,13 @@ class PcHubServer {
       remote: incoming,
     );
     for (final CustomerContact contact in result.toSave) {
-      _store[contact.uid] = contact;
+      _store[contact.uid] = _withPcExtras(contact);
     }
     if (result.toSave.isNotEmpty) {
       unawaited(_persist());
       _broadcast(<String, dynamic>{
         'type': 'changes',
-        'records': result.toSave
-            .map((CustomerContact contact) => contact.toJson())
-            .toList(growable: false),
+        'records': _toWireList(result.toSave),
       });
     }
     return result;
@@ -265,9 +259,7 @@ class PcHubServer {
     }
     _broadcast(<String, dynamic>{
       'type': 'changes',
-      'records': list
-          .map((CustomerContact contact) => contact.toJson())
-          .toList(growable: false),
+      'records': _toWireList(list),
     });
     await _persist();
   }
@@ -294,7 +286,7 @@ class PcHubServer {
     _store[uid] = tombstone;
     _broadcast(<String, dynamic>{
       'type': 'changes',
-      'records': <Map<String, dynamic>>[tombstone.toJson()],
+      'records': _toWireList(<CustomerContact>[tombstone]),
     });
     await _persist();
   }
@@ -321,7 +313,7 @@ class PcHubServer {
     _store[uid] = restored;
     _broadcast(<String, dynamic>{
       'type': 'changes',
-      'records': <Map<String, dynamic>>[restored.toJson()],
+      'records': _toWireList(<CustomerContact>[restored]),
     });
     await _persist();
   }
@@ -361,9 +353,7 @@ class PcHubServer {
         jsonEncode(<String, dynamic>{
           'type': 'push_ack',
           'saved': result.toSave.length,
-          'toPush': result.toPush
-              .map((CustomerContact contact) => contact.toJson())
-              .toList(growable: false),
+          'toPush': _toWireList(result.toPush),
         }),
       );
     }
@@ -398,6 +388,52 @@ class PcHubServer {
     return decoded.map(
       (dynamic key, dynamic value) =>
           MapEntry<String, dynamic>(key.toString(), value),
+    );
+  }
+
+  /// 面向手机端的记录列表：剔除 PC 专属字段后序列化。
+  List<Map<String, dynamic>> _toWireList(Iterable<CustomerContact> contacts) =>
+      contacts.map(_toWire).toList(growable: false);
+
+  /// 单条记录序列化：去掉 note 里 PC 专属的 phone3 / records3，手机端不感知。
+  Map<String, dynamic> _toWire(CustomerContact contact) {
+    final Map<String, dynamic> json = contact.toJson();
+    final Object? rawNote = json['note'];
+    if (rawNote is Map) {
+      final Map<String, dynamic> note = Map<String, dynamic>.from(rawNote);
+      note.remove('phone3');
+      note.remove('records3');
+      json['note'] = note;
+    }
+    return json;
+  }
+
+  /// 手机推送的 note 不含 PC 专属字段；写入前把本地已有的补回，避免被清空。
+  CustomerContact _withPcExtras(CustomerContact incoming) {
+    final CustomerContact? local = _store[incoming.uid];
+    if (local == null) return incoming;
+    final Map<String, dynamic> note = Map<String, dynamic>.from(incoming.note);
+    bool changed = false;
+    for (final String key in <String>['phone3', 'records3']) {
+      if (note.containsKey(key)) continue;
+      final Object? value = local.note[key];
+      if (value == null) continue;
+      note[key] = value;
+      changed = true;
+    }
+    if (!changed) return incoming;
+    return CustomerContact(
+      uid: incoming.uid,
+      name: incoming.name,
+      phone: incoming.phone,
+      phone2: incoming.phone2,
+      tag: incoming.tag,
+      rating: incoming.rating,
+      createdAt: incoming.createdAt,
+      note: note,
+      version: incoming.version,
+      updatedAt: incoming.updatedAt,
+      deletedAt: incoming.deletedAt,
     );
   }
 
@@ -469,9 +505,7 @@ class PcHubServer {
     await _json(request.response, HttpStatus.ok, <String, dynamic>{
       'protocol': SyncProtocol.version,
       'serverTime': DateTime.now().toUtc().toIso8601String(),
-      'records': records
-          .map((CustomerContact contact) => contact.toJson())
-          .toList(growable: false),
+      'records': _toWireList(records),
     });
   }
 }

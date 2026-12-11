@@ -34,6 +34,20 @@ CustomerContact _contact() {
   );
 }
 
+CustomerContact _tagged(String uid, String tag) {
+  return CustomerContact(
+    uid: uid,
+    name: '客户$uid',
+    phone: '1380000000$uid',
+    tag: tag,
+    rating: 1,
+    createdAt: DateTime.utc(2026, 12, 1, 9),
+    note: <String, dynamic>{'uid': uid, 'type': 'A'},
+    version: 1,
+    updatedAt: DateTime.utc(2026, 12, 9, 10),
+  );
+}
+
 void main() {
   test('固定模板生成可解码的 xlsx，包含公式与隐藏预留列', () {
     final Uint8List bytes = PcXlsxFixedTemplate.build(
@@ -54,7 +68,8 @@ void main() {
     expect(xml, contains('sqref="D2:D2"'));
 
     final Excel excel = Excel.decodeBytes(bytes);
-    final Sheet sheet = excel['客户'];
+    // 导出按标签分工作表（本例 tag=微信，没有「客户」表）。
+    final Sheet sheet = excel['微信'];
     expect(
       sheet.cell(CellIndex.indexByString('E2')).value?.toString(),
       '金地801张三88',
@@ -89,5 +104,40 @@ void main() {
     expect((records.single as Map<String, dynamic>)['text'], '电话1记录');
     final List<dynamic> records2 = item.note['records2'] as List<dynamic>;
     expect((records2.single as Map<String, dynamic>)['text'], '电话2记录');
+  });
+
+  test('按标签分工作表导出，「客户」排第一，多表可合并解析', () {
+    final Uint8List bytes = PcXlsxFixedTemplate.build(
+      contacts: <CustomerContact>[
+        _contact(),
+        _tagged('2', '客户'),
+        _tagged('3', 'VIP'),
+      ],
+      now: DateTime(2026, 12, 9),
+    );
+
+    final Excel excel = Excel.decodeBytes(bytes);
+    expect(excel.tables.keys.toList(), <String>['客户', 'VIP', '微信']);
+
+    final List<CustomerContact> parsed = PcXlsxFixedTemplate.parse(bytes);
+    expect(parsed.length, 3);
+    final Set<String> tags = parsed
+        .map((CustomerContact contact) => contact.tag)
+        .toSet();
+    expect(tags, <String>{'客户', 'VIP', '微信'});
+  });
+
+  test('跟进记录导出为 yyyy/MM/dd：内容，不再带时分秒', () {
+    final Uint8List bytes = PcXlsxFixedTemplate.build(
+      contacts: <CustomerContact>[_contact()],
+      now: DateTime(2026, 12, 9),
+    );
+    final Archive archive = ZipDecoder().decodeBytes(bytes);
+    final ArchiveFile sheetFile = archive.files.firstWhere(
+      (ArchiveFile file) => file.name == 'xl/worksheets/sheet1.xml',
+    );
+    final String xml = utf8.decode(sheetFile.content as List<int>);
+    expect(xml, contains('2026/12/08：电话1记录'));
+    expect(xml, contains('2026/12/08：电话2记录'));
   });
 }

@@ -7,35 +7,61 @@ import 'package:excel/excel.dart';
 class PcXlsxParser {
   PcXlsxParser._();
 
-  static List<CustomerContact> parse(
-    Uint8List bytes, {
-    String sheetName = '客户',
-  }) {
+  /// 解析固定模板；不给 [sheetName] 时合并工作簿内所有工作表。
+  ///
+  /// 手机端按标签分表导出（一个工作表 = 一个标签），这里逐表解析，
+  /// 无「标签」列时用工作表名推断标签，保证与 PC 端标签一致。
+  static List<CustomerContact> parse(Uint8List bytes, {String? sheetName}) {
     final Excel excel;
     try {
       excel = Excel.decodeBytes(bytes);
     } catch (_) {
       throw const FormatException('不是有效的 xlsx 文件');
     }
-    final Sheet? sheet =
-        excel.tables[sheetName] ??
-        (excel.tables.isEmpty ? null : excel.tables.values.first);
-    if (sheet == null) return <CustomerContact>[];
+    if (excel.tables.isEmpty) return <CustomerContact>[];
+    final Map<String, Sheet> tables = excel.tables;
+    final Iterable<MapEntry<String, Sheet>> entries =
+        sheetName != null && tables.containsKey(sheetName)
+        ? <MapEntry<String, Sheet>>[
+            MapEntry<String, Sheet>(sheetName, tables[sheetName]!),
+          ]
+        : tables.entries;
+    final List<CustomerContact> result = <CustomerContact>[];
+    for (final MapEntry<String, Sheet> entry in entries) {
+      result.addAll(_parseSheet(entry.value, entry.key));
+    }
+    return result;
+  }
 
+  static List<CustomerContact> _parseSheet(Sheet sheet, String name) {
     final List<List<Data?>> rows = sheet.rows;
     if (rows.isEmpty) return <CustomerContact>[];
     final int headerIndex = _findHeader(rows);
     if (headerIndex < 0) return <CustomerContact>[];
-
     final Map<String, int> columns = _headerMap(rows[headerIndex]);
+    final bool hasTagColumn = columns.containsKey('tag');
+    final String inferred = _sheetName(name);
     final List<CustomerContact> result = <CustomerContact>[];
     for (int r = headerIndex + 1; r < rows.length; r++) {
       final List<Data?> row = rows[r];
       if (_rowEmpty(row)) continue;
       final CustomerContact? contact = _parseRow(row, columns);
-      if (contact != null) result.add(contact);
+      if (contact == null) continue;
+      if (!hasTagColumn && contact.tag.trim().isEmpty) {
+        result.add(contact.copyWith(tag: inferred));
+        continue;
+      }
+      result.add(contact);
     }
     return result;
+  }
+
+  /// Excel 工作表名：去掉非法字符，最长 31 字符；空标签回退「客户」。
+  static String _sheetName(String raw) {
+    String name = raw.trim().replaceAll(RegExp(r'[:\\/?*\[\]]'), ' ').trim();
+    if (name.isEmpty) name = '客户';
+    if (name.length > 31) name = name.substring(0, 31);
+    return name;
   }
 
   static int _findHeader(List<List<Data?>> rows) {
@@ -101,6 +127,11 @@ class PcXlsxParser {
       case '电话2跟进记录':
       case '电话2记录':
         return 'records2';
+      case '电话3':
+        return 'phone3';
+      case '电话3跟进记录':
+      case '电话3记录':
+        return 'records3';
       case '客户类型':
       case '类型':
         return 'type';
@@ -147,6 +178,10 @@ class PcXlsxParser {
     final List<Map<String, dynamic>> records2 = _parseRecords(
       _cellText(cell('records2')),
     );
+    final List<Map<String, dynamic>> records3 = _parseRecords(
+      _cellText(cell('records3')),
+    );
+    final String phone3 = _cellText(cell('phone3')).trim();
 
     final Map<String, dynamic> note = <String, dynamic>{
       'uid': uid,
@@ -156,6 +191,8 @@ class PcXlsxParser {
       if (remark.isNotEmpty) 'remark': remark,
       if (records.isNotEmpty) 'records': records,
       if (records2.isNotEmpty) 'records2': records2,
+      if (records3.isNotEmpty) 'records3': records3,
+      if (phone3.isNotEmpty) 'phone3': phone3,
       if (deletedAt != null) 'deletedAt': deletedAt.toIso8601String(),
     };
 
@@ -241,8 +278,9 @@ class PcXlsxParser {
 
   static List<Map<String, dynamic>> _parseRecords(String input) {
     final List<Map<String, dynamic>> result = <Map<String, dynamic>>[];
+    // 兼容导出格式 `yyyy/M/d：内容` 与旧格式 `yyyy/M/d H:mm:ss：内容`。
     final RegExp pattern = RegExp(
-      r'^(\d{4})/(\d{1,2})/(\d{1,2})\s+(\d{1,2}):(\d{1,2}):(\d{1,2})[：:]\s*(.*)$',
+      r'^(\d{4})/(\d{1,2})/(\d{1,2})(?:\s+(\d{1,2}):(\d{1,2})(?::(\d{1,2}))?)?[：:]\s*(.*)$',
     );
     for (final String line in input.split(RegExp(r'\r\n|\r|\n'))) {
       final String text = line.trim();
@@ -256,9 +294,9 @@ class PcXlsxParser {
         int.parse(match.group(1)!),
         int.parse(match.group(2)!),
         int.parse(match.group(3)!),
-        int.parse(match.group(4)!),
-        int.parse(match.group(5)!),
-        int.parse(match.group(6)!),
+        int.tryParse(match.group(4) ?? '') ?? 0,
+        int.tryParse(match.group(5) ?? '') ?? 0,
+        int.tryParse(match.group(6) ?? '') ?? 0,
       );
       final String content = match.group(7)!.trim();
       if (content.isNotEmpty) {

@@ -42,9 +42,9 @@ class ContactDedupe {
       );
     }
     groups.sort(
-      (DedupeGroup a, DedupeGroup b) => TsvPaste.phoneKey(
-        a.primary.phone,
-      ).compareTo(TsvPaste.phoneKey(b.primary.phone)),
+      (DedupeGroup a, DedupeGroup b) =>
+          TsvPaste.phoneKey(a.primary.phone)
+              .compareTo(TsvPaste.phoneKey(b.primary.phone)),
     );
     return groups;
   }
@@ -100,7 +100,9 @@ class ContactDedupe {
     String type = '${note['type'] ?? ''}'.trim();
     String remark = '${note['remark'] ?? ''}'.trim();
     int interval = _asInt(note['intervalDays']);
-    DateTime? contactAt = DateTime.tryParse('${note['contactAt'] ?? ''}'.trim());
+    DateTime? contactAt = DateTime.tryParse(
+      '${note['contactAt'] ?? ''}'.trim(),
+    );
     for (final CustomerContact other in all.skip(1)) {
       if (type.isEmpty) type = '${other.note['type'] ?? ''}'.trim();
       if (remark.isEmpty) remark = '${other.note['remark'] ?? ''}'.trim();
@@ -109,7 +111,8 @@ class ContactDedupe {
       final DateTime? otherAt = DateTime.tryParse(
         '${other.note['contactAt'] ?? ''}'.trim(),
       );
-      if (otherAt != null && (contactAt == null || otherAt.isAfter(contactAt))) {
+      if (otherAt != null &&
+          (contactAt == null || otherAt.isAfter(contactAt))) {
         contactAt = otherAt;
       }
     }
@@ -139,6 +142,32 @@ class ContactDedupe {
       note.remove('records2');
     } else {
       note['records2'] = records2;
+    }
+
+    // 电话3 与电话3记录是 PC 仅有的字段（手机端不使用），合并时保留并去重。
+    final List<dynamic> records3 = _unionLists(
+      all.map((CustomerContact contact) => contact.note['records3']),
+    );
+    if (records3.isEmpty) {
+      note.remove('records3');
+    } else {
+      note['records3'] = records3;
+    }
+
+    String phone3 = '${note['phone3'] ?? ''}'.trim();
+    if (phone3.isEmpty) {
+      for (final CustomerContact other in all) {
+        final String candidate = '${other.note['phone3'] ?? ''}'.trim();
+        if (candidate.isNotEmpty) {
+          phone3 = candidate;
+          break;
+        }
+      }
+    }
+    if (phone3.isEmpty) {
+      note.remove('phone3');
+    } else {
+      note['phone3'] = phone3;
     }
 
     int maxVersion = primary.version;
@@ -178,10 +207,7 @@ class ContactDedupe {
   }
 
   /// 被合并掉的记录：软删除（版本 +1、写 deletedAt），保证同步能传播删除。
-  static List<CustomerContact> tombstones(
-    DedupeGroup group, {
-    DateTime? now,
-  }) {
+  static List<CustomerContact> tombstones(DedupeGroup group, {DateTime? now}) {
     final DateTime at = now ?? DateTime.now();
     return group.duplicates
         .map(

@@ -202,4 +202,92 @@ void main() {
     expect(server.records.single.deletedAt, isNull);
     expect(server.recordCount, 1);
   });
+
+  test('GET /changes 不下发 PC 专属 phone3 / records3', () async {
+    final PcHubServer server = PcHubServer(
+      port: 0,
+      token: _testToken,
+      pairingCode: '1234',
+    );
+    await server.start();
+    addTearDown(() async => server.stop());
+    final HttpClient client = HttpClient();
+    addTearDown(client.close);
+    final String base = 'http://127.0.0.1:${server.port}';
+
+    await server.upsertMany(<CustomerContact>[
+      _contact(uid: 'u_pc').copyWith(
+        note: <String, dynamic>{
+          'uid': 'u_pc',
+          'phone3': '13700000000',
+          'records3': <Map<String, dynamic>>[
+            <String, dynamic>{'at': '2026-12-08T10:00:00.000', 'text': 'PC 专属'},
+          ],
+        },
+      ),
+    ]);
+    expect(server.recordOf('u_pc')!.note['phone3'], '13700000000');
+
+    final (int status, String body) = await _send(
+      client,
+      'GET',
+      '$base${SyncProtocol.changesPath}',
+      token: _testToken,
+    );
+    expect(status, HttpStatus.ok);
+    expect(body.contains('phone3'), isFalse);
+    expect(body.contains('records3'), isFalse);
+  });
+
+  test('手机推送同 uid 不清空 PC 专属 phone3 / records3', () async {
+    final PcHubServer server = PcHubServer(
+      port: 0,
+      token: _testToken,
+      pairingCode: '1234',
+    );
+    await server.start();
+    addTearDown(() async => server.stop());
+    final HttpClient client = HttpClient();
+    addTearDown(client.close);
+    final String base = 'http://127.0.0.1:${server.port}';
+
+    await server.upsertMany(<CustomerContact>[
+      _contact(uid: 'u_pc').copyWith(
+        note: <String, dynamic>{
+          'uid': 'u_pc',
+          'phone3': '13700000000',
+          'records3': <Map<String, dynamic>>[
+            <String, dynamic>{'at': '2026-12-08T10:00:00.000', 'text': 'PC 专属'},
+          ],
+        },
+      ),
+    ]);
+
+    final CustomerContact fromPhone = CustomerContact(
+      uid: 'u_pc',
+      name: '张三',
+      phone: '13800138000',
+      tag: '客户',
+      rating: 1,
+      createdAt: DateTime.utc(2026, 12, 1, 9),
+      note: <String, dynamic>{'uid': 'u_pc'},
+      version: 5,
+      updatedAt: DateTime.utc(2026, 12, 10, 10),
+    );
+    final (int status, String _) = await _send(
+      client,
+      'POST',
+      '$base${SyncProtocol.pushPath}',
+      token: _testToken,
+      body: <String, dynamic>{
+        'records': <Map<String, dynamic>>[fromPhone.toJson()],
+      },
+    );
+    expect(status, HttpStatus.ok);
+
+    final CustomerContact stored = server.recordOf('u_pc')!;
+    expect(stored.version, 5);
+    expect(stored.note['phone3'], '13700000000');
+    expect(stored.note['records3'], isNotNull);
+  });
 }

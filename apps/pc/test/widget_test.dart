@@ -4,26 +4,55 @@ import 'package:auto_call_contract/auto_call_contract.dart';
 import 'package:auto_call_pc/main.dart';
 import 'package:auto_call_pc/pc_hub/pc_hub_server.dart';
 import 'package:auto_call_pc/pc_hub/pc_hub_storage.dart';
+import 'package:auto_call_pc/pc_hub/pc_xlsx_file_gateway.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
-import 'package:trina_grid/trina_grid.dart'
-    show TrinaGrid, TrinaGridState;
+import 'package:trina_grid/trina_grid.dart' show TrinaGrid, TrinaGridState;
 
 /// 每个用例独立的 UI 状态文件，避免读写真实 Documents 目录。
 Directory makeTempDir(String prefix) {
   final Directory dir = Directory.systemTemp.createTempSync(prefix);
-  addTearDown(() => dir.deleteSync(recursive: true));
+  addTearDown(() {
+    try {
+      dir.deleteSync(recursive: true);
+    } on FileSystemException {
+      // Windows 上句柄释放可能滞后；临时目录残留不影响断言结果。
+    }
+  });
   return dir;
 }
 
-Widget buildHome(PcHubServer server, Directory dir) {
+Widget buildHome(
+  PcHubServer server,
+  Directory dir, {
+  PcXlsxFileGateway? fileGateway,
+}) {
   return MaterialApp(
     home: PcHubHomePage(
       server: server,
       autoStart: false,
+      fileGateway: fileGateway,
       uiStateFile: File('${dir.path}/ui_state.json'),
     ),
   );
+}
+
+/// 不弹系统对话框的测试替身：记录是否被调用，并模拟用户取消（返回 null）。
+class _FakeXlsxGateway implements PcXlsxFileGateway {
+  bool openCalled = false;
+  bool saveCalled = false;
+
+  @override
+  Future<String?> pickOpenXlsxPath() async {
+    openCalled = true;
+    return null;
+  }
+
+  @override
+  Future<String?> pickSaveXlsxPath(String suggestedName) async {
+    saveCalled = true;
+    return null;
+  }
 }
 
 void main() {
@@ -38,9 +67,19 @@ void main() {
     await tester.pumpAndSettle();
 
     expect(find.text('Auto Call PC Hub'), findsOneWidget);
-    expect(find.textContaining('配对码'), findsOneWidget);
     expect(find.text('新增'), findsWidgets);
     expect(find.textContaining('暂无客户'), findsOneWidget);
+
+    // Hub 状态（配对码等）已移到设置页。
+    await tester.tap(find.byIcon(Icons.settings));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 400));
+    expect(find.text('Hub 设置'), findsOneWidget);
+    expect(find.textContaining('配对码：'), findsOneWidget);
+
+    // 返回主页，停止设置页的定时刷新。
+    await tester.pageBack();
+    await tester.pumpAndSettle();
   });
 
   testWidgets('帮助按钮打开快捷键说明', (WidgetTester tester) async {
@@ -421,5 +460,55 @@ void main() {
     // 1 -> 删除 2 -> 撤销恢复 3。
     expect(server.records.single.version, 3);
     expect(find.text('赵六'), findsOneWidget);
+  });
+
+  testWidgets('导出 Excel 通过文件对话框网关（取消则不写盘）', (WidgetTester tester) async {
+    final Directory dir = makeTempDir('pc_hub_export');
+    final PcHubServer server = PcHubServer(
+      port: 0,
+      storage: InMemoryPcHubStorage(),
+    );
+    addTearDown(server.stop);
+    await server.upsertMany(<CustomerContact>[
+      CustomerContact(
+        uid: 'u_export',
+        name: '张三',
+        phone: '13800000001',
+        tag: '客户',
+        rating: 1,
+        createdAt: DateTime(2026, 1, 1),
+        note: <String, dynamic>{'uid': 'u_export', 'type': 'A'},
+        version: 1,
+        updatedAt: DateTime(2026, 1, 2),
+      ),
+    ]);
+    final _FakeXlsxGateway gateway = _FakeXlsxGateway();
+
+    await tester.pumpWidget(buildHome(server, dir, fileGateway: gateway));
+    await tester.pumpAndSettle();
+
+    await tester.tap(find.text('导出 Excel'));
+    await tester.pumpAndSettle();
+
+    expect(gateway.saveCalled, isTrue);
+  });
+
+  testWidgets('导入 Excel 通过文件对话框网关（取消则不落库）', (WidgetTester tester) async {
+    final Directory dir = makeTempDir('pc_hub_import');
+    final PcHubServer server = PcHubServer(
+      port: 0,
+      storage: InMemoryPcHubStorage(),
+    );
+    addTearDown(server.stop);
+    final _FakeXlsxGateway gateway = _FakeXlsxGateway();
+
+    await tester.pumpWidget(buildHome(server, dir, fileGateway: gateway));
+    await tester.pumpAndSettle();
+
+    await tester.tap(find.text('导入 Excel'));
+    await tester.pumpAndSettle();
+
+    expect(gateway.openCalled, isTrue);
+    expect(server.records, isEmpty);
   });
 }

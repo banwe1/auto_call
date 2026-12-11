@@ -39,6 +39,8 @@ dependencies:
   bonsoir: ^7.1.6
   # PC 端凭据（token / 配对码）持久化：Windows 走 DPAPI，不明文落盘
   flutter_secure_storage: ^11.2.0
+  # 导入/导出改为系统文件对话框（打开 / 另存为），不再写死路径
+  file_selector: ^1.1.0
 
   # The following adds the Cupertino Icons font to your application.
   # Use with the CupertinoIcons class for iOS style icons.

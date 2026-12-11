@@ -159,4 +159,50 @@ void main() {
       <String>['overdue', 'soon', 'later', 'nodate'],
     );
   });
+
+  test('formatDate 只输出日期，recordsSummary 显示最新一条', () {
+    expect(
+      ContactGridAdapter.formatDate(DateTime(2026, 12, 8, 10, 30)),
+      '2026-12-08',
+    );
+    final Object raw = <Map<String, dynamic>>[
+      <String, dynamic>{'at': '2026-12-01T08:00:00.000', 'text': '首次联系'},
+      <String, dynamic>{'at': '2026-12-08T10:00:00.000', 'text': '二次联系'},
+    ];
+    expect(ContactGridAdapter.recordsSummary(raw), '2026-12-08 二次联系（共2条）');
+  });
+
+  test('recordItems 兼容纯字符串记录并丢弃空项', () {
+    final List<Map<String, dynamic>> items = ContactGridAdapter.recordItems(
+      <dynamic>['跟进一', '  ', '跟进二'],
+    );
+    expect(items.length, 2);
+    expect(items.first['text'], '跟进一');
+    expect(items.last['text'], '跟进二');
+  });
+
+  test('电话3 与跟进记录3 在行与联系人之间可往返', () {
+    final CustomerContact base = sample().copyWith(
+      note: <String, dynamic>{
+        'uid': 'uid-1',
+        'type': 'B',
+        'phone3': '13700000000',
+        'records3': <Map<String, dynamic>>[
+          <String, dynamic>{'at': '2026-12-08T10:00:00.000', 'text': '电话3联系'},
+        ],
+      },
+    );
+    final TrinaRow row = ContactGridAdapter.toRow(base);
+    expect(row.cells[ContactGridFields.phone3]!.value, '13700000000');
+    expect(row.cells[ContactGridFields.records3]!.value, '2026-12-08 电话3联系');
+
+    final CustomerContact? back = ContactGridAdapter.contactFromRow(
+      row: row,
+      base: base,
+      now: createdAt,
+    );
+    expect(back, isNotNull);
+    expect(back!.note['phone3'], '13700000000');
+    expect(back.note['records3'], isNotNull);
+  });
 }

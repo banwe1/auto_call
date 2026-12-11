@@ -36,6 +36,7 @@ class PcXlsxSheet {
   static String build({
     required List<CustomerContact> contacts,
     DateTime? now,
+    bool selected = true,
   }) {
     final DateTime today = now ?? DateTime.now();
     final List<String> rows = <String>[_headerRow()];
@@ -48,7 +49,7 @@ class PcXlsxSheet {
 <worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">
   <dimension ref="A1:AF$lastRow"/>
   <sheetViews>
-    <sheetView tabSelected="1" workbookViewId="0">
+    <sheetView tabSelected="${selected ? 1 : 0}" workbookViewId="0">
       <pane ySplit="1" topLeftCell="A2" activePane="bottomLeft" state="frozen"/>
       <selection pane="bottomLeft" activeCell="A2" sqref="A2"/>
     </sheetView>
@@ -100,6 +101,7 @@ class PcXlsxSheet {
     final String remark = '${note['remark'] ?? ''}';
     final String records1 = _recordsText(note['records']);
     final String records2 = _recordsText(note['records2']);
+    final String records3 = _recordsText(note['records3']);
     final double nextSerial = _excelSerial(contactAt) + interval;
     final DateTime nextDate = DateTime(
       contactAt.year,
@@ -124,8 +126,8 @@ class PcXlsxSheet {
       _textCell('G$row', records1, 4),
       _textCell('H$row', contact.phone2 ?? '', 5),
       _textCell('I$row', records2, 4),
-      _textCell('J$row', '', 5),
-      _textCell('K$row', '', 4),
+      _textCell('J$row', '${note['phone3'] ?? ''}', 5),
+      _textCell('K$row', records3, 4),
       _textCell('L$row', '', 4),
       _textCell('M$row', type, 4),
       _textCell('N$row', contact.tag, 4),
@@ -185,8 +187,7 @@ class PcXlsxSheet {
 
   static String _formatDate(DateTime value) {
     String two(int v) => v.toString().padLeft(2, '0');
-    return '${value.year}/${two(value.month)}/${two(value.day)} '
-        '${two(value.hour)}:${two(value.minute)}:${two(value.second)}';
+    return '${value.year}/${two(value.month)}/${two(value.day)}';
   }
 
   static DateTime? _parseDate(dynamic value) {

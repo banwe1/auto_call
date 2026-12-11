@@ -9,8 +9,10 @@ import 'package:auto_call_pc/pc_hub/contact_grid_adapter.dart';
 import 'package:auto_call_pc/pc_hub/pc_hub_credentials.dart';
 import 'package:auto_call_pc/pc_hub/pc_hub_mdns.dart';
 import 'package:auto_call_pc/pc_hub/pc_hub_server.dart';
+import 'package:auto_call_pc/pc_hub/pc_hub_settings_page.dart';
 import 'package:auto_call_pc/pc_hub/pc_hub_storage.dart';
 import 'package:auto_call_pc/pc_hub/pc_hub_ui_state.dart';
+import 'package:auto_call_pc/pc_hub/pc_xlsx_file_gateway.dart';
 import 'package:auto_call_pc/pc_hub/pc_xlsx_fixed_template.dart';
 import 'package:auto_call_pc/pc_hub/pc_xlsx_parser.dart';
 import 'package:auto_call_pc/pc_hub/tsv_paste.dart';
@@ -61,7 +63,7 @@ class PcHubHomePage extends StatefulWidget {
     this.server,
     this.credentials,
     this.storeFile,
-    this.exportFile,
+    this.fileGateway,
     this.uiStateFile,
     this.autoStart = true,
   });
@@ -75,8 +77,8 @@ class PcHubHomePage extends StatefulWidget {
   /// 持久化文件路径（默认 `Documents/auto_call/pc_hub_store.json`）。
   final File? storeFile;
 
-  /// 固定模板导入导出路径（默认 `Documents/auto_call/客户固定模板.xlsx`）。
-  final File? exportFile;
+  /// 文件选择器（测试可注入 fake）；为空时用系统对话框。
+  final PcXlsxFileGateway? fileGateway;
 
   /// 表格外观状态文件（默认 `Documents/auto_call/pc_hub_ui_state.json`）。
   final File? uiStateFile;
@@ -90,7 +92,6 @@ class PcHubHomePage extends StatefulWidget {
 
 class _PcHubHomePageState extends State<PcHubHomePage> {
   late final PcHubServer _server;
-  late final File _exportFile;
 
   bool _starting = true;
   String? _error;
@@ -130,7 +131,6 @@ class _PcHubHomePageState extends State<PcHubHomePage> {
     final String base = _defaultBaseDir();
     final File store =
         widget.storeFile ?? File(_join(base, 'pc_hub_store.json'));
-    _exportFile = widget.exportFile ?? File(_join(base, '客户固定模板.xlsx'));
     _server =
         widget.server ??
         PcHubServer(
@@ -224,27 +224,19 @@ class _PcHubHomePageState extends State<PcHubHomePage> {
     return result;
   }
 
-  String _statusText() {
-    if (_error != null) return '启动失败';
-    if (_starting) return '启动中…';
-    return _server.running ? '运行中' : '未运行';
-  }
-
-  Color _statusColor() {
-    if (_error != null) return Colors.red;
-    if (_starting) return Colors.orange;
-    return _server.running ? Colors.green : Colors.grey;
-  }
-
-  String _mdnsStatusText() {
-    final PcHubMdnsBroadcaster? mdns = _mdns;
-    if (mdns == null) return '未广播';
-    return mdns.running ? '已广播 ${SyncProtocol.serviceType}' : '广播失败';
-  }
-
-  String _maskToken(String token) {
-    if (token.length <= 8) return '••••';
-    return '${token.substring(0, 4)}…${token.substring(token.length - 4)}';
+  /// 打开 Hub 设置页（端口 / 配对码 / mDNS / 持久化状态）。
+  Future<void> _openSettings() async {
+    await Navigator.of(context).push<void>(
+      MaterialPageRoute<void>(
+        builder: (BuildContext ctx) => PcHubSettingsPage(
+          server: _server,
+          mdns: _mdns,
+          starting: _starting,
+          startError: _error,
+        ),
+      ),
+    );
+    if (mounted) setState(() {});
   }
 
   void _toast(String message) {
@@ -674,17 +666,18 @@ class _PcHubHomePageState extends State<PcHubHomePage> {
     if (mounted) setState(() {});
   }
 
+  /// 用系统「打开文件」对话框选 xlsx，解析后走合并引擎落库。
   Future<void> _importTemplate() async {
+    final PcXlsxFileGateway gateway =
+        widget.fileGateway ?? const FileSelectorPcXlsxFileGateway();
     try {
-      if (!await _exportFile.exists()) {
-        _toast('未找到固定模板：${_exportFile.path}\n请先“导出模板”，或用 Excel 放到该路径后再导入。');
-        return;
-      }
+      final String? path = await gateway.pickOpenXlsxPath();
+      if (path == null) return; // 用户取消
       await _flushPendingEdits();
-      final Uint8List bytes = await _exportFile.readAsBytes();
+      final Uint8List bytes = await File(path).readAsBytes();
       final List<CustomerContact> contacts = PcXlsxParser.parse(bytes);
       if (contacts.isEmpty) {
-        _toast('未从模板解析到联系人');
+        _toast('未从所选文件解析到联系人');
         return;
       }
       final CustomerMergeResult result = await _server.importContacts(contacts);
@@ -697,19 +690,33 @@ class _PcHubHomePageState extends State<PcHubHomePage> {
     }
   }
 
+  /// 用系统「另存为」对话框选路径；默认文件名带日期，用户可改。
   Future<void> _exportTemplate() async {
+    final PcXlsxFileGateway gateway =
+        widget.fileGateway ?? const FileSelectorPcXlsxFileGateway();
     try {
       final List<CustomerContact> records = _server.records;
       final Uint8List bytes = PcXlsxFixedTemplate.build(
         contacts: records,
         now: DateTime.now(),
       );
-      await _exportFile.parent.create(recursive: true);
-      await _exportFile.writeAsBytes(bytes);
-      _toast('已导出 ${records.length} 条到：${_exportFile.path}');
+      final String? path = await gateway.pickSaveXlsxPath(
+        _suggestedExportName(DateTime.now()),
+      );
+      if (path == null) return; // 用户取消
+      final File target = File(path);
+      await target.parent.create(recursive: true);
+      await target.writeAsBytes(bytes);
+      _toast('已导出 ${records.length} 条到：${target.path}');
     } catch (error) {
       _toast('导出失败：$error');
     }
+  }
+
+  /// 默认文件名：客户_20261211.xlsx（可在另存为对话框里改）。
+  static String _suggestedExportName(DateTime at) {
+    String two(int n) => n.toString().padLeft(2, '0');
+    return '客户_${at.year}${two(at.month)}${two(at.day)}.xlsx';
   }
 
   /// 快捷键与操作说明对话框。
@@ -770,6 +777,11 @@ class _PcHubHomePageState extends State<PcHubHomePage> {
         title: const Text('Auto Call PC Hub'),
         actions: <Widget>[
           IconButton(
+            tooltip: 'Hub 设置',
+            icon: const Icon(Icons.settings),
+            onPressed: _openSettings,
+          ),
+          IconButton(
             tooltip: '快捷键与操作说明',
             icon: const Icon(Icons.help_outline),
             onPressed: _showShortcutsHelp,
@@ -786,8 +798,6 @@ class _PcHubHomePageState extends State<PcHubHomePage> {
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: <Widget>[
-            _buildStatusCard(context),
-            const SizedBox(height: 12),
             _buildToolbar(context),
             const SizedBox(height: 12),
             Expanded(
@@ -805,74 +815,6 @@ class _PcHubHomePageState extends State<PcHubHomePage> {
                           _openEditor(existing: contact),
                     ),
             ),
-          ],
-        ),
-      ),
-    );
-  }
-
-  Widget _buildStatusCard(BuildContext context) {
-    final String? persistError = _server.persistenceError;
-    return Card(
-      child: Padding(
-        padding: const EdgeInsets.all(16),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: <Widget>[
-            Row(
-              children: <Widget>[
-                Icon(Icons.circle, size: 12, color: _statusColor()),
-                const SizedBox(width: 8),
-                Text(
-                  'Hub 状态：${_statusText()}',
-                  style: Theme.of(context).textTheme.titleMedium,
-                ),
-              ],
-            ),
-            const SizedBox(height: 8),
-            Wrap(
-              spacing: 24,
-              runSpacing: 8,
-              children: <Widget>[
-                Text(
-                  '端口：${_server.running ? _server.port : SyncProtocol.defaultPort}',
-                ),
-                Text('记录：${_server.recordCount} 条'),
-                Text('协议：v${SyncProtocol.version}'),
-                Text('mDNS：${_mdnsStatusText()}'),
-              ],
-            ),
-            const SizedBox(height: 12),
-            SelectableText(
-              '配对码：${_server.pairingCode}',
-              style: Theme.of(context).textTheme.headlineSmall,
-            ),
-            const SizedBox(height: 4),
-            SelectableText('设备 Token（配对后下发）：${_maskToken(_server.token)}'),
-            if (_mdns?.error != null)
-              Padding(
-                padding: const EdgeInsets.only(top: 8),
-                child: Text(
-                  'mDNS 错误：${_mdns!.error}',
-                  style: const TextStyle(color: Colors.orange),
-                ),
-              ),
-            if (_error != null)
-              Padding(
-                padding: const EdgeInsets.only(top: 8),
-                child: Text(
-                  '错误：$_error',
-                  style: const TextStyle(color: Colors.red),
-                ),
-              ),
-            if (persistError != null)
-              Padding(
-                padding: const EdgeInsets.only(top: 8),
-                child: Text(
-                  '持久化错误：$persistError',
-                  style: const TextStyle(color: Colors.orange),
-                ),
-              ),
           ],
         ),
       ),
@@ -945,12 +887,12 @@ class _PcHubHomePageState extends State<PcHubHomePage> {
             OutlinedButton.icon(
               onPressed: _importTemplate,
               icon: const Icon(Icons.file_upload_outlined),
-              label: const Text('导入模板'),
+              label: const Text('导入 Excel'),
             ),
             OutlinedButton.icon(
               onPressed: _exportTemplate,
               icon: const Icon(Icons.file_download_outlined),
-              label: const Text('导出模板'),
+              label: const Text('导出 Excel'),
             ),
           ],
         ),
@@ -978,8 +920,12 @@ class _ContactEditorDialogState extends State<_ContactEditorDialog> {
   late final TextEditingController _name;
   late final TextEditingController _phone;
   late final TextEditingController _phone2;
+  late final TextEditingController _phone3;
   late final TextEditingController _tag;
   late final TextEditingController _remark;
+  late final List<_RecordDraft> _records1;
+  late final List<_RecordDraft> _records2;
+  late final List<_RecordDraft> _records3;
   late String _type;
   String? _error;
 
@@ -994,6 +940,10 @@ class _ContactEditorDialogState extends State<_ContactEditorDialog> {
       text: (e?.tag.isNotEmpty ?? false) ? e!.tag : '客户',
     );
     _remark = TextEditingController(text: '${e?.note['remark'] ?? ''}');
+    _phone3 = TextEditingController(text: '${e?.note['phone3'] ?? ''}');
+    _records1 = _draftsFrom(e?.note['records']);
+    _records2 = _draftsFrom(e?.note['records2']);
+    _records3 = _draftsFrom(e?.note['records3']);
     final String t = '${e?.note['type'] ?? ''}';
     _type = _types.contains(t) ? t : 'A';
   }
@@ -1005,6 +955,14 @@ class _ContactEditorDialogState extends State<_ContactEditorDialog> {
     _phone2.dispose();
     _tag.dispose();
     _remark.dispose();
+    _phone3.dispose();
+    for (final _RecordDraft item in <_RecordDraft>[
+      ..._records1,
+      ..._records2,
+      ..._records3,
+    ]) {
+      item.controller.dispose();
+    }
     super.dispose();
   }
 
@@ -1028,6 +986,15 @@ class _ContactEditorDialogState extends State<_ContactEditorDialog> {
       'type': _type,
       'remark': _remark.text.trim(),
     };
+    final String phone3 = _phone3.text.trim();
+    if (phone3.isEmpty) {
+      note.remove('phone3');
+    } else {
+      note['phone3'] = phone3;
+    }
+    _putRecords(note, 'records', _records1);
+    _putRecords(note, 'records2', _records2);
+    _putRecords(note, 'records3', _records3);
     final String phone2 = _phone2.text.trim();
     final String name = _name.text.trim();
     final String tag = _tag.text.trim();
@@ -1046,12 +1013,114 @@ class _ContactEditorDialogState extends State<_ContactEditorDialog> {
     Navigator.of(context).pop(contact);
   }
 
+  /// 把 note 里的记录还原成可编辑草稿。
+  List<_RecordDraft> _draftsFrom(Object? raw) {
+    final List<Map<String, dynamic>> items = ContactGridAdapter.recordItems(
+      raw,
+    );
+    return <_RecordDraft>[
+      for (final Map<String, dynamic> item in items)
+        _RecordDraft(
+          at:
+              ContactGridAdapter.parseDate('${item['at'] ?? ''}') ??
+              DateTime.now(),
+          text: '${item['text'] ?? ''}',
+        ),
+    ];
+  }
+
+  /// 把草稿写回 note：空内容丢弃，全空时删除该键。
+  static void _putRecords(
+    Map<String, dynamic> note,
+    String key,
+    List<_RecordDraft> items,
+  ) {
+    final List<Map<String, dynamic>> json = <Map<String, dynamic>>[];
+    for (final _RecordDraft item in items) {
+      final String text = item.controller.text.trim();
+      if (text.isEmpty) continue;
+      json.add(<String, dynamic>{
+        'at': item.at.toIso8601String(),
+        'text': text,
+      });
+    }
+    if (json.isEmpty) {
+      note.remove(key);
+    } else {
+      note[key] = json;
+    }
+  }
+
+  /// 一组跟进记录编辑器：逐条输入内容，可增删。
+  Widget _buildRecordsField({
+    required String label,
+    required List<_RecordDraft> items,
+  }) {
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: <Widget>[
+        Row(
+          children: <Widget>[
+            Text(label, style: const TextStyle(fontWeight: FontWeight.w600)),
+            const Spacer(),
+            TextButton.icon(
+              onPressed: () => setState(
+                () => items.add(_RecordDraft(at: DateTime.now(), text: '')),
+              ),
+              icon: const Icon(Icons.add, size: 16),
+              label: const Text('添加'),
+            ),
+          ],
+        ),
+        if (items.isEmpty)
+          const Padding(
+            padding: EdgeInsets.only(left: 4, bottom: 6),
+            child: Text('暂无记录', style: TextStyle(color: Colors.grey)),
+          ),
+        for (int i = 0; i < items.length; i++)
+          Padding(
+            padding: const EdgeInsets.only(bottom: 6),
+            child: Row(
+              crossAxisAlignment: CrossAxisAlignment.center,
+              children: <Widget>[
+                SizedBox(
+                  width: 92,
+                  child: Text(
+                    ContactGridAdapter.formatDate(items[i].at),
+                    style: const TextStyle(fontSize: 12, color: Colors.grey),
+                  ),
+                ),
+                Expanded(
+                  child: TextField(
+                    controller: items[i].controller,
+                    decoration: const InputDecoration(
+                      isDense: true,
+                      hintText: '跟进内容',
+                      border: OutlineInputBorder(),
+                    ),
+                  ),
+                ),
+                IconButton(
+                  tooltip: '删除',
+                  onPressed: () => setState(() {
+                    final _RecordDraft removed = items.removeAt(i);
+                    removed.controller.dispose();
+                  }),
+                  icon: const Icon(Icons.delete_outline, size: 18),
+                ),
+              ],
+            ),
+          ),
+      ],
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     return AlertDialog(
       title: Text(widget.existing == null ? '新增客户' : '编辑客户'),
       content: SizedBox(
-        width: 420,
+        width: 480,
         child: SingleChildScrollView(
           child: Column(
             mainAxisSize: MainAxisSize.min,
@@ -1071,9 +1140,14 @@ class _ContactEditorDialogState extends State<_ContactEditorDialog> {
               const SizedBox(height: 8),
               TextField(
                 controller: _phone2,
-                textInputAction: TextInputAction.done,
-                onSubmitted: (String _) => _submit(),
+                textInputAction: TextInputAction.next,
                 decoration: const InputDecoration(labelText: '电话2（可选）'),
+              ),
+              const SizedBox(height: 8),
+              TextField(
+                controller: _phone3,
+                textInputAction: TextInputAction.next,
+                decoration: const InputDecoration(labelText: '电话3（可选）'),
               ),
               const SizedBox(height: 8),
               TextField(
@@ -1107,6 +1181,12 @@ class _ContactEditorDialogState extends State<_ContactEditorDialog> {
                 maxLines: 2,
                 decoration: const InputDecoration(labelText: '备注'),
               ),
+              const Divider(height: 20),
+              _buildRecordsField(label: '电话1跟进记录', items: _records1),
+              const SizedBox(height: 8),
+              _buildRecordsField(label: '电话2跟进记录', items: _records2),
+              const SizedBox(height: 8),
+              _buildRecordsField(label: '电话3跟进记录', items: _records3),
               if (_error != null)
                 Padding(
                   padding: const EdgeInsets.only(top: 8),
@@ -1128,4 +1208,13 @@ class _ContactEditorDialogState extends State<_ContactEditorDialog> {
       ],
     );
   }
+}
+
+/// 跟进记录的编辑草稿（弹窗内用）。
+class _RecordDraft {
+  _RecordDraft({required this.at, required String text})
+    : controller = TextEditingController(text: text);
+
+  DateTime at;
+  final TextEditingController controller;
 }

@@ -48,7 +48,11 @@ class ContactGridState extends fm.State<ContactGrid> {
 
   /// 允许 Shift / Ctrl + 点表头做多列排序（库默认关闭）。
   static final TrinaGridConfiguration _gridConfiguration =
-      TrinaGridConfiguration(enableMultiColumnSort: true);
+      TrinaGridConfiguration(
+        enableMultiColumnSort: true,
+        // 表头菜单 / 筛选 / 排序面板统一中文（trina_grid 内置中文文案）。
+        localeText: const TrinaGridLocaleText.china(),
+      );
   final List<CustomerContact> _drafts = <CustomerContact>[];
   final Map<String, CustomerContact> _localEdits = <String, CustomerContact>{};
   final Map<TrinaRow, String> _rowUids = <TrinaRow, String>{};
@@ -630,7 +634,7 @@ class ContactGridState extends fm.State<ContactGrid> {
     _setCell(
       row,
       ContactGridFields.updatedAt,
-      ContactGridAdapter.formatDateTime(contact.updatedAt),
+      ContactGridAdapter.formatDate(contact.updatedAt),
     );
   }
 
@@ -708,8 +712,7 @@ class _CellEdit extends _UndoEntry {
 
 /// 一次主页业务操作（删除 / 恢复 / 查重合并）的回退闭包。
 class _OperationUndo extends _UndoEntry {
-  _OperationUndo({required String label, required this.revert})
-    : super(label);
+  _OperationUndo({required String label, required this.revert}) : super(label);
 
   final Future<void> Function() revert;
 }
