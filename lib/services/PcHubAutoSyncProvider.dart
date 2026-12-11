@@ -1,0 +1,70 @@
+import 'dart:async';
+
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+
+import '../stores/StorageService.dart';
+import '../viewmodels/Customer.dart';
+import '../viewmodels/CustomerProvider.dart';
+import 'CustomerSyncService.dart';
+import 'NumberMeta.dart';
+import 'PcHubAutoSync.dart';
+import 'PcHubClient.dart';
+import 'PcHubLiveSync.dart';
+import 'PcHubOutbox.dart';
+import 'PcHubSettingsStore.dart';
+import 'PcHubSyncService.dart';
+
+/// 设置存储单例：配对页与自动同步共用同一实例，避免缓存不一致。
+final pcHubSettingsStoreProvider = Provider<PcHubSettingsStore>(
+  (ref) => PcHubSettingsStore(),
+);
+
+/// 待推送队列单例。
+final pcHubOutboxProvider = Provider<PcHubOutbox>((ref) => PcHubOutbox());
+
+/// 自动同步编排：WebSocket 实时触发 + 定时兜底 + 失败退避与离线队列。
+final pcHubAutoSyncProvider = Provider<PcHubAutoSync>((ref) {
+  final StorageService storage = ref.watch(storageServiceProvider);
+  final PcHubSettingsStore store = ref.watch(pcHubSettingsStoreProvider);
+  final PcHubOutbox outbox = ref.watch(pcHubOutboxProvider);
+
+  late final PcHubAutoSync coordinator;
+  coordinator = PcHubAutoSync(
+    loadSettings: store.load,
+    outbox: outbox,
+    liveSyncBuilder: (Future<Uri> Function() endpoint) => PcHubLiveSync(
+      endpoint: endpoint,
+      onRecords: (List<CustomerSyncRecord> _) async {
+        coordinator.notifyRemoteChanged();
+      },
+    ),
+    runSync: (PcHubClient client) async {
+      final PcHubSettings settings = await store.load();
+      final PcHubSyncService service = PcHubSyncService(
+        gateway: client,
+        loadAll: storage.getAllCustomers,
+        saveAll: storage.saveCustomers,
+        outbox: outbox,
+      );
+      final PcHubSyncOutcome outcome = await service.sync(
+        since: settings.lastSyncAt,
+      );
+      await store.saveLastSyncAt(DateTime.now());
+      // 同步会改写本地数据，刷新列表让界面立即反映。
+      await ref.read(customerListProvider.notifier).loadCustomers();
+      return outcome;
+    },
+    pendingUids: () async {
+      final PcHubSettings settings = await store.load();
+      final DateTime? since = settings.lastSyncAt;
+      final List<Customer> all = await storage.getAllCustomers();
+      return all.where((Customer customer) {
+        final DateTime? updatedAt = NumberMeta.updatedAtOf(customer);
+        // 没有时间戳的老数据无法判断，保守地排进队列。
+        return since == null || updatedAt == null || updatedAt.isAfter(since);
+      }).map(NumberMeta.uidOf);
+    },
+  );
+  ref.onDispose(() => unawaited(coordinator.dispose()));
+  return coordinator;
+});

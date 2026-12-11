@@ -1,0 +1,204 @@
+import 'dart:async';
+import 'dart:convert';
+
+import 'package:auto_call/services/CustomerSyncService.dart';
+import 'package:auto_call/services/PcHubLiveSync.dart';
+import 'package:auto_call_contract/auto_call_contract.dart';
+import 'package:flutter_test/flutter_test.dart';
+
+class _FakeSocket implements PcHubLiveSocket {
+  final StreamController<dynamic> controller = StreamController<dynamic>();
+  final List<String> sent = <String>[];
+  bool closed = false;
+
+  @override
+  Stream<dynamic> get messages => controller.stream;
+
+  @override
+  void send(String data) => sent.add(data);
+
+  @override
+  Future<void> close() async {
+    closed = true;
+    if (!controller.isClosed) await controller.close();
+  }
+}
+
+Map<String, dynamic> _contactJson({String uid = 'u1'}) {
+  return CustomerSyncRecord.fromContact(
+    CustomerContact(
+      uid: uid,
+      name: '张三',
+      phone: '13800000001',
+      tag: '客户',
+      rating: 1,
+      createdAt: DateTime(2026, 1, 1),
+      note: <String, dynamic>{'uid': uid, 'type': 'A'},
+      version: 1,
+      updatedAt: DateTime(2026, 1, 2),
+    ),
+  ).toJson();
+}
+
+void main() {
+  test('uriFor 按协议选择 ws/wss 并保留反向代理前缀', () {
+    final Uri http = PcHubLiveSync.uriFor(
+      Uri.parse('http://192.168.1.5:47832'),
+      't1',
+    );
+    expect(http.scheme, 'ws');
+    expect(http.host, '192.168.1.5');
+    expect(http.port, 47832);
+    expect(http.path, SyncProtocol.websocketPath);
+    expect(http.queryParameters['token'], 't1');
+
+    final Uri https = PcHubLiveSync.uriFor(
+      Uri.parse('https://pchub.example.com/api'),
+      't2',
+    );
+    expect(https.scheme, 'wss');
+    expect(https.path, '/api${SyncProtocol.websocketPath}');
+  });
+
+  test('连接后进入 online 并发送 ping', () async {
+    final _FakeSocket socket = _FakeSocket();
+    final PcHubLiveSync sync = PcHubLiveSync(
+      endpoint: () async =>
+          Uri.parse('ws://127.0.0.1:1${SyncProtocol.websocketPath}'),
+      onRecords: (List<CustomerSyncRecord> records) async {},
+      connect: (Uri uri) async => socket,
+      heartbeat: const Duration(milliseconds: 200),
+    );
+    addTearDown(sync.dispose);
+
+    await sync.start();
+    expect(sync.status.value, PcHubLiveStatus.online);
+    expect(socket.sent, isNotEmpty);
+    expect(jsonDecode(socket.sent.first)['type'], 'ping');
+  });
+
+  test('收到 changes 广播时解析出记录', () async {
+    final _FakeSocket socket = _FakeSocket();
+    final List<CustomerSyncRecord> received = <CustomerSyncRecord>[];
+    final PcHubLiveSync sync = PcHubLiveSync(
+      endpoint: () async => Uri.parse('ws://127.0.0.1:1/ws'),
+      onRecords: (List<CustomerSyncRecord> records) async {
+        received.addAll(records);
+      },
+      connect: (Uri uri) async => socket,
+      heartbeat: const Duration(seconds: 30),
+    );
+    addTearDown(sync.dispose);
+
+    await sync.start();
+    socket.controller.add(
+      jsonEncode(<String, dynamic>{
+        'type': 'changes',
+        'records': <Map<String, dynamic>>[_contactJson()],
+      }),
+    );
+    await Future<void>.delayed(const Duration(milliseconds: 20));
+
+    expect(received, hasLength(1));
+    expect(received.single.uid, 'u1');
+    expect(received.single.phone, '13800000001');
+  });
+
+  test('没有 pong 时判定链路失效并重连', () async {
+    int connects = 0;
+    final PcHubLiveSync sync = PcHubLiveSync(
+      endpoint: () async => Uri.parse('ws://127.0.0.1:1/ws'),
+      onRecords: (List<CustomerSyncRecord> records) async {},
+      connect: (Uri uri) async {
+        connects++;
+        return _FakeSocket();
+      },
+      heartbeat: const Duration(milliseconds: 60),
+      pongTimeout: const Duration(milliseconds: 30),
+      reconnectBase: const Duration(milliseconds: 20),
+      reconnectMax: const Duration(milliseconds: 40),
+    );
+    addTearDown(sync.dispose);
+
+    await sync.start();
+    expect(connects, 1);
+    await Future<void>.delayed(const Duration(milliseconds: 140));
+    expect(connects, greaterThanOrEqualTo(2));
+  });
+
+  test('按时回 pong 则保持同一条连接', () async {
+    int connects = 0;
+    late _FakeSocket socket;
+    final PcHubLiveSync sync = PcHubLiveSync(
+      endpoint: () async => Uri.parse('ws://127.0.0.1:1/ws'),
+      onRecords: (List<CustomerSyncRecord> records) async {},
+      connect: (Uri uri) async {
+        connects++;
+        socket = _FakeSocket();
+        return socket;
+      },
+      heartbeat: const Duration(milliseconds: 80),
+      pongTimeout: const Duration(milliseconds: 40),
+      reconnectBase: const Duration(milliseconds: 20),
+      reconnectMax: const Duration(milliseconds: 40),
+    );
+    addTearDown(sync.dispose);
+
+    await sync.start();
+    for (int i = 0; i < 4; i++) {
+      await Future<void>.delayed(const Duration(milliseconds: 35));
+      socket.controller.add(jsonEncode(<String, dynamic>{'type': 'pong'}));
+    }
+    await Future<void>.delayed(const Duration(milliseconds: 30));
+    expect(connects, 1);
+    expect(sync.status.value, PcHubLiveStatus.online);
+  });
+
+  test('stop 之后不再重连', () async {
+    int connects = 0;
+    final PcHubLiveSync sync = PcHubLiveSync(
+      endpoint: () async => Uri.parse('ws://127.0.0.1:1/ws'),
+      onRecords: (List<CustomerSyncRecord> records) async {},
+      connect: (Uri uri) async {
+        connects++;
+        return _FakeSocket();
+      },
+      heartbeat: const Duration(milliseconds: 40),
+      reconnectBase: const Duration(milliseconds: 10),
+      reconnectMax: const Duration(milliseconds: 20),
+    );
+    addTearDown(sync.dispose);
+
+    await sync.start();
+    await sync.stop();
+    expect(sync.status.value, PcHubLiveStatus.stopped);
+    final int afterStop = connects;
+    await Future<void>.delayed(const Duration(milliseconds: 120));
+    expect(connects, afterStop);
+  });
+
+  test('服务端断开后自动重连', () async {
+    int connects = 0;
+    final List<_FakeSocket> sockets = <_FakeSocket>[];
+    final PcHubLiveSync sync = PcHubLiveSync(
+      endpoint: () async => Uri.parse('ws://127.0.0.1:1/ws'),
+      onRecords: (List<CustomerSyncRecord> records) async {},
+      connect: (Uri uri) async {
+        connects++;
+        final _FakeSocket socket = _FakeSocket();
+        sockets.add(socket);
+        return socket;
+      },
+      heartbeat: const Duration(seconds: 30),
+      reconnectBase: const Duration(milliseconds: 10),
+      reconnectMax: const Duration(milliseconds: 20),
+    );
+    addTearDown(sync.dispose);
+
+    await sync.start();
+    await sockets.first.close();
+    await Future<void>.delayed(const Duration(milliseconds: 60));
+    expect(connects, 2);
+    expect(sync.status.value, PcHubLiveStatus.online);
+  });
+}

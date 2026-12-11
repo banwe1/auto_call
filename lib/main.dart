@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:auto_call/viewmodels/CustomerProvider.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_localizations/flutter_localizations.dart';
@@ -12,6 +14,7 @@ import 'utils/FluwxInstance.dart';
 import 'viewmodels/ThemeProvider.dart';
 import 'services/IncomingFileChannel.dart';
 import 'services/IncomingFileHandler.dart';
+import 'services/PcHubAutoSyncProvider.dart';
 
 /// 应用启动入口
 void main() async {
@@ -72,6 +75,10 @@ class MyApp extends ConsumerWidget {
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
+    // 启动 PC Hub 自动同步（WebSocket 实时 + 定时兜底）；幂等，未配对时保持待命。
+    final autoSync = ref.watch(pcHubAutoSyncProvider);
+    if (!autoSync.started) unawaited(autoSync.start());
+
     // 监听主题状态变化，确保 UI 能够实时响应切换
     final themeMode = ref.watch(themeProvider);
     // 根据当前模式获取 ThemeData 对象

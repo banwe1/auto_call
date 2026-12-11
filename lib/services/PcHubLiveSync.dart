@@ -1,0 +1,255 @@
+import 'dart:async';
+import 'dart:convert';
+import 'dart:io';
+
+import 'package:auto_call_contract/auto_call_contract.dart';
+import 'package:flutter/foundation.dart';
+
+import 'CustomerSyncService.dart';
+
+/// 手机端到 PC Hub 的 WebSocket 连接（最小接口，便于测试替换）。
+abstract class PcHubLiveSocket {
+  Stream<dynamic> get messages;
+
+  void send(String data);
+
+  Future<void> close();
+}
+
+/// 基于 `dart:io` 的实现：移动端与桌面端可用，Web 端不支持。
+class IOPcHubLiveSocket implements PcHubLiveSocket {
+  IOPcHubLiveSocket._(this._socket);
+
+  final WebSocket _socket;
+
+  static Future<PcHubLiveSocket> connect(Uri uri) async {
+    final WebSocket socket = await WebSocket.connect(uri.toString());
+    return IOPcHubLiveSocket._(socket);
+  }
+
+  @override
+  Stream<dynamic> get messages => _socket;
+
+  @override
+  void send(String data) {
+    if (_socket.readyState == WebSocket.open) {
+      _socket.add(data);
+    }
+  }
+
+  @override
+  Future<void> close() => _socket.close();
+}
+
+/// 长连接状态。
+enum PcHubLiveStatus {
+  /// 未启动或已停止。
+  stopped,
+
+  /// 正在连接 / 等待重连。
+  offline,
+
+  /// 已连上并完成心跳。
+  online,
+}
+
+/// PC Hub 的 WebSocket 长连接。
+///
+/// 职责：
+/// - 接收服务端 `changes` 广播并回调 [onRecords]；
+/// - 定时发送 `ping`，超过一个心跳周期未收到 `pong` 视为半开连接并重建；
+/// - 断线后按指数退避重连（上限 [reconnectMax]），[stop] 后不再重连。
+class PcHubLiveSync {
+  PcHubLiveSync({
+    required Future<Uri> Function() endpoint,
+    required Future<void> Function(List<CustomerSyncRecord> records) onRecords,
+    Future<PcHubLiveSocket> Function(Uri uri)? connect,
+    this.heartbeat = const Duration(seconds: 25),
+    this.pongTimeout = const Duration(seconds: 10),
+    this.reconnectBase = const Duration(seconds: 5),
+    this.reconnectMax = const Duration(seconds: 60),
+  })  : _endpoint = endpoint,
+        _onRecords = onRecords,
+        _connect = connect ?? IOPcHubLiveSocket.connect;
+
+  final Future<Uri> Function() _endpoint;
+  final Future<void> Function(List<CustomerSyncRecord> records) _onRecords;
+  final Future<PcHubLiveSocket> Function(Uri uri) _connect;
+
+  /// ping 间隔。
+  final Duration heartbeat;
+
+  /// 发出 ping 后等待 pong 的上限；必须小于 [heartbeat]，
+  /// 否则周期 ping 会不断重置超时，半开连接永远检测不到。
+  final Duration pongTimeout;
+
+  final Duration reconnectBase;
+  final Duration reconnectMax;
+
+  /// 连接状态，供设置页展示。
+  final ValueNotifier<PcHubLiveStatus> status =
+      ValueNotifier<PcHubLiveStatus>(PcHubLiveStatus.stopped);
+
+  PcHubLiveSocket? _socket;
+  StreamSubscription<dynamic>? _subscription;
+  Timer? _heartbeatTimer;
+  Timer? _pongTimer;
+  Timer? _reconnectTimer;
+  int _failures = 0;
+  bool _stopped = true;
+
+  bool get running => !_stopped;
+
+  /// 按服务端地址拼出 WebSocket URI（含 token 查询参数）。
+  static Uri uriFor(Uri base, String token) {
+    final String scheme = base.scheme == 'https' ? 'wss' : 'ws';
+    final String path = '${base.path}${SyncProtocol.websocketPath}';
+    return Uri(
+      scheme: scheme,
+      host: base.host,
+      port: base.hasPort ? base.port : null,
+      path: path,
+      queryParameters: <String, String>{'token': token},
+    );
+  }
+
+  /// 启动长连接；重复调用幂等。
+  Future<void> start() async {
+    if (!_stopped) return;
+    _stopped = false;
+    _failures = 0;
+    await _open();
+  }
+
+  /// 停止并释放资源；之后不会再重连。
+  Future<void> stop() async {
+    _stopped = true;
+    _reconnectTimer?.cancel();
+    _reconnectTimer = null;
+    _pongTimer?.cancel();
+    _pongTimer = null;
+    _heartbeatTimer?.cancel();
+    _heartbeatTimer = null;
+    await _subscription?.cancel();
+    _subscription = null;
+    final PcHubLiveSocket? socket = _socket;
+    _socket = null;
+    status.value = PcHubLiveStatus.stopped;
+    if (socket == null) return;
+    try {
+      await socket.close();
+    } catch (_) {
+      // 关闭失败无补救手段，忽略；连接对象已丢弃。
+    }
+  }
+
+  /// 停止并释放通知器。
+  Future<void> dispose() async {
+    await stop();
+    status.dispose();
+  }
+
+  Future<void> _open() async {
+    if (_stopped) return;
+    status.value = PcHubLiveStatus.offline;
+    try {
+      final Uri uri = await _endpoint();
+      final PcHubLiveSocket socket = await _connect(uri);
+      if (_stopped) {
+        await socket.close();
+        return;
+      }
+      _socket = socket;
+      _subscription = socket.messages.listen(
+        _onMessage,
+        onDone: _handleClosed,
+        onError: (Object _) => _handleClosed(),
+        cancelOnError: true,
+      );
+      _failures = 0;
+      status.value = PcHubLiveStatus.online;
+      _heartbeatTimer?.cancel();
+      _heartbeatTimer = Timer.periodic(heartbeat, (_) => _sendPing());
+      _sendPing();
+    } catch (_) {
+      _scheduleReconnect();
+    }
+  }
+
+  void _scheduleReconnect() {
+    if (_stopped) return;
+    status.value = PcHubLiveStatus.offline;
+    _failures++;
+    final int shift = (_failures - 1).clamp(0, 6);
+    final Duration delay = reconnectBase * (1 << shift);
+    final Duration capped = delay > reconnectMax ? reconnectMax : delay;
+    _reconnectTimer?.cancel();
+    _reconnectTimer = Timer(capped, () => unawaited(_open()));
+  }
+
+  void _handleClosed() {
+    if (_stopped) return;
+    _heartbeatTimer?.cancel();
+    _heartbeatTimer = null;
+    _pongTimer?.cancel();
+    _pongTimer = null;
+    _subscription = null;
+    final PcHubLiveSocket? socket = _socket;
+    _socket = null;
+    if (socket != null) unawaited(socket.close());
+    _scheduleReconnect();
+  }
+
+  void _sendPing() {
+    final PcHubLiveSocket? socket = _socket;
+    if (socket == null) return;
+    _pongTimer?.cancel();
+    // 一个 pongTimeout 内没有 pong 就视为链路已失效，主动重建。
+    _pongTimer = Timer(pongTimeout, _handleClosed);
+    socket.send(jsonEncode(<String, String>{'type': 'ping'}));
+  }
+
+  void _onMessage(dynamic data) {
+    if (data is! String) return;
+    Map<String, dynamic> body;
+    try {
+      final dynamic decoded = jsonDecode(data);
+      if (decoded is! Map) return;
+      body = decoded.map(
+        (dynamic key, dynamic value) =>
+            MapEntry<String, dynamic>(key.toString(), value),
+      );
+    } catch (_) {
+      // 服务端保证 JSON；解析失败只丢弃该条，不断链。
+      return;
+    }
+    final String type = '${body['type'] ?? ''}';
+    if (type == 'pong') {
+      _pongTimer?.cancel();
+      _pongTimer = null;
+      return;
+    }
+    if (type != 'changes') return;
+    final List<CustomerSyncRecord> records = recordsOf(body['records']);
+    if (records.isEmpty) return;
+    unawaited(_onRecords(records));
+  }
+
+  /// 解析 `changes` 广播里的记录列表。
+  static List<CustomerSyncRecord> recordsOf(dynamic raw) {
+    if (raw is! List) return const <CustomerSyncRecord>[];
+    final List<CustomerSyncRecord> result = <CustomerSyncRecord>[];
+    for (final dynamic item in raw) {
+      if (item is! Map) continue;
+      result.add(
+        CustomerSyncRecord.fromJson(
+          item.map(
+            (dynamic key, dynamic value) =>
+                MapEntry<String, dynamic>(key.toString(), value),
+          ),
+        ),
+      );
+    }
+    return result;
+  }
+}

@@ -2,6 +2,7 @@ import '../viewmodels/Customer.dart';
 import 'CustomerSyncService.dart';
 import 'NumberMeta.dart';
 import 'PcHubClient.dart';
+import 'PcHubOutbox.dart';
 
 /// 一次双向同步的统计结果。
 class PcHubSyncOutcome {
@@ -31,11 +32,15 @@ class PcHubSyncService {
     required this.gateway,
     required this.loadAll,
     required this.saveAll,
+    this.outbox,
   });
 
   final PcHubGateway gateway;
   final Future<List<Customer>> Function() loadAll;
   final Future<void> Function(List<Customer>) saveAll;
+
+  /// 待推送队列：推送前登记 UID，成功后清除；失败时留在队列里等下次重试。
+  final PcHubOutbox? outbox;
 
   Future<PcHubSyncOutcome> sync({DateTime? since}) async {
     final List<Customer> local = await _loadWithSyncMeta();
@@ -52,8 +57,14 @@ class PcHubSyncService {
 
     int pushed = 0;
     if (merged.toPush.isNotEmpty) {
+      final List<String> pushUids = merged.toPush
+          .map((CustomerSyncRecord record) => record.uid)
+          .toList(growable: false);
+      // 先登记再推：中途失败时 UID 留在队列里，下次同步继续补推。
+      await outbox?.add(pushUids);
       final PcHubPushResult result = await gateway.push(merged.toPush);
       pushed = merged.toPush.length;
+      await outbox?.removeAll(pushUids);
       if (result.adopt.isNotEmpty) {
         final List<Customer> adopt = result.adopt
             .map((CustomerSyncRecord record) => record.toCustomer())

@@ -6,11 +6,12 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../../../components/CommonToast.dart';
 import '../../../components/CustomAppBar.dart';
 import '../../../constants/AppConstants.dart';
+import '../../../services/PcHubAutoSync.dart';
+import '../../../services/PcHubAutoSyncProvider.dart';
 import '../../../services/PcHubClient.dart';
 import '../../../services/PcHubDiscovery.dart';
+import '../../../services/PcHubLiveSync.dart';
 import '../../../services/PcHubSettingsStore.dart';
-import '../../../services/PcHubSyncService.dart';
-import '../../../viewmodels/CustomerProvider.dart';
 
 /// 手机端与 PC Hub 的配对与同步页面。
 class PcSyncPage extends ConsumerStatefulWidget {
@@ -22,10 +23,10 @@ class PcSyncPage extends ConsumerStatefulWidget {
 
 class _PcSyncPageState extends ConsumerState<PcSyncPage> {
   static const Duration _pairTimeout = Duration(seconds: 30);
-  static const Duration _syncTimeout = Duration(seconds: 90);
 
-  final PcHubSettingsStore _store = PcHubSettingsStore();
   final PcHubDiscovery _discovery = PcHubDiscovery();
+  late final PcHubSettingsStore _store;
+  late final PcHubAutoSync _autoSync;
   final TextEditingController _addressController = TextEditingController();
   final TextEditingController _codeController = TextEditingController();
 
@@ -40,6 +41,8 @@ class _PcSyncPageState extends ConsumerState<PcSyncPage> {
   @override
   void initState() {
     super.initState();
+    _store = ref.read(pcHubSettingsStoreProvider);
+    _autoSync = ref.read(pcHubAutoSyncProvider);
     _reload();
   }
 
@@ -125,6 +128,7 @@ class _PcSyncPageState extends ConsumerState<PcSyncPage> {
       await _store.saveEndpoint(uri);
       await _store.saveToken(token);
       await _store.saveLastSyncAt(null);
+      await _autoSync.reconfigure();
       _codeController.clear();
       await _reload();
       if (mounted) {
@@ -150,27 +154,19 @@ class _PcSyncPageState extends ConsumerState<PcSyncPage> {
     });
     try {
       final PcHubSettings settings = await _store.load();
-      final Uri? baseUri = settings.baseUri;
-      final String? token = settings.token;
-      if (!settings.paired || baseUri == null || token == null) {
+      if (!settings.paired) {
         throw const PcHubException('尚未配对，请先填写配对码并配对');
       }
-      final PcHubClient client = PcHubClient(baseUri: baseUri, token: token);
-      final storage = ref.read(storageServiceProvider);
-      final PcHubSyncService service = PcHubSyncService(
-        gateway: client,
-        loadAll: storage.getAllCustomers,
-        saveAll: storage.saveCustomers,
-      );
-      final PcHubSyncOutcome outcome =
-          await service.sync(since: settings.lastSyncAt).timeout(_syncTimeout);
-      await _store.saveLastSyncAt(DateTime.now());
-      await ref.read(customerListProvider.notifier).loadCustomers();
+      await _autoSync.syncNow();
+      final String? failure = _autoSync.lastError.value;
+      if (failure != null) {
+        _fail(failure);
+        return;
+      }
       await _reload();
       if (mounted) {
-        final String summary = outcome.unchanged
-            ? '已是最新，无需同步'
-            : '同步完成：拉取 ${outcome.pulled} 条，推送 ${outcome.pushed} 条';
+        final int pending = _autoSync.pendingCount.value;
+        final String summary = pending > 0 ? '同步完成，仍有 $pending 条待推送' : '同步完成';
         setState(() => _info = summary);
         CommonToast.success(summary, context: context);
       }
@@ -209,6 +205,7 @@ class _PcSyncPageState extends ConsumerState<PcSyncPage> {
     });
     try {
       await _store.clear();
+      await _autoSync.reconfigure();
       _addressController.clear();
       await _reload();
       if (mounted) setState(() => _info = '已解除配对');
@@ -244,6 +241,23 @@ class _PcSyncPageState extends ConsumerState<PcSyncPage> {
               title: Text(paired ? '已配对' : '未配对'),
               subtitle: Text(_statusSubtitle(settings)),
               isThreeLine: paired,
+            ),
+          ),
+          AnimatedBuilder(
+            animation: Listenable.merge(<Listenable>[
+              _autoSync.phase,
+              _autoSync.liveStatus,
+              _autoSync.pendingCount,
+            ]),
+            builder: (BuildContext context, Widget? child) => Padding(
+              padding: const EdgeInsets.only(top: 8),
+              child: Text(
+                _autoSyncLine(),
+                style: TextStyle(
+                  fontSize: AppConstants.FONT_SIZE_SMALL,
+                  color: theme.colorScheme.onSurface.withValues(alpha: 0.7),
+                ),
+              ),
             ),
           ),
           const SizedBox(height: 16),
@@ -384,6 +398,27 @@ class _PcSyncPageState extends ConsumerState<PcSyncPage> {
         ],
       ),
     );
+  }
+
+  /// 自动同步状态一句话，显示在配对状态卡下方。
+  String _autoSyncLine() {
+    final PcHubAutoSyncPhase phase = _autoSync.phase.value;
+    final PcHubLiveStatus live = _autoSync.liveStatus.value;
+    final int pending = _autoSync.pendingCount.value;
+    final String phaseText = switch (phase) {
+      PcHubAutoSyncPhase.idle => '自动同步未启动',
+      PcHubAutoSyncPhase.unpaired => '未配对',
+      PcHubAutoSyncPhase.ready => '自动同步已开启',
+      PcHubAutoSyncPhase.syncing => '正在同步',
+      PcHubAutoSyncPhase.retrying => '同步失败，将自动重试',
+    };
+    final String liveText = switch (live) {
+      PcHubLiveStatus.stopped => '实时连接未启动',
+      PcHubLiveStatus.offline => '实时连接断开，重连中',
+      PcHubLiveStatus.online => '实时连接已建立',
+    };
+    final String pendingText = pending > 0 ? '，待同步 $pending 条' : '';
+    return '$phaseText · $liveText$pendingText';
   }
 
   String _statusSubtitle(PcHubSettings? settings) {
