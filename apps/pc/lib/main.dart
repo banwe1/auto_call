@@ -6,6 +6,7 @@ import 'package:auto_call_contract/auto_call_contract.dart';
 import 'package:auto_call_pc/pc_hub/contact_dedupe.dart';
 import 'package:auto_call_pc/pc_hub/contact_grid.dart';
 import 'package:auto_call_pc/pc_hub/contact_grid_adapter.dart';
+import 'package:auto_call_pc/pc_hub/pc_hub_credentials.dart';
 import 'package:auto_call_pc/pc_hub/pc_hub_mdns.dart';
 import 'package:auto_call_pc/pc_hub/pc_hub_server.dart';
 import 'package:auto_call_pc/pc_hub/pc_hub_storage.dart';
@@ -24,11 +25,21 @@ String _formatDeletedAt(DateTime value) {
       '${two(local.hour)}:${two(local.minute)}';
 }
 
-void main() => runApp(const PcHubApp());
+/// 启动前先恢复 PC Hub 凭据，保证配对码与 token 跨重启稳定。
+Future<void> main() async {
+  WidgetsFlutterBinding.ensureInitialized();
+  final PcHubCredentials credentials = await loadOrCreatePcHubCredentials(
+    SecurePcHubCredentialStore(),
+  );
+  runApp(PcHubApp(credentials: credentials));
+}
 
 /// 应用根组件。
 class PcHubApp extends StatelessWidget {
-  const PcHubApp({super.key});
+  const PcHubApp({super.key, this.credentials});
+
+  /// PC Hub 长期凭据；测试可不传，由服务自行生成。
+  final PcHubCredentials? credentials;
 
   @override
   Widget build(BuildContext context) {
@@ -38,7 +49,7 @@ class PcHubApp extends StatelessWidget {
         colorScheme: ColorScheme.fromSeed(seedColor: Colors.blue),
         useMaterial3: true,
       ),
-      home: const PcHubHomePage(),
+      home: PcHubHomePage(credentials: credentials),
     );
   }
 }
@@ -48,6 +59,7 @@ class PcHubHomePage extends StatefulWidget {
   const PcHubHomePage({
     super.key,
     this.server,
+    this.credentials,
     this.storeFile,
     this.exportFile,
     this.uiStateFile,
@@ -56,6 +68,9 @@ class PcHubHomePage extends StatefulWidget {
 
   /// 可注入的服务实例（测试用）；为空时按默认路径创建。
   final PcHubServer? server;
+
+  /// 持久化凭据（token / 配对码）；为空时服务自己随机生成（测试用）。
+  final PcHubCredentials? credentials;
 
   /// 持久化文件路径（默认 `Documents/auto_call/pc_hub_store.json`）。
   final File? storeFile;
@@ -116,7 +131,13 @@ class _PcHubHomePageState extends State<PcHubHomePage> {
     final File store =
         widget.storeFile ?? File(_join(base, 'pc_hub_store.json'));
     _exportFile = widget.exportFile ?? File(_join(base, '客户固定模板.xlsx'));
-    _server = widget.server ?? PcHubServer(storage: FilePcHubStorage(store));
+    _server =
+        widget.server ??
+        PcHubServer(
+          storage: FilePcHubStorage(store),
+          token: widget.credentials?.token,
+          pairingCode: widget.credentials?.pairingCode,
+        );
     _uiStorage = FilePcHubUiStateStorage.atPath(
       widget.uiStateFile ?? File(_join(base, 'pc_hub_ui_state.json')),
     );

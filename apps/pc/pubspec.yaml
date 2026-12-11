@@ -37,6 +37,8 @@ dependencies:
   excel: ^4.0.6
   # mDNS 广播：让手机端自动发现 PC Hub（服务类型 _autocall._tcp）
   bonsoir: ^7.1.6
+  # PC 端凭据（token / 配对码）持久化：Windows 走 DPAPI，不明文落盘
+  flutter_secure_storage: ^11.2.0
 
   # The following adds the Cupertino Icons font to your application.
   # Use with the CupertinoIcons class for iOS style icons.
