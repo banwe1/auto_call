@@ -82,5 +82,11 @@
 		<string>UIInterfaceOrientationLandscapeLeft</string>
 		<string>UIInterfaceOrientationLandscapeRight</string>
 	</array>
+<key>NSBonjourServices</key>
+	<array>
+		<string>_autocall._tcp</string>
+	</array>
+	<key>NSLocalNetworkUsageDescription</key>
+	<string>用于在局域网内发现并连接电脑上的 Auto Call 同步服务。</string>
 </dict>
 </plist>

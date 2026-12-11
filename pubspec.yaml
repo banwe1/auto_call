@@ -34,6 +34,9 @@ dependencies:
   auto_call_contract:
     path: packages/auto_call_contract
   flutter_secure_storage: ^11.2.0
+  # mDNS/NSD 发现局域网内的 PC Hub（PC 端用 7.1.6；手机端受
+  # flutter_local_notifications 21 的 SDK 约束，取可解析的最近版本）。
+  bonsoir: ^7.1.5
 
 dev_dependencies:
   flutter_test:

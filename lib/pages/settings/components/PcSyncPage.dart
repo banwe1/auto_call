@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
@@ -5,6 +7,7 @@ import '../../../components/CommonToast.dart';
 import '../../../components/CustomAppBar.dart';
 import '../../../constants/AppConstants.dart';
 import '../../../services/PcHubClient.dart';
+import '../../../services/PcHubDiscovery.dart';
 import '../../../services/PcHubSettingsStore.dart';
 import '../../../services/PcHubSyncService.dart';
 import '../../../viewmodels/CustomerProvider.dart';
@@ -22,11 +25,15 @@ class _PcSyncPageState extends ConsumerState<PcSyncPage> {
   static const Duration _syncTimeout = Duration(seconds: 90);
 
   final PcHubSettingsStore _store = PcHubSettingsStore();
+  final PcHubDiscovery _discovery = PcHubDiscovery();
   final TextEditingController _addressController = TextEditingController();
   final TextEditingController _codeController = TextEditingController();
 
   PcHubSettings? _settings;
   bool _busy = false;
+  bool _searching = false;
+  bool _searched = false;
+  String? _discoveryError;
   String? _error;
   String? _info;
 
@@ -38,6 +45,7 @@ class _PcSyncPageState extends ConsumerState<PcSyncPage> {
 
   @override
   void dispose() {
+    unawaited(_discovery.dispose());
     _addressController.dispose();
     _codeController.dispose();
     super.dispose();
@@ -66,6 +74,36 @@ class _PcSyncPageState extends ConsumerState<PcSyncPage> {
       _info = null;
     });
     CommonToast.error(message, context: context);
+  }
+
+  /// 扫描局域网内的电脑；扫描时长由 [PcHubDiscovery.scanDuration] 决定。
+  Future<void> _startDiscovery() async {
+    if (_searching) return;
+    setState(() {
+      _searching = true;
+      _searched = true;
+      _discoveryError = null;
+    });
+    await _discovery.start();
+    await Future<void>.delayed(_discovery.scanDuration);
+    if (!mounted) return;
+    final int count = _discovery.servers.value.length;
+    setState(() {
+      _searching = false;
+      _discoveryError = _discovery.error;
+    });
+    if (count == 0) {
+      CommonToast.show('未发现电脑，请确认手机与电脑在同一局域网', context: context);
+    }
+  }
+
+  /// 点击发现结果：把地址填进输入框，配对码仍需手填。
+  void _applyServer(PcHubDiscoveredServer server) {
+    _addressController.text = server.uri.toString();
+    setState(() {
+      _error = null;
+      _info = '已填入 ${server.label}，请输入电脑上显示的配对码';
+    });
   }
 
   Future<void> _pair() async {
@@ -221,6 +259,70 @@ class _PcSyncPageState extends ConsumerState<PcSyncPage> {
               border: OutlineInputBorder(),
             ),
           ),
+          const SizedBox(height: 8),
+          Row(
+            children: <Widget>[
+              OutlinedButton.icon(
+                onPressed: (_busy || _searching) ? null : _startDiscovery,
+                icon: _searching
+                    ? const SizedBox(
+                        width: 16,
+                        height: 16,
+                        child: CircularProgressIndicator(strokeWidth: 2),
+                      )
+                    : const Icon(Icons.wifi_find),
+                label: Text(_searching ? '正在搜索…' : '搜索电脑'),
+              ),
+              if (_searched && !_searching)
+                Padding(
+                  padding: const EdgeInsets.only(left: 12),
+                  child: Text(
+                    '发现 ${_discovery.servers.value.length} 台',
+                    style: TextStyle(
+                      fontSize: AppConstants.FONT_SIZE_SMALL,
+                      color: theme.colorScheme.onSurface.withValues(alpha: 0.6),
+                    ),
+                  ),
+                ),
+            ],
+          ),
+          if (_discoveryError != null)
+            Padding(
+              padding: const EdgeInsets.only(top: 8),
+              child: Text(
+                '自动搜索不可用，可继续手动输入地址',
+                style: TextStyle(
+                  fontSize: AppConstants.FONT_SIZE_SMALL,
+                  color: theme.colorScheme.error,
+                ),
+              ),
+            ),
+          ValueListenableBuilder<List<PcHubDiscoveredServer>>(
+            valueListenable: _discovery.servers,
+            builder: (
+              BuildContext context,
+              List<PcHubDiscoveredServer> servers,
+              Widget? child,
+            ) {
+              if (servers.isEmpty) return const SizedBox.shrink();
+              return Card(
+                margin: const EdgeInsets.only(top: 8),
+                child: Column(
+                  children: <Widget>[
+                    for (final PcHubDiscoveredServer server in servers)
+                      ListTile(
+                        dense: true,
+                        leading: const Icon(Icons.computer),
+                        title: Text(server.name),
+                        subtitle: Text('${server.host}:${server.port}'),
+                        trailing: const Icon(Icons.chevron_right, size: 18),
+                        onTap: _busy ? null : () => _applyServer(server),
+                      ),
+                  ],
+                ),
+              );
+            },
+          ),
           const SizedBox(height: 12),
           TextField(
             controller: _codeController,
@@ -238,7 +340,7 @@ class _PcSyncPageState extends ConsumerState<PcSyncPage> {
             children: <Widget>[
               Expanded(
                 child: FilledButton.icon(
-                  onPressed: _busy ? null : _pair,
+                  onPressed: (_busy || _searching) ? null : _pair,
                   icon: const Icon(Icons.link),
                   label: Text(paired ? '重新配对' : '配对'),
                 ),
@@ -301,7 +403,8 @@ class _PcSyncPageState extends ConsumerState<PcSyncPage> {
 
   static String _two(int value) => value.toString().padLeft(2, '0');
 
-  static const String _helpText = '说明：手机与电脑需在可互相访问的网络上。推荐在 NAS 上配置反向代理，'
-      '把 https 域名转发到电脑的 PC Hub 端口，这样不需要给电脑单独装证书。'
-      '配对码在电脑端界面显示，配对成功后通行证会加密保存在本机。';
+  static const String _helpText = '说明：手机与电脑需在可互相访问的网络上。同一局域网可直接点「搜索电脑」自动发现，'
+      '发现结果只包含地址，配对码仍需从电脑端界面读取后填写。'
+      '跨网络访问推荐在 NAS 上配置反向代理，把 https 域名转发到电脑的 PC Hub 端口，这样不需要给电脑单独装证书。'
+      '配对成功后通行证会加密保存在本机。';
 }
