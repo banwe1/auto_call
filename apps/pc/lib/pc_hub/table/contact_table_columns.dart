@@ -109,6 +109,18 @@ const List<ContactTableColumn> kContactTableColumns = <ContactTableColumn>[
 /// 固定在最左侧的复选框列宽。
 const double kCheckboxColumnWidth = 40;
 
+/// 相邻列单元格之间的横向留白（列间距），不新增竖线。
+const double kColumnGap = 8;
+
+/// 单元格内部横向内边距。
+const double kCellHorizontalPadding = 8;
+
+/// 单元格内部纵向内边距。
+const double kCellVerticalPadding = 12;
+
+/// 行最小高度（单行紧凑）。
+const double kMinRowHeight = 44;
+
 /// 冻结（固定在最左侧、不随横向滚动）的列 key。
 const Set<String> kFrozenColumnKeys = <String>{'name'};
 
@@ -214,30 +226,33 @@ int? _reminderDiff(CustomerContact contact, {DateTime? today}) {
   return target.difference(base).inDays;
 }
 
-/// 行高：单行 32（紧凑），跟进记录/备注按实际换行估算增高，保证全量可见。
-double contactRowHeight(CustomerContact contact) {
-  int lines = 1;
-  int recordLines = 0;
-  for (final String key in <String>['records', 'records2', 'records3']) {
-    for (final Map<String, dynamic> item in ContactGridAdapter.recordItems(
-      contact.note[key],
-    )) {
-      recordLines += _visualLines(
-        ContactGridAdapter.formatRecordLine(item),
-        30,
-      );
-    }
+/// 行高：按各列真实文本宽度用 [TextPainter] 测高，取最大列高 + 上下内边距，
+/// **不设上限**（所有列内容都能完整显示，不再按字符数估算导致裁切）。
+double contactRowHeight(
+  CustomerContact contact, {
+  List<ContactTableColumn> columns = kContactTableColumns,
+  Map<String, double>? widths,
+}) {
+  double maxText = 0;
+  for (final ContactTableColumn column in columns) {
+    final String text = contactCellText(column, contact);
+    if (text.isEmpty) continue;
+    final double width =
+        (widths?[column.key] ?? column.width) - kCellHorizontalPadding * 2;
+    if (width <= 0) continue;
+    final TextPainter painter = TextPainter(
+      text: TextSpan(
+        text: text,
+        style: const TextStyle(fontSize: 12.5, height: 1.35),
+      ),
+      textDirection: TextDirection.ltr,
+      maxLines: null,
+    )..layout(maxWidth: width);
+    if (painter.height > maxText) maxText = painter.height;
+    painter.dispose();
   }
-  if (recordLines > lines) lines = recordLines;
-  final int remarkLines = _visualLines('${contact.note['remark'] ?? ''}', 28);
-  if (remarkLines > lines) lines = remarkLines;
-  final double base = 20.0 + (lines - 1) * 18.0 + 12.0;
-  return base < 32.0 ? 32.0 : base;
-}
-
-int _visualLines(String text, int charsPerLine) {
-  if (text.isEmpty) return 0;
-  return (text.length + charsPerLine - 1) ~/ charsPerLine;
+  final double content = maxText + kCellVerticalPadding * 2;
+  return content < kMinRowHeight ? kMinRowHeight : content;
 }
 
 /// 按列排序；无值的记录排最后。

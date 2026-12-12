@@ -39,6 +39,13 @@ class _ContactRecordsEditorState extends State<ContactRecordsEditor> {
       )
       .toList();
 
+  /// 当前悬停的行下标（用于把删除图标染红）。
+  int? _hoveredIndex;
+
+  static const Color _dateColor = Color(0xFF909399);
+  static const Color _deleteIdle = Color(0xFFC0C4CC);
+  static const Color _deleteHover = Color(0xFFF56C6C);
+
   @override
   void dispose() {
     for (final _RecordRow row in _rows) {
@@ -89,7 +96,7 @@ class _ContactRecordsEditorState extends State<ContactRecordsEditor> {
   @override
   Widget build(BuildContext context) {
     return AlertDialog(
-      title: Text(widget.title),
+      title: Text(widget.title, style: const TextStyle(fontSize: 16)),
       content: SizedBox(
         width: 460,
         height: 340,
@@ -108,46 +115,99 @@ class _ContactRecordsEditorState extends State<ContactRecordsEditor> {
                       itemCount: _rows.length,
                       itemBuilder: (BuildContext context, int index) {
                         final _RecordRow row = _rows[index];
-                        return Padding(
-                          padding: const EdgeInsets.only(bottom: 8),
-                          child: Row(
-                            crossAxisAlignment: CrossAxisAlignment.start,
-                            children: <Widget>[
-                              TextButton(
-                                onPressed: () => _pickDate(index),
-                                child: Text(_formatDate(row.at)),
-                              ),
-                              const SizedBox(width: 4),
-                              Expanded(
-                                child: TextField(
-                                  controller: row.controller,
-                                  minLines: 1,
-                                  maxLines: 3,
-                                  decoration: const InputDecoration(
-                                    isDense: true,
-                                    border: OutlineInputBorder(),
-                                    hintText: '沟通内容',
+                        final bool hovered = _hoveredIndex == index;
+                        return MouseRegion(
+                          onEnter: (_) =>
+                              setState(() => _hoveredIndex = index),
+                          onExit: (_) => setState(() {
+                            if (_hoveredIndex == index) _hoveredIndex = null;
+                          }),
+                          child: Padding(
+                            padding: const EdgeInsets.only(bottom: 12),
+                            child: Row(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: <Widget>[
+                                TextButton(
+                                  onPressed: () => _pickDate(index),
+                                  style: TextButton.styleFrom(
+                                    foregroundColor: _dateColor,
+                                    padding: const EdgeInsets.symmetric(
+                                      horizontal: 8,
+                                      vertical: 6,
+                                    ),
+                                    minimumSize: const Size(0, 34),
+                                    tapTargetSize:
+                                        MaterialTapTargetSize.shrinkWrap,
+                                  ),
+                                  child: Text(
+                                    _formatDate(row.at),
+                                    style: const TextStyle(fontSize: 12),
                                   ),
                                 ),
-                              ),
-                              IconButton(
-                                tooltip: '删除这条',
-                                icon: const Icon(
-                                  Icons.delete_outline,
-                                  size: 18,
+                                const SizedBox(width: 8),
+                                Expanded(
+                                  child: TextField(
+                                    controller: row.controller,
+                                    minLines: 1,
+                                    maxLines: 4,
+                                    style: const TextStyle(fontSize: 12.5),
+                                    decoration: InputDecoration(
+                                      isDense: true,
+                                      hintText: '沟通内容',
+                                      hintStyle: const TextStyle(
+                                        fontSize: 12.5,
+                                        color: Color(0xFF98A2B3),
+                                      ),
+                                      filled: true,
+                                      fillColor: const Color(0xFFF9F9F9),
+                                      contentPadding:
+                                          const EdgeInsets.symmetric(
+                                            horizontal: 10,
+                                            vertical: 9,
+                                          ),
+                                      border: OutlineInputBorder(
+                                        borderRadius: BorderRadius.circular(8),
+                                        borderSide: BorderSide.none,
+                                      ),
+                                      enabledBorder: OutlineInputBorder(
+                                        borderRadius: BorderRadius.circular(8),
+                                        borderSide: const BorderSide(
+                                          color: Color(0xFFEAECF0),
+                                        ),
+                                      ),
+                                      focusedBorder: OutlineInputBorder(
+                                        borderRadius: BorderRadius.circular(8),
+                                        borderSide: const BorderSide(
+                                          color: Color(0xFF344054),
+                                        ),
+                                      ),
+                                    ),
+                                  ),
                                 ),
-                                onPressed: () => _remove(index),
-                              ),
-                            ],
+                                const SizedBox(width: 8),
+                                IconButton(
+                                  tooltip: '删除这条',
+                                  visualDensity: VisualDensity.compact,
+                                  icon: Icon(
+                                    Icons.delete_outline,
+                                    size: 18,
+                                    color: hovered ? _deleteHover : _deleteIdle,
+                                  ),
+                                  onPressed: () => _remove(index),
+                                ),
+                              ],
+                            ),
                           ),
                         );
                       },
                     ),
             ),
-            Align(
-              alignment: Alignment.centerLeft,
+            Center(
               child: TextButton.icon(
                 onPressed: _add,
+                style: TextButton.styleFrom(
+                  foregroundColor: const Color(0xFF344054),
+                ),
                 icon: const Icon(Icons.add, size: 18),
                 label: const Text('新增一条'),
               ),

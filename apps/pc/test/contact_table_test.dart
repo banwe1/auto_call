@@ -110,18 +110,72 @@ void main() {
     expect(contactStatusBackground(later, today: today), isNull);
   });
 
-  test('行高随跟进记录条数增长，单行保持 32', () {
-    expect(contactRowHeight(_contact()), 32);
+  test('行高按列宽测高且无上限，最小 44', () {
+    expect(contactRowHeight(_contact()), greaterThanOrEqualTo(kMinRowHeight));
     final CustomerContact many = _contact(
       records: <Map<String, dynamic>>[
-        <String, dynamic>{'text': 'a'},
-        <String, dynamic>{'text': 'b'},
-        <String, dynamic>{'text': 'c'},
+        for (int i = 0; i < 12; i++)
+          <String, dynamic>{
+            'at': '2026-12-09T10:00:00.000',
+            'text': '第 $i 条比较长的跟进记录内容，用来触发多行换行与行高增长',
+          },
       ],
     );
-    // 3 条 records + 默认的 1 条 records2 = 4 行：20 + 3*18 + 12 = 86。
-    expect(contactRowHeight(many), 86);
+    final double tall = contactRowHeight(many);
+    expect(tall, greaterThan(kMinRowHeight));
+    // 列宽越窄，同一内容需要更多行，行高应单调增加（证明没有写死上限）。
+    final double narrow = contactRowHeight(
+      many,
+      widths: <String, double>{'records': 120},
+    );
+    expect(narrow, greaterThanOrEqualTo(tall));
   });
+  testWidgets('列顺序与列宽覆盖生效', (WidgetTester tester) async {
+    final ContactTableController controller = ContactTableController();
+    addTearDown(controller.dispose);
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Scaffold(
+          body: SizedBox(
+            width: 2400,
+            height: 400,
+            child: ContactTable(
+              rows: <CustomerContact>[_contact()],
+              controller: controller,
+              onEditRequested: (CustomerContact _) {},
+              columnOrder: const <String>[
+                'name',
+                'remark',
+                'contactAt',
+                'intervalDays',
+                'nextAt',
+                'reminder',
+                'phone',
+                'records',
+                'phone2',
+                'records2',
+                'phone3',
+                'records3',
+                'type',
+                'extra1',
+                'extra2',
+                'extra3',
+                'lastDialedAt',
+                'dialCount',
+                'updatedAt',
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    // 「备注」被排到可滚动列首位，应出现在「联系时间」左侧。
+    final double remarkX = tester.getTopLeft(find.text('备注')).dx;
+    final double contactAtX = tester.getTopLeft(find.text('联系时间')).dx;
+    expect(remarkX, lessThan(contactAtX));
+  });
+
   test('控制器维护勾选与业务撤销栈', () async {
     final ContactTableController controller = ContactTableController();
     addTearDown(controller.dispose);

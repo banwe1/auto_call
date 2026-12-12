@@ -1,3 +1,4 @@
+import 'package:auto_call_pc/pc_hub/table/contact_table_columns.dart';
 import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 
@@ -43,7 +44,9 @@ class EditableCell extends StatefulWidget {
 
 class _EditableCellState extends State<EditableCell> {
   static const Color _text = Color(0xFF1F2937);
-  static const Color _hover = Color(0xFFF0F6FF);
+  static const Color _hover = Color(0xFFE9F1FE);
+  static const Color _inputFill = Color(0xFFF9F9F9);
+  static const Color _focusBorder = Color(0xFF344054);
 
   final FocusNode _focus = FocusNode();
   late TextEditingController _controller;
@@ -145,7 +148,7 @@ class _EditableCellState extends State<EditableCell> {
   Widget build(BuildContext context) {
     if (_editing) {
       return Container(
-        padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+        padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 4),
         alignment: _alignment,
         child: Focus(
           onKeyEvent: _onKey,
@@ -163,12 +166,23 @@ class _EditableCellState extends State<EditableCell> {
             decoration: InputDecoration(
               isDense: true,
               hintText: widget.hint,
+              filled: true,
+              fillColor: _inputFill,
               contentPadding: const EdgeInsets.symmetric(
-                horizontal: 6,
-                vertical: 6,
+                horizontal: 8,
+                vertical: 7,
               ),
               border: OutlineInputBorder(
-                borderRadius: BorderRadius.circular(4),
+                borderRadius: BorderRadius.circular(6),
+                borderSide: BorderSide.none,
+              ),
+              enabledBorder: OutlineInputBorder(
+                borderRadius: BorderRadius.circular(6),
+                borderSide: const BorderSide(color: Color(0xFFEAECF0)),
+              ),
+              focusedBorder: OutlineInputBorder(
+                borderRadius: BorderRadius.circular(6),
+                borderSide: const BorderSide(color: _focusBorder),
               ),
             ),
             onSubmitted: (String _) => _commit(),
@@ -177,6 +191,18 @@ class _EditableCellState extends State<EditableCell> {
         ),
       );
     }
+    final Widget label = Text(
+      widget.text,
+      textAlign: widget.align,
+      maxLines: null,
+      overflow: TextOverflow.clip,
+      softWrap: true,
+      style: TextStyle(
+        fontSize: 12.5,
+        height: 1.35,
+        color: widget.foreground ?? _text,
+      ),
+    );
     return MouseRegion(
       cursor: SystemMouseCursors.text,
       onEnter: (_) => setState(() => _hovered = true),
@@ -185,23 +211,19 @@ class _EditableCellState extends State<EditableCell> {
         behavior: HitTestBehavior.opaque,
         onTap: _start,
         child: Container(
-          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+          padding: const EdgeInsets.symmetric(
+            horizontal: kCellHorizontalPadding,
+            vertical: kCellVerticalPadding,
+          ),
           alignment: _alignment,
           color: _hovered ? _hover : null,
-          child: Text(
-            widget.text,
-            textAlign: widget.align,
-            maxLines: widget.multiline ? null : 2,
-            overflow: widget.multiline
-                ? TextOverflow.clip
-                : TextOverflow.ellipsis,
-            softWrap: true,
-            style: TextStyle(
-              fontSize: 12.5,
-              height: 1.35,
-              color: widget.foreground ?? _text,
-            ),
-          ),
+          child: widget.text.isEmpty
+              ? label
+              : Tooltip(
+                  message: widget.text,
+                  waitDuration: const Duration(milliseconds: 600),
+                  child: label,
+                ),
         ),
       ),
     );

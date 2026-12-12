@@ -137,6 +137,15 @@ class _PcHubHomePageState extends State<PcHubHomePage> {
   int _pageSize = 20;
   int _page = 0;
 
+  /// 行顺序快照：仅在排序/搜索/筛选/页签/记录集合变化时重算；
+  /// 行内编辑只更新值、不触发重排，避免行“跳动”。
+  List<String> _orderSnapshot = <String>[];
+  String? _orderSignature;
+
+  /// 表格底部状态提示（替代 SnackBar，避免遮挡底部页签）。
+  String? _statusMessage;
+  Timer? _statusTimer;
+
   /// 回收站对话框的刷新句柄；关闭后置 null，撤销恢复时用它同步列表。
   StateSetter? _trashDialogRefresh;
 
@@ -188,6 +197,7 @@ class _PcHubHomePageState extends State<PcHubHomePage> {
   void dispose() {
     _flushTimer?.cancel();
     _viewStateTimer?.cancel();
+    _statusTimer?.cancel();
     _tableController.dispose();
     HardwareKeyboard.instance.removeHandler(_handleGlobalKey);
     if (_viewStateDirty) unawaited(_saveViewState());
@@ -256,8 +266,8 @@ class _PcHubHomePageState extends State<PcHubHomePage> {
     return <CustomerContact>[draft, ...rows];
   }
 
-  /// 当前页签 + 搜索 + 列筛选 + 排序后的可见记录。
-  List<CustomerContact> _visibleContacts() {
+  /// 过滤（页签 + 搜索 + 列筛选），不含排序。
+  List<CustomerContact> _filteredContacts() {
     final String query = _query.trim().toLowerCase();
     final List<CustomerContact> result = _displayRecords
         .where((CustomerContact contact) => contactTagOf(contact) == _activeTag)
@@ -292,15 +302,50 @@ class _PcHubHomePageState extends State<PcHubHomePage> {
           return true;
         })
         .toList();
-    final String? sortKey = _sortKey;
-    if (sortKey == null) {
-      result.sort(ContactGridAdapter.compareByNextContact);
-    } else {
-      result.sort((CustomerContact a, CustomerContact b) {
-        final int value = compareContacts(a, b, sortKey);
-        return _sortAscending ? value : -value;
-      });
+    return result;
+  }
+
+  /// 当前可见记录：过滤后按“顺序快照”输出。
+  /// 只有排序/搜索/筛选/页签或记录集合变化时才重排；行内编辑仅改值不重排。
+  List<CustomerContact> _visibleContacts() {
+    final List<CustomerContact> filtered = _filteredContacts();
+    final String filterSig =
+        (_filters.entries.toList()
+              ..sort(
+                (MapEntry<String, String> a, MapEntry<String, String> b) =>
+                    a.key.compareTo(b.key),
+              ))
+            .map((MapEntry<String, String> e) => '${e.key}=${e.value}')
+            .join('&');
+    final String signature =
+        '$_sortKey|$_sortAscending|$_activeTag|${_query.trim()}|$filterSig|'
+        '${filtered.map((CustomerContact c) => c.uid).join(',')}';
+    if (signature != _orderSignature) {
+      final List<CustomerContact> ordered = List<CustomerContact>.of(filtered);
+      final String? sortKey = _sortKey;
+      if (sortKey == null) {
+        ordered.sort(ContactGridAdapter.compareByNextContact);
+      } else {
+        ordered.sort((CustomerContact a, CustomerContact b) {
+          final int value = compareContacts(a, b, sortKey);
+          return _sortAscending ? value : -value;
+        });
+      }
+      _orderSnapshot = ordered
+          .map((CustomerContact c) => c.uid)
+          .toList(growable: false);
+      _orderSignature = signature;
     }
+    final Map<String, CustomerContact> byUid = <String, CustomerContact>{
+      for (final CustomerContact c in filtered) c.uid: c,
+    };
+    final List<CustomerContact> result = <CustomerContact>[];
+    for (final String uid in _orderSnapshot) {
+      final CustomerContact? c = byUid.remove(uid);
+      if (c != null) result.add(c);
+    }
+    // 兜底：快照里没有的新记录（正常会随 signature 变化重算）。
+    result.addAll(byUid.values);
     return result;
   }
 
@@ -403,8 +448,13 @@ class _PcHubHomePageState extends State<PcHubHomePage> {
 
   void _toast(String message) {
     if (!mounted) return;
-    ScaffoldMessenger.of(context)
-        .showSnackBar(SnackBar(content: Text(message)));
+    _statusTimer?.cancel();
+    setState(() => _statusMessage = message);
+    _statusTimer = Timer(const Duration(milliseconds: 1800), () {
+      if (mounted && _statusMessage == message) {
+        setState(() => _statusMessage = null);
+      }
+    });
   }
 
   Future<void> _flushPendingEdits() async {
@@ -583,6 +633,56 @@ class _PcHubHomePageState extends State<PcHubHomePage> {
       _page = 0;
     });
     _toast('已清除列筛选');
+  }
+
+  /// 列宽调整：夹取 60–600，写回界面状态并持久化。
+  void _handleColumnResized(String key, double width) {
+    final double clamped = width.clamp(60.0, 600.0);
+    setState(() {
+      _viewState = _viewState.copyWith(
+        columnWidths: <String, double>{
+          ..._viewState.columnWidths,
+          key: clamped,
+        },
+      );
+    });
+    _markViewStateDirty();
+  }
+
+  /// 当前完整列序（保存的在前，缺省按定义顺序补齐）。
+  List<String> _currentColumnOrder() {
+    final List<String> all = kContactTableColumns
+        .map((ContactTableColumn c) => c.key)
+        .toList();
+    final List<String> order = <String>[];
+    for (final String key in _viewState.columnOrder) {
+      if (all.contains(key) && !order.contains(key)) order.add(key);
+    }
+    for (final String key in all) {
+      if (!order.contains(key)) order.add(key);
+    }
+    return order;
+  }
+
+  /// 列顺序调整：仅重排可滚动列，冻结列（姓名）保持固定。
+  void _handleColumnReordered(int oldIndex, int newIndex) {
+    final List<String> order = _currentColumnOrder();
+    final List<String> scroll = order
+        .where((String key) => !kFrozenColumnKeys.contains(key))
+        .toList();
+    if (oldIndex < 0 || oldIndex >= scroll.length) return;
+    if (newIndex < 0 || newIndex >= scroll.length) return;
+    final String moved = scroll.removeAt(oldIndex);
+    scroll.insert(newIndex, moved);
+    final List<String> frozen = order
+        .where((String key) => kFrozenColumnKeys.contains(key))
+        .toList();
+    setState(() {
+      _viewState = _viewState.copyWith(
+        columnOrder: <String>[...frozen, ...scroll],
+      );
+    });
+    _markViewStateDirty();
   }
 
   void _handleAddRow() {
@@ -1287,11 +1387,28 @@ class _PcHubHomePageState extends State<PcHubHomePage> {
                       filterValues: _filters,
                       filterResetToken: _filterResetToken,
                       onFilterChanged: _handleFilterChanged,
+                      columnOrder: _viewState.columnOrder,
+                      columnWidths: _viewState.columnWidths,
+                      onColumnResized: _handleColumnResized,
+                      onColumnReordered: _handleColumnReordered,
                       emptyText: _query.trim().isEmpty && _filters.isEmpty
                           ? '暂无客户'
                           : '没有匹配的客户',
                     ),
             ),
+            if (_statusMessage != null)
+              Padding(
+                padding: const EdgeInsets.only(top: 6, bottom: 2),
+                child: Center(
+                  child: Text(
+                    _statusMessage!,
+                    style: const TextStyle(
+                      fontSize: 12.5,
+                      color: Color(0xFF667085),
+                    ),
+                  ),
+                ),
+              ),
             _buildBottomBar(tags, activeTag, visible.length, pages),
           ],
         ),
