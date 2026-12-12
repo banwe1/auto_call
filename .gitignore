@@ -65,3 +65,14 @@ docs/
 # 备份文件一律不入库
 *.bak
 *.bak-*
+
+# dev-mcp / mcp-probe-kit 等本地 MCP 工具生成的配置与状态（不入库）
+.project-context.json
+.project_brain/
+.mcp-probe-kit/
+# GitNexus 本地索引产物（巨大二进制/图库，不入库）
+.gitnexus/
+
+# AI 入口文件（本地开发用，不随仓库分发）
+.agents/
+AGENTS.md
