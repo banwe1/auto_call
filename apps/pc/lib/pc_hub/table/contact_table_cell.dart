@@ -1,0 +1,244 @@
+import 'package:flutter/services.dart';
+import 'package:material_ui/material_ui.dart';
+
+/// 可点击进入编辑的单元格。
+///
+/// - 单击进入编辑，自动聚焦并全选；
+/// - `Enter` / 失焦提交，`Esc` 取消；
+/// - 非编辑态 hover 显示浅色背景与文本光标，提示可编辑。
+class EditableCell extends StatefulWidget {
+  const EditableCell({
+    super.key,
+    required this.text,
+    required this.onCommit,
+    this.align = TextAlign.left,
+    this.multiline = false,
+    this.foreground,
+    this.hint,
+    this.startEditing = false,
+  });
+
+  /// 当前展示文本。
+  final String text;
+
+  /// 提交回调；仅在内容变化时触发。
+  final ValueChanged<String> onCommit;
+
+  final TextAlign align;
+
+  /// 是否允许多行（备注等）。
+  final bool multiline;
+
+  /// 文字颜色（状态染色时由行传入）。
+  final Color? foreground;
+
+  final String? hint;
+
+  /// 挂载后立即进入编辑（新增草稿行自动聚焦姓名）。
+  final bool startEditing;
+
+  @override
+  State<EditableCell> createState() => _EditableCellState();
+}
+
+class _EditableCellState extends State<EditableCell> {
+  static const Color _text = Color(0xFF1F2937);
+  static const Color _hover = Color(0xFFF0F6FF);
+
+  final FocusNode _focus = FocusNode();
+  late TextEditingController _controller;
+  bool _editing = false;
+  bool _hovered = false;
+  bool _done = false;
+
+  @override
+  void initState() {
+    super.initState();
+    _controller = TextEditingController(text: widget.text);
+    _focus.addListener(_onFocusChanged);
+    if (widget.startEditing) {
+      _editing = true;
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted) _focus.requestFocus();
+      });
+    }
+  }
+
+  @override
+  void didUpdateWidget(covariant EditableCell oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (!_editing && oldWidget.text != widget.text) {
+      _controller.text = widget.text;
+    }
+    if (widget.startEditing && !oldWidget.startEditing && !_editing) {
+      _editing = true;
+      _done = false;
+      _controller.text = widget.text;
+      _controller.selection = TextSelection(
+        baseOffset: 0,
+        extentOffset: widget.text.length,
+      );
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted) _focus.requestFocus();
+      });
+    }
+  }
+
+  @override
+  void dispose() {
+    _focus.removeListener(_onFocusChanged);
+    _focus.dispose();
+    _controller.dispose();
+    super.dispose();
+  }
+
+  void _onFocusChanged() {
+    if (!_focus.hasFocus && _editing) _commit();
+  }
+
+  void _start() {
+    if (_editing) return;
+    setState(() {
+      _editing = true;
+      _done = false;
+      _controller.text = widget.text;
+      _controller.selection = TextSelection(
+        baseOffset: 0,
+        extentOffset: widget.text.length,
+      );
+    });
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted) _focus.requestFocus();
+    });
+  }
+
+  void _commit() {
+    if (_done) return;
+    _done = true;
+    final String value = _controller.text;
+    if (mounted) setState(() => _editing = false);
+    if (value != widget.text) widget.onCommit(value);
+  }
+
+  void _cancel() {
+    _done = true;
+    _controller.text = widget.text;
+    if (mounted) setState(() => _editing = false);
+  }
+
+  KeyEventResult _onKey(FocusNode node, KeyEvent event) {
+    if (event is KeyDownEvent &&
+        event.logicalKey == LogicalKeyboardKey.escape) {
+      _cancel();
+      return KeyEventResult.handled;
+    }
+    return KeyEventResult.ignored;
+  }
+
+  Alignment get _alignment => widget.align == TextAlign.center
+      ? Alignment.center
+      : (widget.align == TextAlign.right
+            ? Alignment.centerRight
+            : Alignment.centerLeft);
+
+  @override
+  Widget build(BuildContext context) {
+    if (_editing) {
+      return Container(
+        padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+        alignment: _alignment,
+        child: Focus(
+          onKeyEvent: _onKey,
+          child: TextField(
+            controller: _controller,
+            focusNode: _focus,
+            autofocus: true,
+            maxLines: widget.multiline ? null : 1,
+            textAlign: widget.align,
+            style: TextStyle(
+              fontSize: 12.5,
+              height: 1.35,
+              color: widget.foreground ?? _text,
+            ),
+            decoration: InputDecoration(
+              isDense: true,
+              hintText: widget.hint,
+              contentPadding: const EdgeInsets.symmetric(
+                horizontal: 6,
+                vertical: 6,
+              ),
+              border: OutlineInputBorder(
+                borderRadius: BorderRadius.circular(4),
+              ),
+            ),
+            onSubmitted: (String _) => _commit(),
+            onTapOutside: (_) => _commit(),
+          ),
+        ),
+      );
+    }
+    return MouseRegion(
+      cursor: SystemMouseCursors.text,
+      onEnter: (_) => setState(() => _hovered = true),
+      onExit: (_) => setState(() => _hovered = false),
+      child: GestureDetector(
+        behavior: HitTestBehavior.opaque,
+        onTap: _start,
+        child: Container(
+          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+          alignment: _alignment,
+          color: _hovered ? _hover : null,
+          child: Text(
+            widget.text,
+            textAlign: widget.align,
+            maxLines: widget.multiline ? null : 2,
+            overflow: widget.multiline
+                ? TextOverflow.clip
+                : TextOverflow.ellipsis,
+            softWrap: true,
+            style: TextStyle(
+              fontSize: 12.5,
+              height: 1.35,
+              color: widget.foreground ?? _text,
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+/// 状态胶囊：逾期 / 今天 / 明天。
+class StatusBadge extends StatelessWidget {
+  const StatusBadge({
+    super.key,
+    required this.text,
+    required this.foreground,
+    required this.background,
+  });
+
+  final String text;
+  final Color foreground;
+  final Color background;
+
+  @override
+  Widget build(BuildContext context) {
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
+      decoration: BoxDecoration(
+        color: background,
+        borderRadius: BorderRadius.circular(999),
+      ),
+      child: Text(
+        text,
+        maxLines: 1,
+        overflow: TextOverflow.ellipsis,
+        style: TextStyle(
+          fontSize: 12,
+          fontWeight: FontWeight.w600,
+          color: foreground,
+        ),
+      ),
+    );
+  }
+}

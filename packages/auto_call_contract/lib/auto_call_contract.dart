@@ -3,4 +3,5 @@ library auto_call_contract;
 export 'src/contact_uid.dart';
 export 'src/customer_contact.dart';
 export 'src/customer_sync_engine.dart';
+export 'src/dial_task.dart';
 export 'src/sync_protocol.dart';

@@ -9,6 +9,7 @@ import 'CustomerSyncService.dart';
 import 'NumberMeta.dart';
 import 'PcHubAutoSync.dart';
 import 'PcHubClient.dart';
+import 'PcHubCommandHandler.dart';
 import 'PcHubLiveSync.dart';
 import 'PcHubOutbox.dart';
 import 'PcHubSettingsStore.dart';
@@ -38,6 +39,13 @@ final pcHubAutoSyncProvider = Provider<PcHubAutoSync>((ref) {
         coordinator.notifyRemoteChanged();
       },
     ),
+    onLiveCreated: (PcHubLiveSync live) {
+      final PcHubCommandHandler handler = PcHubCommandHandler(
+        ref: ref,
+        send: live.sendMessage,
+      );
+      live.onCommand = handler.handle;
+    },
     runSync: (PcHubClient client) async {
       final PcHubSettings settings = await store.load();
       final PcHubSyncService service = PcHubSyncService(

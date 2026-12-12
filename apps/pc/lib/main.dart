@@ -5,6 +5,7 @@ import 'dart:typed_data';
 import 'package:auto_call_contract/auto_call_contract.dart';
 import 'package:auto_call_pc/pc_hub/contact_dedupe.dart';
 import 'package:auto_call_pc/pc_hub/contact_grid_adapter.dart';
+import 'package:auto_call_pc/pc_hub/device/device_panel.dart';
 import 'package:auto_call_pc/pc_hub/pc_hub_credentials.dart';
 import 'package:auto_call_pc/pc_hub/pc_hub_mdns.dart';
 import 'package:auto_call_pc/pc_hub/pc_hub_server.dart';
@@ -12,6 +13,7 @@ import 'package:auto_call_pc/pc_hub/pc_hub_settings_page.dart';
 import 'package:auto_call_pc/pc_hub/pc_hub_storage.dart';
 import 'package:auto_call_pc/pc_hub/pc_hub_ui_state.dart';
 import 'package:auto_call_pc/pc_hub/table/contact_table.dart';
+import 'package:auto_call_pc/pc_hub/table/contact_records_editor.dart';
 import 'package:auto_call_pc/pc_hub/table/contact_table_columns.dart';
 import 'package:auto_call_pc/pc_hub/table/contact_table_controller.dart';
 import 'package:auto_call_pc/pc_hub/pc_xlsx_file_gateway.dart';
@@ -111,6 +113,17 @@ class _PcHubHomePageState extends State<PcHubHomePage> {
   final ContactTableController _tableController = ContactTableController();
   final Map<String, CustomerContact> _pendingEdits =
       <String, CustomerContact>{};
+
+  /// 行内编辑的即时显示覆盖：落盘前先用它渲染，避免输入后回闪旧值。
+  final Map<String, CustomerContact> _inlineDrafts =
+      <String, CustomerContact>{};
+
+  /// 新增草稿行（尚未落库）；电话为空不写盘，切换页签即丢弃。
+  CustomerContact? _draft;
+  String? _autoEditUid;
+
+  /// 最近一次下发的拨号任务 ID（远程控制用）。
+  String? _lastTaskId;
   Timer? _flushTimer;
 
   /// 当前搜索（仅作用于选中页签）。
@@ -159,6 +172,9 @@ class _PcHubHomePageState extends State<PcHubHomePage> {
     _uiStorage = FilePcHubUiStateStorage.atPath(
       widget.uiStateFile ?? File(_join(base, 'pc_hub_ui_state.json')),
     );
+    _server.onDevicesChanged = () {
+      if (mounted) setState(() {});
+    };
     unawaited(_loadViewState());
     HardwareKeyboard.instance.addHandler(_handleGlobalKey);
     if (widget.autoStart) {
@@ -225,10 +241,25 @@ class _PcHubHomePageState extends State<PcHubHomePage> {
   static String _join(String a, String b) =>
       <String>[a, b].join(Platform.pathSeparator);
 
+  /// 展示用记录：行内编辑落盘前用 [_inlineDrafts] 覆盖，避免输入后回闪旧值。
+  List<CustomerContact> get _displayRecords {
+    if (_inlineDrafts.isEmpty) return _server.records;
+    return _server.records
+        .map((CustomerContact c) => _inlineDrafts[c.uid] ?? c)
+        .toList();
+  }
+
+  /// 把草稿行放在当前页首行。
+  List<CustomerContact> _withDraftRow(List<CustomerContact> rows) {
+    final CustomerContact? draft = _draft;
+    if (draft == null) return rows;
+    return <CustomerContact>[draft, ...rows];
+  }
+
   /// 当前页签 + 搜索 + 列筛选 + 排序后的可见记录。
   List<CustomerContact> _visibleContacts() {
     final String query = _query.trim().toLowerCase();
-    final List<CustomerContact> result = _server.records
+    final List<CustomerContact> result = _displayRecords
         .where((CustomerContact contact) => contactTagOf(contact) == _activeTag)
         .where((CustomerContact contact) {
           if (query.isEmpty) return true;
@@ -343,6 +374,8 @@ class _PcHubHomePageState extends State<PcHubHomePage> {
 
   void _setActiveTag(String tag) {
     setState(() {
+      _draft = null;
+      _autoEditUid = null;
       _activeTag = tag;
       _page = 0;
       _filters.clear();
@@ -383,6 +416,113 @@ class _PcHubHomePageState extends State<PcHubHomePage> {
     );
     _pendingEdits.clear();
     await _server.upsertMany(contacts);
+    // 落库后清掉即时覆盖，改由真实数据源渲染。
+    _inlineDrafts.clear();
+    if (mounted) setState(() {});
+  }
+
+  /// 行内编辑提交：整条重建、版本+1、即时覆盖显示，300ms 防抖落库。
+  void _applyInlineEdit(
+    CustomerContact contact,
+    ContactTableColumn column,
+    String value,
+  ) {
+    final String? error = validateCellInput(column, value);
+    if (error != null) {
+      _toast(error);
+      return;
+    }
+    // 草稿行：更新草稿；电话非空才真正落库。
+    final CustomerContact? draft = _draft;
+    if (draft != null && draft.uid == contact.uid) {
+      final CustomerContact updatedDraft = buildContactWithCellEdit(
+        draft,
+        column,
+        value,
+      );
+      if (updatedDraft.phone.trim().isEmpty) {
+        setState(() => _draft = updatedDraft);
+        return;
+      }
+      final DateTime now = DateTime.now();
+      final CustomerContact committed = CustomerContact(
+        uid: updatedDraft.uid,
+        name: updatedDraft.name.trim().isEmpty
+            ? updatedDraft.phone
+            : updatedDraft.name,
+        phone: updatedDraft.phone,
+        phone2: updatedDraft.phone2,
+        tag: updatedDraft.tag,
+        rating: 1,
+        createdAt: now,
+        note: updatedDraft.note,
+        version: 1,
+        updatedAt: now,
+      );
+      unawaited(_server.upsert(committed));
+      setState(() {
+        _draft = null;
+        _autoEditUid = null;
+      });
+      _toast('已新增客户');
+      return;
+    }
+    final CustomerContact current = _inlineDrafts[contact.uid] ?? contact;
+    final CustomerContact updated = buildContactWithCellEdit(
+      current,
+      column,
+      value,
+    );
+    _queueContactUpdate(updated);
+  }
+
+  /// 把一条修改写入即时覆盖与防抖队列（300ms 后单次广播、单次落盘）。
+  void _queueContactUpdate(CustomerContact updated) {
+    _inlineDrafts[updated.uid] = updated;
+    _pendingEdits[updated.uid] = updated;
+    _flushTimer?.cancel();
+    _flushTimer = Timer(const Duration(milliseconds: 300), () {
+      unawaited(_flushPendingEdits());
+    });
+    setState(() {});
+  }
+
+  /// 跟进记录编辑：整条重建，`note[groupKey]` 存 `[{at, text}]`（清空则删键）。
+  Future<void> _applyRecordsEdit(
+    CustomerContact contact,
+    String groupKey,
+  ) async {
+    final CustomerContact current = _inlineDrafts[contact.uid] ?? contact;
+    String title = '电话1跟进记录';
+    if (groupKey == 'records2') title = '电话2跟进记录';
+    if (groupKey == 'records3') title = '电话3跟进记录';
+    await showContactRecordsEditor(
+      context: context,
+      title: title,
+      initial: ContactGridAdapter.recordItems(current.note[groupKey]),
+      onSave: (List<Map<String, dynamic>> items) {
+        final Map<String, dynamic> note = <String, dynamic>{...current.note};
+        if (items.isEmpty) {
+          note.remove(groupKey);
+        } else {
+          note[groupKey] = items;
+        }
+        final CustomerContact updated = CustomerContact(
+          uid: current.uid,
+          name: current.name,
+          phone: current.phone,
+          phone2: current.phone2,
+          tag: current.tag,
+          rating: current.rating,
+          createdAt: current.createdAt,
+          note: note,
+          version: current.version + 1,
+          updatedAt: DateTime.now(),
+          deletedAt: current.deletedAt,
+        );
+        _queueContactUpdate(updated);
+      },
+    );
   }
 
   /// 读取表格外观状态；读失败按默认值继续，不影响联系人数据。
@@ -447,7 +587,35 @@ class _PcHubHomePageState extends State<PcHubHomePage> {
 
   void _handleAddRow() {
     if (_starting) return;
-    unawaited(_openEditor());
+    _discardEmptyDraft();
+    final DateTime now = DateTime.now();
+    final String uid = ContactUid.generate();
+    setState(() {
+      _draft = CustomerContact(
+        uid: uid,
+        name: '',
+        phone: '',
+        tag: _activeTag,
+        rating: 1,
+        createdAt: now,
+        note: <String, dynamic>{'uid': uid, 'type': 'A', 'intervalDays': 0},
+        version: 0,
+        updatedAt: now,
+      );
+      _autoEditUid = uid;
+      _page = 0;
+    });
+  }
+
+  /// 丢弃未填电话的草稿行（切换页签 / 再次新增时调用）。
+  void _discardEmptyDraft() {
+    final CustomerContact? draft = _draft;
+    if (draft == null) return;
+    if (draft.phone.trim().isNotEmpty) return;
+    setState(() {
+      _draft = null;
+      _autoEditUid = null;
+    });
   }
 
   /// 撤销最近一步（删除 / 恢复 / 查重合并）。
@@ -563,6 +731,109 @@ class _PcHubHomePageState extends State<PcHubHomePage> {
         ? '，跳过 ${result.skipped} 条（无电话）'
         : '';
     _toast('粘贴完成：新增 ${result.added} 条，更新 ${result.updated} 条$skipped');
+  }
+
+  /// 当前页记录（未勾选时的复制 / 剪切来源）。
+  List<CustomerContact> _currentPageRecords() {
+    return _pageRows(_visibleContacts());
+  }
+
+  /// 复制 / 剪切：有勾选用勾选行，否则用当前页；剪切额外删除勾选行。
+  Future<void> _copyRows({required bool cut}) async {
+    final List<CustomerContact> checked = _tableController.checkedContacts(
+      _displayRecords,
+    );
+    final List<CustomerContact> source = checked.isEmpty
+        ? _currentPageRecords()
+        : checked;
+    if (source.isEmpty) {
+      _toast('没有可复制的记录');
+      return;
+    }
+    await Clipboard.setData(ClipboardData(text: TsvPaste.toTsv(source)));
+    if (!cut) {
+      _toast('已复制 ${source.length} 行到剪贴板');
+      return;
+    }
+    if (checked.isEmpty) {
+      _toast('已复制 ${source.length} 行；未勾选，未删除');
+      return;
+    }
+    await _handleDeleteSelected();
+  }
+
+  void _handleCopyRows() {
+    unawaited(_copyRows(cut: false));
+  }
+
+  void _handleCutRows() {
+    unawaited(_copyRows(cut: true));
+  }
+
+  /// 批量移动到其它页签：勾选行改 tag（版本 +1），并写入撤销快照。
+  Future<void> _moveCheckedToTag(String target) async {
+    if (target == _activeTag) return;
+    final List<CustomerContact> selected = _tableController.checkedContacts(
+      _displayRecords,
+    );
+    if (selected.isEmpty) {
+      _toast('请先勾选要移动的客户');
+      return;
+    }
+    await _flushPendingEdits();
+    final DateTime now = DateTime.now();
+    final Map<String, CustomerContact> before = <String, CustomerContact>{
+      for (final CustomerContact contact in selected)
+        contact.uid: _server.recordOf(contact.uid) ?? contact,
+    };
+    await _server.upsertMany(
+      selected
+          .map(
+            (CustomerContact contact) => contact.copyWith(
+              tag: target,
+              version: contact.version + 1,
+              updatedAt: now,
+            ),
+          )
+          .toList(),
+    );
+    _tableController.clearChecked();
+    if (mounted) setState(() {});
+    _pushUndo('批量移动', () => _revertSnapshot(before));
+    _toast('已把 ${selected.length} 位客户移动到「$target」');
+  }
+
+  /// 「批量移动到」下拉菜单：列出除当前页签外的目标。
+  Widget _buildMoveMenu(List<String> tags) {
+    final List<String> targets = tags
+        .where((String tag) => tag != _activeTag)
+        .toList(growable: false);
+    return PopupMenuButton<String>(
+      tooltip: '批量移动到其它页签',
+      enabled: !_starting && targets.isNotEmpty,
+      onSelected: (String tag) => unawaited(_moveCheckedToTag(tag)),
+      itemBuilder: (BuildContext context) => <PopupMenuEntry<String>>[
+        for (final String tag in targets)
+          PopupMenuItem<String>(value: tag, child: Text('移动到「$tag」')),
+      ],
+      child: Container(
+        height: 34,
+        padding: const EdgeInsets.symmetric(horizontal: 10),
+        decoration: BoxDecoration(
+          border: Border.all(color: const Color(0xFFD0D5DD)),
+          borderRadius: BorderRadius.circular(8),
+        ),
+        child: Row(
+          mainAxisSize: MainAxisSize.min,
+          children: <Widget>[
+            const Icon(Icons.drive_file_move_outline, size: 18),
+            const SizedBox(width: 6),
+            const Text('批量移动到'),
+            const Icon(Icons.arrow_drop_down, size: 18),
+          ],
+        ),
+      ),
+    );
   }
 
   Future<void> _handleDeleteSelected() async {
@@ -922,36 +1193,73 @@ class _PcHubHomePageState extends State<PcHubHomePage> {
         : tags.first;
     _activeTag = activeTag;
     final List<CustomerContact> visible = _visibleContacts();
-    final List<CustomerContact> pageRows = _pageRows(visible);
+    final List<CustomerContact> pageRows = _withDraftRow(_pageRows(visible));
     final int pages = _pagesFor(visible.length);
     return Scaffold(
       appBar: AppBar(
-        title: const Text('Auto Call PC Hub'),
+        toolbarHeight: 44,
+        titleSpacing: 8,
+        title: Row(
+          mainAxisSize: MainAxisSize.min,
+          children: <Widget>[
+            IconButton(
+              tooltip: _searchExpanded ? '收起搜索' : '搜索',
+              visualDensity: VisualDensity.compact,
+              icon: Icon(
+                _searchExpanded ? Icons.search_off : Icons.search,
+                size: 20,
+              ),
+              onPressed: _toggleSearch,
+            ),
+            IconButton(
+              tooltip: 'Hub 设置',
+              visualDensity: VisualDensity.compact,
+              icon: const Icon(Icons.settings, size: 20),
+              onPressed: _openSettings,
+            ),
+            IconButton(
+              tooltip: '快捷键与操作说明',
+              visualDensity: VisualDensity.compact,
+              icon: const Icon(Icons.help_outline, size: 20),
+              onPressed: _showShortcutsHelp,
+            ),
+            IconButton(
+              tooltip: '刷新',
+              visualDensity: VisualDensity.compact,
+              icon: const Icon(Icons.refresh, size: 20),
+              onPressed: () => setState(() {}),
+            ),
+          ],
+        ),
         actions: <Widget>[
-          IconButton(
-            tooltip: _searchExpanded ? '收起搜索' : '搜索',
-            icon: Icon(_searchExpanded ? Icons.search_off : Icons.search),
-            onPressed: _toggleSearch,
+          Padding(
+            padding: const EdgeInsets.only(right: 12),
+            child: Center(
+              child: Text(
+                '当前页签：$activeTag',
+                style: const TextStyle(
+                  fontSize: 12,
+                  color: Color(0xFF667085),
+                ),
+              ),
+            ),
           ),
-          IconButton(
-            tooltip: 'Hub 设置',
-            icon: const Icon(Icons.settings),
-            onPressed: _openSettings,
-          ),
-          IconButton(
-            tooltip: '快捷键与操作说明',
-            icon: const Icon(Icons.help_outline),
-            onPressed: _showShortcutsHelp,
-          ),
-          IconButton(
-            tooltip: '刷新',
-            icon: const Icon(Icons.refresh),
-            onPressed: () => setState(() {}),
+          Padding(
+            padding: const EdgeInsets.only(right: 12),
+            child: Center(
+              child: Text(
+                '在线手机 ${_server.onlineDeviceCount}',
+                style: const TextStyle(
+                  fontSize: 12,
+                  color: Color(0xFF12B76A),
+                ),
+              ),
+            ),
           ),
         ],
       ),
       body: Padding(
-        padding: const EdgeInsets.all(16),
+        padding: const EdgeInsets.fromLTRB(12, 8, 12, 8),
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: <Widget>[
@@ -959,7 +1267,7 @@ class _PcHubHomePageState extends State<PcHubHomePage> {
               _buildSearchBar(),
               const SizedBox(height: 8),
             ],
-            _buildToolbar(context),
+            _buildToolbar(context, tags),
             const SizedBox(height: 12),
             Expanded(
               child: _starting
@@ -967,6 +1275,9 @@ class _PcHubHomePageState extends State<PcHubHomePage> {
                   : ContactTable(
                       rows: pageRows,
                       controller: _tableController,
+                      onCellCommit: _applyInlineEdit,
+                      onRecordsEdit: _applyRecordsEdit,
+                      autoEditUid: _autoEditUid,
                       onEditRequested: (CustomerContact contact) =>
                           _openEditor(existing: contact),
                       sortKey: _sortKey,
@@ -1018,7 +1329,7 @@ class _PcHubHomePageState extends State<PcHubHomePage> {
     );
   }
 
-  Widget _buildToolbar(BuildContext context) {
+  Widget _buildToolbar(BuildContext context, List<String> tags) {
     return Wrap(
       spacing: 4,
       runSpacing: 8,
@@ -1045,8 +1356,18 @@ class _PcHubHomePageState extends State<PcHubHomePage> {
         _toolbarDivider(),
         _toolbarGroup(<Widget>[
           _toolbarButton(
+            icon: Icons.copy_outlined,
+            label: '复制',
+            onPressed: _starting ? null : _handleCopyRows,
+          ),
+          _toolbarButton(
+            icon: Icons.content_cut,
+            label: '剪切',
+            onPressed: _starting ? null : _handleCutRows,
+          ),
+          _toolbarButton(
             icon: Icons.content_paste,
-            label: '粘贴表格',
+            label: '粘贴',
             onPressed: _starting ? null : _handlePasteRows,
           ),
           _toolbarButton(
@@ -1070,6 +1391,7 @@ class _PcHubHomePageState extends State<PcHubHomePage> {
         ]),
         _toolbarDivider(),
         _toolbarGroup(<Widget>[
+          _buildMoveMenu(tags),
           _toolbarButton(
             icon: _filterRowVisible
                 ? Icons.filter_alt
@@ -1097,7 +1419,111 @@ class _PcHubHomePageState extends State<PcHubHomePage> {
             onPressed: _exportTemplate,
           ),
         ]),
+        _toolbarDivider(),
+        _toolbarGroup(<Widget>[
+          _toolbarButton(
+            icon: Icons.devices_outlined,
+            label: '设备',
+            onPressed: _openDevicePanel,
+          ),
+          _toolbarButton(
+            icon: Icons.phone_in_talk_outlined,
+            label: '发送拨号任务',
+            onPressed: _starting ? null : () => unawaited(_sendDialTask()),
+          ),
+          _toolbarButton(
+            icon: Icons.pause_circle_outline,
+            label: '暂停',
+            onPressed: () => _sendControl('pause'),
+          ),
+          _toolbarButton(
+            icon: Icons.play_circle_outline,
+            label: '继续',
+            onPressed: () => _sendControl('resume'),
+          ),
+          _toolbarButton(
+            icon: Icons.stop_circle_outlined,
+            label: '停止',
+            danger: true,
+            onPressed: () => _sendControl('stop'),
+          ),
+          _toolbarButton(
+            icon: Icons.list_alt_outlined,
+            label: '手机批次',
+            onPressed: _requestBatches,
+          ),
+        ]),
       ],
+    );
+  }
+
+  /// 把勾选客户作为拨号任务下发到所有在线手机。
+  Future<void> _sendDialTask() async {
+    final List<CustomerContact> selected = _tableController.checkedContacts(
+      _displayRecords,
+    );
+    if (selected.isEmpty) {
+      _toast('请先勾选要拨号的客户');
+      return;
+    }
+    if (_server.onlineDeviceCount == 0) {
+      _toast('没有在线的手机，请先在手机端连接本机');
+      return;
+    }
+    await _flushPendingEdits();
+    final DateTime now = DateTime.now();
+    String two(int n) => n.toString().padLeft(2, '0');
+    final String batchName =
+        'PC-${now.year}${two(now.month)}${two(now.day)}'
+        '-${two(now.hour)}${two(now.minute)}';
+    final String taskId = 't_${now.millisecondsSinceEpoch}';
+    _lastTaskId = taskId;
+    _server.sendDialTask(
+      DialTask(
+        taskId: taskId,
+        batchName: batchName,
+        items: selected
+            .map(
+              (CustomerContact c) =>
+                  DialTaskItem(uid: c.uid, phone: c.phone, name: c.name),
+            )
+            .toList(growable: false),
+      ),
+    );
+    _toast('已向 ${_server.onlineDeviceCount} 台手机发送拨号任务（${selected.length} 条）');
+  }
+
+  /// 远程控制：暂停 / 继续 / 停止。
+  void _sendControl(String action) {
+    if (_server.onlineDeviceCount == 0) {
+      _toast('没有在线的手机');
+      return;
+    }
+    String label = action;
+    if (action == 'pause') label = '暂停';
+    if (action == 'resume') label = '继续';
+    if (action == 'stop') label = '停止';
+    _server.sendControl(DialControl(taskId: _lastTaskId ?? '', action: action));
+    _toast('已发送：$label');
+  }
+
+  /// 请求手机回传批次列表。
+  void _requestBatches() {
+    if (_server.onlineDeviceCount == 0) {
+      _toast('没有在线的手机');
+      return;
+    }
+    _server.requestBatches('r_${DateTime.now().millisecondsSinceEpoch}');
+    _toast('已请求手机批次列表');
+  }
+
+  void _openDevicePanel() {
+    showDialog<void>(
+      context: context,
+      builder: (BuildContext ctx) => DevicePanel(
+        devices: _server.devices.toList(growable: false),
+        onRequestBatches: _requestBatches,
+      ),
     );
   }
 
@@ -1246,20 +1672,14 @@ class _PcHubHomePageState extends State<PcHubHomePage> {
       onLongPress: () => _renameTag(tag),
       onSecondaryTap: () => _renameTag(tag),
       child: Container(
-        margin: const EdgeInsets.only(right: 2),
+        margin: const EdgeInsets.only(right: 4),
         padding: const EdgeInsets.symmetric(horizontal: 14),
-        height: 34,
+        height: 36,
         decoration: BoxDecoration(
-          color: active ? Colors.white : const Color(0xFFF2F4F7),
           border: Border(
-            left: BorderSide(
-              color: active ? const Color(0xFFDDE1E6) : Colors.transparent,
-            ),
-            right: BorderSide(
-              color: active ? const Color(0xFFDDE1E6) : Colors.transparent,
-            ),
-            top: BorderSide(
-              color: active ? const Color(0xFFDDE1E6) : Colors.transparent,
+            bottom: BorderSide(
+              color: active ? const Color(0xFF175CD3) : Colors.transparent,
+              width: active ? 2 : 0,
             ),
           ),
         ),
@@ -1269,10 +1689,10 @@ class _PcHubHomePageState extends State<PcHubHomePage> {
             Text(
               tag,
               style: TextStyle(
-                fontSize: 12.5,
-                fontWeight: active ? FontWeight.w600 : FontWeight.w400,
+                fontSize: 13,
+                fontWeight: active ? FontWeight.w700 : FontWeight.w400,
                 color: active
-                    ? const Color(0xFF1D2939)
+                    ? const Color(0xFF175CD3)
                     : const Color(0xFF667085),
               ),
             ),

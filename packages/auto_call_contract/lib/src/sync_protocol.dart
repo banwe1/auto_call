@@ -13,4 +13,29 @@ class SyncProtocol {
   static const String changesPath = '/api/sync/changes';
   static const String pushPath = '/api/sync/push';
   static const String websocketPath = '/api/sync/ws';
+
+  // WebSocket 消息类型（PC ↔ 手机 联动）。下行 PC→手机，上行 手机→PC。
+  /// 上行：手机登记设备信息。
+  static const String msgHello = 'hello';
+
+  /// 下行：服务端确认设备。
+  static const String msgHelloAck = 'hello_ack';
+
+  /// 下行：下发拨号任务。
+  static const String msgDialTask = 'dial_task';
+
+  /// 上行：手机确认接收任务。
+  static const String msgDialAck = 'dial_ack';
+
+  /// 下行：远程暂停 / 继续 / 停止。
+  static const String msgDialControl = 'dial_control';
+
+  /// 上行：拨号进度 / 结果回传。
+  static const String msgDialStatus = 'dial_status';
+
+  /// 下行：请求手机批次列表。
+  static const String msgBatchQuery = 'batch_query';
+
+  /// 上行：手机批次列表回传。
+  static const String msgBatchList = 'batch_list';
 }

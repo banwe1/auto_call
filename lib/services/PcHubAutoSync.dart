@@ -43,6 +43,7 @@ class PcHubAutoSync {
     this.retryBase = const Duration(seconds: 30),
     this.retryMax = const Duration(minutes: 10),
     this.liveDebounce = const Duration(milliseconds: 800),
+    this.onLiveCreated,
   })  : _loadSettings = loadSettings,
         _runSync = runSync,
         _pendingUids = pendingUids,
@@ -54,6 +55,9 @@ class PcHubAutoSync {
   final Future<Iterable<String>> Function() _pendingUids;
   final PcHubOutbox _outbox;
   final PcHubLiveSync Function(Future<Uri> Function() endpoint)? _createLive;
+
+  /// 长连接创建后回调（用于注入命令处理器）。
+  final void Function(PcHubLiveSync live)? onLiveCreated;
 
   /// 无广播时的兜底同步间隔。
   final Duration interval;
@@ -117,6 +121,7 @@ class PcHubAutoSync {
       final PcHubLiveSync live = create(_endpoint);
       live.status.addListener(_onLiveStatusChanged);
       _live = live;
+      onLiveCreated?.call(live);
       unawaited(live.start());
     }
     _scheduleNext(interval);

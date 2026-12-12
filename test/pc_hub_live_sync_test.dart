@@ -74,7 +74,12 @@ void main() {
     await sync.start();
     expect(sync.status.value, PcHubLiveStatus.online);
     expect(socket.sent, isNotEmpty);
-    expect(jsonDecode(socket.sent.first)['type'], 'ping');
+    // 连上后先发 hello 登记设备，再发首个 ping。
+    expect(jsonDecode(socket.sent.first)['type'], SyncProtocol.msgHello);
+    expect(
+      socket.sent.map((String raw) => jsonDecode(raw)['type']),
+      contains('ping'),
+    );
   });
 
   test('收到 changes 广播时解析出记录', () async {

@@ -193,6 +193,33 @@ class TsvPaste {
     );
   }
 
+  /// 把联系人导出为 TSV（列顺序同 [fields]），供复制到 Excel / 再粘贴。
+  static String toTsv(Iterable<CustomerContact> contacts) {
+    final List<String> lines = <String>[];
+    for (final CustomerContact contact in contacts) {
+      final DateTime? at = ContactGridAdapter.contactTimeOf(contact);
+      final List<String> cells = <String>[
+        contact.name,
+        contact.phone,
+        contact.phone2 ?? '',
+        '${contact.note['type'] ?? 'A'}',
+        contact.tag,
+        '${contact.note['remark'] ?? ''}',
+        at == null ? '' : ContactGridAdapter.formatDate(at),
+        '${(contact.note['intervalDays'] as num?)?.toInt() ?? 0}',
+      ];
+      lines.add(cells.map(_escapeCell).join('\t'));
+    }
+    return lines.join('\n');
+  }
+
+  static String _escapeCell(String value) {
+    if (value.contains('\t') || value.contains('\n') || value.contains('"')) {
+      return '"${value.replaceAll('"', '""')}"';
+    }
+    return value;
+  }
+
   static String _cell(List<String> cells, int index) {
     if (index >= cells.length) return '';
     return cells[index].trim();

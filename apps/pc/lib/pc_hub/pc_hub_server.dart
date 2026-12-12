@@ -7,6 +7,30 @@ import 'package:auto_call_contract/auto_call_contract.dart';
 
 import 'pc_hub_storage.dart';
 
+/// 已连接的手机端会话（运行时状态，不落库）。
+class PcDeviceSession {
+  PcDeviceSession({
+    required this.socket,
+    required this.deviceId,
+    required this.deviceName,
+    required this.platform,
+    required this.appVersion,
+  });
+
+  final WebSocket socket;
+  final String deviceId;
+  final String deviceName;
+  final String platform;
+  final String appVersion;
+
+  /// 最近一次回传的拨号进度。
+  DialStatus? status;
+
+  /// 最近一次回传的批次列表。
+  List<BatchSummary> batches = const <BatchSummary>[];
+  DateTime? lastSeenAt;
+}
+
 /// PC Hub 的最小可运行服务端。
 class PcHubServer {
   PcHubServer({
@@ -25,6 +49,14 @@ class PcHubServer {
   final PcHubStorage _storage;
   final Map<String, CustomerContact> _store = <String, CustomerContact>{};
   final List<WebSocket> _sockets = <WebSocket>[];
+  final Map<WebSocket, PcDeviceSession> _sessions =
+      <WebSocket, PcDeviceSession>{};
+
+  /// 设备上下线 / 进度变化时通知 UI 刷新。
+  void Function()? onDevicesChanged;
+
+  Iterable<PcDeviceSession> get devices => _sessions.values;
+  int get onlineDeviceCount => _sessions.length;
 
   HttpServer? _server;
   StreamSubscription<HttpRequest>? _subscription;
@@ -106,6 +138,7 @@ class PcHubServer {
       await socket.close(WebSocketStatus.goingAway, 'server stopping');
     }
     _sockets.clear();
+    _sessions.clear();
     await _subscription?.cancel();
     _subscription = null;
     await _server?.close(force: true);
@@ -152,8 +185,16 @@ class PcHubServer {
         _sockets.add(socket);
         socket.listen(
           (dynamic data) => _onSocketMessage(socket, data),
-          onDone: () => _sockets.remove(socket),
-          onError: (_) => _sockets.remove(socket),
+          onDone: () {
+            _sockets.remove(socket);
+            _sessions.remove(socket);
+            _notifyDevices();
+          },
+          onError: (_) {
+            _sockets.remove(socket);
+            _sessions.remove(socket);
+            _notifyDevices();
+          },
           cancelOnError: true,
         );
         return;
@@ -356,8 +397,73 @@ class PcHubServer {
           'toPush': _toWireList(result.toPush),
         }),
       );
+      return;
+    }
+    if (type == SyncProtocol.msgHello) {
+      _sessions[socket] = PcDeviceSession(
+        socket: socket,
+        deviceId: '${body['deviceId'] ?? ''}',
+        deviceName: '${body['deviceName'] ?? ''}',
+        platform: '${body['platform'] ?? ''}',
+        appVersion: '${body['appVersion'] ?? ''}',
+      );
+      socket.add(
+        jsonEncode(<String, dynamic>{
+          'type': SyncProtocol.msgHelloAck,
+          'serverName': 'Auto Call PC Hub',
+          'serverTime': DateTime.now().toUtc().toIso8601String(),
+        }),
+      );
+      _notifyDevices();
+      return;
+    }
+    if (type == SyncProtocol.msgDialAck) {
+      final PcDeviceSession? session = _sessions[socket];
+      if (session != null) {
+        session.lastSeenAt = DateTime.now();
+        _notifyDevices();
+      }
+      return;
+    }
+    if (type == SyncProtocol.msgDialStatus) {
+      final PcDeviceSession? session = _sessions[socket];
+      if (session != null) {
+        session.status = DialStatus.fromJson(body);
+        session.lastSeenAt = DateTime.now();
+        _notifyDevices();
+      }
+      return;
+    }
+    if (type == SyncProtocol.msgBatchList) {
+      final PcDeviceSession? session = _sessions[socket];
+      if (session != null) {
+        session.batches = BatchList.fromJson(body).batches;
+        session.lastSeenAt = DateTime.now();
+        _notifyDevices();
+      }
+      return;
     }
   }
+
+  void _notifyDevices() => onDevicesChanged?.call();
+
+  /// 下发拨号任务（广播给所有在线手机）。
+  void sendDialTask(DialTask task) => _broadcast(<String, dynamic>{
+    'type': SyncProtocol.msgDialTask,
+    ...task.toJson(),
+  });
+
+  /// 远程控制（暂停 / 继续 / 停止）。
+  void sendControl(DialControl control) => _broadcast(<String, dynamic>{
+    'type': SyncProtocol.msgDialControl,
+    ...control.toJson(),
+  });
+
+  /// 请求手机回传批次列表。
+  void requestBatches(String requestId) => _broadcast(<String, dynamic>{
+    'type': SyncProtocol.msgBatchQuery,
+    'requestId': requestId,
+  });
 
   void _broadcast(Map<String, dynamic> message) {
     final String payload = jsonEncode(message);

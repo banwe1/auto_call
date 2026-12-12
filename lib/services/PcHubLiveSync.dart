@@ -68,6 +68,7 @@ class PcHubLiveSync {
     this.pongTimeout = const Duration(seconds: 10),
     this.reconnectBase = const Duration(seconds: 5),
     this.reconnectMax = const Duration(seconds: 60),
+    this.onCommand,
   })  : _endpoint = endpoint,
         _onRecords = onRecords,
         _connect = connect ?? IOPcHubLiveSocket.connect;
@@ -85,6 +86,9 @@ class PcHubLiveSync {
 
   final Duration reconnectBase;
   final Duration reconnectMax;
+
+  /// PC 下发命令回调（dial_task / dial_control / batch_query）。
+  Future<void> Function(Map<String, dynamic> message)? onCommand;
 
   /// 连接状态，供设置页展示。
   final ValueNotifier<PcHubLiveStatus> status =
@@ -168,6 +172,15 @@ class PcHubLiveSync {
       );
       _failures = 0;
       status.value = PcHubLiveStatus.online;
+      socket.send(
+        jsonEncode(<String, dynamic>{
+          'type': SyncProtocol.msgHello,
+          'deviceId': 'mobile_${DateTime.now().millisecondsSinceEpoch}',
+          'deviceName': '手机端',
+          'platform': Platform.operatingSystem,
+          'appVersion': '',
+        }),
+      );
       _heartbeatTimer?.cancel();
       _heartbeatTimer = Timer.periodic(heartbeat, (_) => _sendPing());
       _sendPing();
@@ -200,6 +213,13 @@ class PcHubLiveSync {
     _scheduleReconnect();
   }
 
+  /// 向服务端发送一条消息（命令处理器回传 ack / status / batch_list 用）。
+  void sendMessage(Map<String, dynamic> message) {
+    final PcHubLiveSocket? socket = _socket;
+    if (socket == null) return;
+    socket.send(jsonEncode(message));
+  }
+
   void _sendPing() {
     final PcHubLiveSocket? socket = _socket;
     if (socket == null) return;
@@ -227,6 +247,14 @@ class PcHubLiveSync {
     if (type == 'pong') {
       _pongTimer?.cancel();
       _pongTimer = null;
+      return;
+    }
+    if (type == SyncProtocol.msgHelloAck) return;
+    if (type == SyncProtocol.msgDialTask ||
+        type == SyncProtocol.msgDialControl ||
+        type == SyncProtocol.msgBatchQuery) {
+      final Future<void> Function(Map<String, dynamic>)? command = onCommand;
+      if (command != null) unawaited(command(body));
       return;
     }
     if (type != 'changes') return;

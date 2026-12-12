@@ -438,7 +438,9 @@ class _PcSyncPageState extends ConsumerState<PcSyncPage> {
 
   static String _two(int value) => value.toString().padLeft(2, '0');
 
-  static const String _helpText = '说明：手机与电脑需在可互相访问的网络上。同一局域网可直接点「搜索电脑」自动发现，'
+  static const String _helpText = '说明：配对成功后，电脑端可勾选客户并「发送拨号任务」，手机会自动建立拨打批次并开始拨号；'
+      '电脑端还能远程暂停 / 继续 / 停止，并查看手机上的批次。'
+      '手机与电脑需在可互相访问的网络上。同一局域网可直接点「搜索电脑」自动发现，'
       '发现结果只包含地址，配对码仍需从电脑端界面读取后填写。'
       '跨网络访问推荐在 NAS 上配置反向代理，把 https 域名转发到电脑的 PC Hub 端口，这样不需要给电脑单独装证书。'
       '配对成功后通行证会加密保存在本机。';

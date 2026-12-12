@@ -1,4 +1,5 @@
 import 'package:auto_call_contract/auto_call_contract.dart';
+import 'package:auto_call_pc/pc_hub/table/contact_table_cell.dart';
 import 'package:auto_call_pc/pc_hub/table/contact_table_columns.dart';
 import 'package:auto_call_pc/pc_hub/table/contact_table_controller.dart';
 import 'package:auto_call_pc/pc_hub/table/contact_table_row.dart';
@@ -13,6 +14,9 @@ class ContactTable extends StatefulWidget {
     required this.rows,
     required this.controller,
     required this.onEditRequested,
+    this.onCellCommit,
+    this.onRecordsEdit,
+    this.autoEditUid,
     this.sortKey,
     this.sortAscending = true,
     this.onSortRequested,
@@ -27,6 +31,20 @@ class ContactTable extends StatefulWidget {
   final List<CustomerContact> rows;
   final ContactTableController controller;
   final ValueChanged<CustomerContact> onEditRequested;
+
+  /// 行内编辑提交回调（contact, column, value）。
+  final void Function(
+    CustomerContact contact,
+    ContactTableColumn column,
+    String value,
+  )?
+  onCellCommit;
+
+  /// 跟进记录编辑回调（contact, groupKey）。
+  final void Function(CustomerContact contact, String groupKey)? onRecordsEdit;
+
+  /// 需要自动进入编辑的行 UID（新增草稿行）。
+  final String? autoEditUid;
   final String? sortKey;
   final bool sortAscending;
   final ValueChanged<String>? onSortRequested;
@@ -50,7 +68,7 @@ class _ContactTableState extends State<ContactTable> {
   bool _syncingH = false;
   bool _syncingV = false;
 
-  static const Color _headerBg = Color(0xFFF5F6F8);
+  static const Color _headerBg = Color(0xFFF5F7FA);
   static const Color _headerRule = Color(0xFFDDE1E6);
   static const Color _cellRule = Color(0xFFEDEFF2);
 
@@ -103,7 +121,7 @@ class _ContactTableState extends State<ContactTable> {
     _syncingV = false;
   }
 
-  double get _totalWidth => kContactTableColumns.fold<double>(
+  double get _totalWidth => kScrollableColumns.fold<double>(
     0,
     (double sum, ContactTableColumn column) => sum + column.width,
   );
@@ -128,8 +146,8 @@ class _ContactTableState extends State<ContactTable> {
               : Row(
                   children: <Widget>[
                     SizedBox(
-                      width: kCheckboxColumnWidth,
-                      child: _buildCheckboxList(heights),
+                      width: kCheckboxColumnWidth + kFrozenWidth,
+                      child: _buildFrozenList(heights),
                     ),
                     Expanded(
                       child: SingleChildScrollView(
@@ -150,6 +168,11 @@ class _ContactTableState extends State<ContactTable> {
                                 zebra: index.isOdd,
                                 today: widget.today,
                                 onEdit: widget.onEditRequested,
+                                onCellCommit: widget.onCellCommit,
+                                onRecordsEdit: widget.onRecordsEdit,
+                                autoEditKey: widget.autoEditUid == contact.uid
+                                    ? 'name'
+                                    : null,
                               );
                             },
                           ),
@@ -167,19 +190,40 @@ class _ContactTableState extends State<ContactTable> {
     return Row(
       children: <Widget>[
         SizedBox(
-          width: kCheckboxColumnWidth,
+          width: kCheckboxColumnWidth + kFrozenWidth,
           child: Column(
             children: <Widget>[
-              _checkboxHeaderCell(),
-              if (widget.showFilterRow)
-                Container(
-                  height: 36,
-                  decoration: const BoxDecoration(
-                    color: Color(0xFFFBFCFD),
-                    border: Border(
-                      right: BorderSide(color: _headerRule),
-                      bottom: BorderSide(color: _headerRule),
+              SizedBox(
+                height: 36,
+                child: Row(
+                  children: <Widget>[
+                    SizedBox(
+                      width: kCheckboxColumnWidth,
+                      child: _checkboxHeaderCell(),
                     ),
+                    for (final ContactTableColumn column in kFrozenColumns)
+                      _headerCell(column),
+                  ],
+                ),
+              ),
+              if (widget.showFilterRow)
+                SizedBox(
+                  height: 36,
+                  child: Row(
+                    children: <Widget>[
+                      Container(
+                        width: kCheckboxColumnWidth,
+                        decoration: const BoxDecoration(
+                          color: Color(0xFFFBFCFD),
+                          border: Border(
+                            right: BorderSide(color: _headerRule),
+                            bottom: BorderSide(color: _headerRule),
+                          ),
+                        ),
+                      ),
+                      for (final ContactTableColumn column in kFrozenColumns)
+                        _filterCell(column),
+                    ],
                   ),
                 ),
             ],
@@ -198,7 +242,7 @@ class _ContactTableState extends State<ContactTable> {
                     child: Row(
                       children: <Widget>[
                         for (final ContactTableColumn column
-                            in kContactTableColumns)
+                            in kScrollableColumns)
                           _headerCell(column),
                       ],
                     ),
@@ -209,7 +253,7 @@ class _ContactTableState extends State<ContactTable> {
                       child: Row(
                         children: <Widget>[
                           for (final ContactTableColumn column
-                              in kContactTableColumns)
+                              in kScrollableColumns)
                             _filterCell(column),
                         ],
                       ),
@@ -258,30 +302,84 @@ class _ContactTableState extends State<ContactTable> {
     );
   }
 
-  Widget _buildCheckboxList(List<double> heights) {
+  /// 左侧固定区：复选框列 + 冻结列（姓名），不随横向滚动。
+  Widget _buildFrozenList(List<double> heights) {
     return ListView.builder(
       controller: _leftV,
       itemCount: widget.rows.length,
       itemBuilder: (BuildContext context, int index) {
         final CustomerContact contact = widget.rows[index];
+        final Color background = index.isOdd
+            ? const Color(0xFFFAFBFC)
+            : Colors.white;
         return Container(
           height: heights[index],
           decoration: BoxDecoration(
-            color: index.isOdd ? const Color(0xFFFAFBFC) : Colors.white,
-            border: const Border(
-              right: BorderSide(color: _headerRule),
-              bottom: BorderSide(color: _cellRule),
-            ),
+            color: background,
+            border: const Border(bottom: BorderSide(color: _cellRule)),
           ),
-          child: Center(
-            child: Checkbox(
-              key: ValueKey<String>('contact-check-${contact.uid}'),
-              value: widget.controller.isChecked(contact.uid),
-              visualDensity: VisualDensity.compact,
-              materialTapTargetSize: MaterialTapTargetSize.shrinkWrap,
-              onChanged: (bool? checked) =>
-                  widget.controller.setChecked(contact.uid, checked ?? false),
-            ),
+          child: Row(
+            children: <Widget>[
+              SizedBox(
+                width: kCheckboxColumnWidth,
+                child: Center(
+                  child: Checkbox(
+                    key: ValueKey<String>('contact-check-${contact.uid}'),
+                    value: widget.controller.isChecked(contact.uid),
+                    visualDensity: VisualDensity.compact,
+                    materialTapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                    onChanged: (bool? checked) => widget.controller.setChecked(
+                      contact.uid,
+                      checked ?? false,
+                    ),
+                  ),
+                ),
+              ),
+              for (final ContactTableColumn column in kFrozenColumns)
+                SizedBox(
+                  width: column.width,
+                  child:
+                      contactCellEditable(column) &&
+                          widget.onCellCommit != null
+                      ? EditableCell(
+                          text: contactCellEditText(column, contact),
+                          onCommit: (String value) => widget.onCellCommit!(
+                            contact,
+                            column,
+                            value,
+                          ),
+                          align: column.align,
+                          foreground: contactStatusForeground(
+                            contact,
+                            today: widget.today,
+                          ),
+                          startEditing: widget.autoEditUid == contact.uid,
+                        )
+                      : Container(
+                          padding: const EdgeInsets.symmetric(
+                            horizontal: 12,
+                            vertical: 8,
+                          ),
+                          alignment: column.align == TextAlign.center
+                              ? Alignment.center
+                              : (column.align == TextAlign.right
+                                    ? Alignment.centerRight
+                                    : Alignment.centerLeft),
+                          child: Text(
+                            contactCellText(column, contact),
+                            textAlign: column.align,
+                            maxLines: 2,
+                            overflow: TextOverflow.ellipsis,
+                            style: const TextStyle(
+                              fontSize: 12.5,
+                              height: 1.35,
+                              color: Color(0xFF1F2937),
+                              fontWeight: FontWeight.w600,
+                            ),
+                          ),
+                        ),
+                ),
+            ],
           ),
         );
       },
@@ -297,7 +395,7 @@ class _ContactTableState extends State<ContactTable> {
       child: Container(
         width: column.width,
         height: 36,
-        padding: const EdgeInsets.symmetric(horizontal: 8),
+        padding: const EdgeInsets.symmetric(horizontal: 12),
         alignment: column.align == TextAlign.center
             ? Alignment.center
             : (column.align == TextAlign.right
@@ -305,10 +403,7 @@ class _ContactTableState extends State<ContactTable> {
                   : Alignment.centerLeft),
         decoration: const BoxDecoration(
           color: _headerBg,
-          border: Border(
-            right: BorderSide(color: _headerRule),
-            bottom: BorderSide(color: _headerRule),
-          ),
+          border: Border(bottom: BorderSide(color: _headerRule)),
         ),
         child: Row(
           mainAxisSize: MainAxisSize.min,
@@ -319,9 +414,9 @@ class _ContactTableState extends State<ContactTable> {
                 maxLines: 1,
                 overflow: TextOverflow.ellipsis,
                 style: const TextStyle(
-                  fontSize: 12.5,
-                  fontWeight: FontWeight.w600,
-                  color: Color(0xFF344054),
+                  fontSize: 13,
+                  fontWeight: FontWeight.w700,
+                  color: Color(0xFF1F2329),
                 ),
               ),
             ),
@@ -346,10 +441,7 @@ class _ContactTableState extends State<ContactTable> {
       padding: const EdgeInsets.fromLTRB(4, 3, 4, 3),
       decoration: const BoxDecoration(
         color: Color(0xFFFBFCFD),
-        border: Border(
-          right: BorderSide(color: _headerRule),
-          bottom: BorderSide(color: _headerRule),
-        ),
+        border: Border(bottom: BorderSide(color: _headerRule)),
       ),
       child: TextFormField(
         key: ValueKey<String>(

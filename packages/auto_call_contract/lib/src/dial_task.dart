@@ -1,0 +1,253 @@
+/// PC ↔ 手机 联动相关消息的 DTO（纯 Dart，无 Flutter 依赖）。
+///
+/// 每个 DTO 只负责自身字段的编解码；`type` 字段由外层 WebSocket 消息包装时再加。
+
+/// 单条拨号任务项。
+class DialTaskItem {
+  const DialTaskItem({required this.uid, required this.phone, this.name = ''});
+
+  final String uid;
+  final String phone;
+  final String name;
+
+  Map<String, dynamic> toJson() => <String, dynamic>{
+    'uid': uid,
+    'phone': phone,
+    'name': name,
+  };
+
+  factory DialTaskItem.fromJson(Map<String, dynamic> json) => DialTaskItem(
+    uid: '${json['uid'] ?? ''}',
+    phone: '${json['phone'] ?? ''}',
+    name: '${json['name'] ?? ''}',
+  );
+}
+
+/// 下发拨号任务（PC → 手机）。
+class DialTask {
+  const DialTask({
+    required this.taskId,
+    required this.batchName,
+    required this.items,
+    this.intervalSec = 0,
+    this.autoStart = true,
+  });
+
+  final String taskId;
+  final String batchName;
+  final List<DialTaskItem> items;
+  final int intervalSec;
+  final bool autoStart;
+
+  Map<String, dynamic> toJson() => <String, dynamic>{
+    'taskId': taskId,
+    'batchName': batchName,
+    'items': items
+        .map((DialTaskItem item) => item.toJson())
+        .toList(growable: false),
+    'options': <String, dynamic>{
+      'intervalSec': intervalSec,
+      'autoStart': autoStart,
+    },
+  };
+
+  factory DialTask.fromJson(Map<String, dynamic> json) {
+    final Map<String, dynamic> options = json['options'] is Map
+        ? Map<String, dynamic>.from(json['options'] as Map)
+        : <String, dynamic>{};
+    final List<dynamic> rawItems = json['items'] is List
+        ? json['items'] as List<dynamic>
+        : <dynamic>[];
+    return DialTask(
+      taskId: '${json['taskId'] ?? ''}',
+      batchName: '${json['batchName'] ?? ''}',
+      items: rawItems
+          .whereType<Map<dynamic, dynamic>>()
+          .map(
+            (Map<dynamic, dynamic> m) =>
+                DialTaskItem.fromJson(Map<String, dynamic>.from(m)),
+          )
+          .toList(growable: false),
+      intervalSec: (options['intervalSec'] as num?)?.toInt() ?? 0,
+      autoStart: options['autoStart'] as bool? ?? true,
+    );
+  }
+}
+
+/// 拨号控制动作（暂停 / 继续 / 停止）。
+class DialControl {
+  const DialControl({required this.taskId, required this.action});
+
+  final String taskId;
+
+  /// `pause` / `resume` / `stop`。
+  final String action;
+
+  Map<String, dynamic> toJson() => <String, dynamic>{
+    'taskId': taskId,
+    'action': action,
+  };
+
+  factory DialControl.fromJson(Map<String, dynamic> json) => DialControl(
+    taskId: '${json['taskId'] ?? ''}',
+    action: '${json['action'] ?? ''}',
+  );
+}
+
+/// 单条拨号结果。
+class DialResult {
+  const DialResult({
+    required this.phone,
+    this.connected = false,
+    this.durationSec = 0,
+    this.seq = 0,
+  });
+
+  final String phone;
+  final bool connected;
+  final int durationSec;
+  final int seq;
+
+  Map<String, dynamic> toJson() => <String, dynamic>{
+    'phone': phone,
+    'connected': connected,
+    'durationSec': durationSec,
+    'seq': seq,
+  };
+
+  factory DialResult.fromJson(Map<String, dynamic> json) => DialResult(
+    phone: '${json['phone'] ?? ''}',
+    connected: json['connected'] as bool? ?? false,
+    durationSec: (json['durationSec'] as num?)?.toInt() ?? 0,
+    seq: (json['seq'] as num?)?.toInt() ?? 0,
+  );
+}
+
+/// 拨号进度 / 结果回传（手机 → PC）。
+class DialStatus {
+  const DialStatus({
+    required this.taskId,
+    this.batchId = '',
+    this.running = false,
+    this.paused = false,
+    this.index = 0,
+    this.total = 0,
+    this.phase = '',
+    this.lastPhone = '',
+    this.lastResult,
+  });
+
+  final String taskId;
+  final String batchId;
+  final bool running;
+  final bool paused;
+  final int index;
+  final int total;
+  final String phase;
+  final String lastPhone;
+  final DialResult? lastResult;
+
+  Map<String, dynamic> toJson() => <String, dynamic>{
+    'taskId': taskId,
+    'batchId': batchId,
+    'running': running,
+    'paused': paused,
+    'index': index,
+    'total': total,
+    'phase': phase,
+    'lastPhone': lastPhone,
+    if (lastResult != null) 'lastResult': lastResult!.toJson(),
+  };
+
+  factory DialStatus.fromJson(Map<String, dynamic> json) => DialStatus(
+    taskId: '${json['taskId'] ?? ''}',
+    batchId: '${json['batchId'] ?? ''}',
+    running: json['running'] as bool? ?? false,
+    paused: json['paused'] as bool? ?? false,
+    index: (json['index'] as num?)?.toInt() ?? 0,
+    total: (json['total'] as num?)?.toInt() ?? 0,
+    phase: '${json['phase'] ?? ''}',
+    lastPhone: '${json['lastPhone'] ?? ''}',
+    lastResult: json['lastResult'] is Map
+        ? DialResult.fromJson(
+            Map<String, dynamic>.from(json['lastResult'] as Map),
+          )
+        : null,
+  );
+}
+
+/// 手机端拨号批次摘要（PC 只读查看）。
+class BatchSummary {
+  const BatchSummary({
+    required this.id,
+    required this.name,
+    this.total = 0,
+    this.dialed = 0,
+    this.connected = 0,
+    this.customer = 0,
+    this.pinned = false,
+    this.createdAt,
+  });
+
+  final String id;
+  final String name;
+  final int total;
+  final int dialed;
+  final int connected;
+  final int customer;
+  final bool pinned;
+  final DateTime? createdAt;
+
+  Map<String, dynamic> toJson() => <String, dynamic>{
+    'id': id,
+    'name': name,
+    'total': total,
+    'dialed': dialed,
+    'connected': connected,
+    'customer': customer,
+    'pinned': pinned,
+    if (createdAt != null) 'createdAt': createdAt!.toIso8601String(),
+  };
+
+  factory BatchSummary.fromJson(Map<String, dynamic> json) => BatchSummary(
+    id: '${json['id'] ?? ''}',
+    name: '${json['name'] ?? ''}',
+    total: (json['total'] as num?)?.toInt() ?? 0,
+    dialed: (json['dialed'] as num?)?.toInt() ?? 0,
+    connected: (json['connected'] as num?)?.toInt() ?? 0,
+    customer: (json['customer'] as num?)?.toInt() ?? 0,
+    pinned: json['pinned'] as bool? ?? false,
+    createdAt: DateTime.tryParse('${json['createdAt'] ?? ''}'),
+  );
+}
+
+/// 手机端批次列表回传（手机 → PC）。
+class BatchList {
+  const BatchList({required this.requestId, required this.batches});
+
+  final String requestId;
+  final List<BatchSummary> batches;
+
+  Map<String, dynamic> toJson() => <String, dynamic>{
+    'requestId': requestId,
+    'batches': batches
+        .map((BatchSummary b) => b.toJson())
+        .toList(growable: false),
+  };
+
+  factory BatchList.fromJson(Map<String, dynamic> json) {
+    final List<dynamic> raw = json['batches'] is List
+        ? json['batches'] as List<dynamic>
+        : <dynamic>[];
+    return BatchList(
+      requestId: '${json['requestId'] ?? ''}',
+      batches: raw
+          .whereType<Map<dynamic, dynamic>>()
+          .map(
+            (Map<dynamic, dynamic> m) =>
+                BatchSummary.fromJson(Map<String, dynamic>.from(m)),
+          )
+          .toList(growable: false),
+    );
+  }
+}

@@ -79,6 +79,19 @@ const List<ContactTableColumn> kContactTableColumns = <ContactTableColumn>[
   ContactTableColumn(key: 'extra2', title: '其他信息②', width: 110),
   ContactTableColumn(key: 'extra3', title: '其他信息③', width: 110),
   ContactTableColumn(
+    key: 'lastDialedAt',
+    title: '最近拨打',
+    width: 130,
+    sortable: true,
+  ),
+  ContactTableColumn(
+    key: 'dialCount',
+    title: '次数',
+    width: 70,
+    align: TextAlign.right,
+    sortable: true,
+  ),
+  ContactTableColumn(
     key: 'updatedAt',
     title: '更新时间',
     width: 140,
@@ -95,6 +108,25 @@ const List<ContactTableColumn> kContactTableColumns = <ContactTableColumn>[
 
 /// 固定在最左侧的复选框列宽。
 const double kCheckboxColumnWidth = 40;
+
+/// 冻结（固定在最左侧、不随横向滚动）的列 key。
+const Set<String> kFrozenColumnKeys = <String>{'name'};
+
+/// 冻结列（不含复选框列），按定义顺序。
+final List<ContactTableColumn> kFrozenColumns = kContactTableColumns
+    .where((ContactTableColumn c) => kFrozenColumnKeys.contains(c.key))
+    .toList(growable: false);
+
+/// 需要横向滚动的列（除冻结列外的全部列）。
+final List<ContactTableColumn> kScrollableColumns = kContactTableColumns
+    .where((ContactTableColumn c) => !kFrozenColumnKeys.contains(c.key))
+    .toList(growable: false);
+
+/// 冻结列总宽（不含复选框列）。
+final double kFrozenWidth = kFrozenColumns.fold<double>(
+  0,
+  (double sum, ContactTableColumn c) => sum + c.width,
+);
 
 /// 联系人所属页签（空标签归入「客户」）。
 String contactTagOf(CustomerContact contact) {
@@ -132,6 +164,14 @@ String contactCellText(ContactTableColumn column, CustomerContact contact) {
       return ContactGridAdapter.fullRecordsText(contact.note['records3']);
     case 'type':
       return '${contact.note['type'] ?? 'A'}';
+    case 'lastDialedAt':
+      final DateTime? dialed = DateTime.tryParse(
+        '${contact.note['dialedAt'] ?? ''}',
+      );
+      return dialed == null ? '' : ContactGridAdapter.formatDate(dialed);
+    case 'dialCount':
+      final int count = (contact.note['dialCount'] as num?)?.toInt() ?? 0;
+      return count <= 0 ? '' : '$count';
     case 'updatedAt':
       return ContactGridAdapter.formatDate(contact.updatedAt);
     case 'remark':
@@ -225,6 +265,15 @@ int compareContacts(CustomerContact a, CustomerContact b, String key) {
       final int x = (a.note['intervalDays'] as num?)?.toInt() ?? 0;
       final int y = (b.note['intervalDays'] as num?)?.toInt() ?? 0;
       return x.compareTo(y);
+    case 'lastDialedAt':
+      return byNullableDate(
+        DateTime.tryParse('${a.note['dialedAt'] ?? ''}'),
+        DateTime.tryParse('${b.note['dialedAt'] ?? ''}'),
+      );
+    case 'dialCount':
+      final int x = (a.note['dialCount'] as num?)?.toInt() ?? 0;
+      final int y = (b.note['dialCount'] as num?)?.toInt() ?? 0;
+      return x.compareTo(y);
     case 'updatedAt':
       return a.updatedAt.compareTo(b.updatedAt);
     case 'name':
@@ -242,4 +291,164 @@ int compareContacts(CustomerContact a, CustomerContact b, String key) {
     default:
       return 0;
   }
+}
+
+// === 行内编辑相关 ===
+
+final RegExp _phonePattern = RegExp(r'^[+0-9][0-9+\-() ]{4,19}$');
+
+/// 该列是否支持行内编辑。
+bool contactCellEditable(ContactTableColumn column) {
+  switch (column.key) {
+    case 'name':
+    case 'phone':
+    case 'phone2':
+    case 'phone3':
+    case 'type':
+    case 'remark':
+    case 'extra1':
+    case 'extra2':
+    case 'extra3':
+    case 'contactAt':
+    case 'intervalDays':
+      return true;
+    default:
+      return false;
+  }
+}
+
+/// 单元格进入编辑时显示的文本（日期按 yyyy-MM-dd，interval 为整数）。
+String contactCellEditText(ContactTableColumn column, CustomerContact contact) {
+  switch (column.key) {
+    case 'contactAt':
+      final DateTime? at = ContactGridAdapter.contactTimeOf(contact);
+      return at == null ? '' : ContactGridAdapter.formatDate(at);
+    case 'intervalDays':
+      return '${(contact.note['intervalDays'] as num?)?.toInt() ?? 0}';
+    case 'phone3':
+      return '${contact.note['phone3'] ?? ''}';
+    case 'type':
+      return '${contact.note['type'] ?? 'A'}';
+    case 'remark':
+      return '${contact.note['remark'] ?? ''}';
+    case 'extra1':
+    case 'extra2':
+    case 'extra3':
+      return '${contact.note[column.key] ?? ''}';
+    default:
+      return contactCellText(column, contact);
+  }
+}
+
+/// 校验行内编辑输入；返回错误信息，null 表示通过。
+String? validateCellInput(ContactTableColumn column, String value) {
+  final String text = value.trim();
+  switch (column.key) {
+    case 'phone':
+      if (text.isEmpty) return '电话1不能为空';
+      if (!_phonePattern.hasMatch(text)) return '电话格式不正确';
+      return null;
+    case 'phone2':
+    case 'phone3':
+      if (text.isEmpty) return null;
+      if (!_phonePattern.hasMatch(text)) return '电话格式不正确';
+      return null;
+    case 'intervalDays':
+      final int? days = int.tryParse(text);
+      if (days == null) return '间隔必须是整数';
+      if (days < 0 || days > ContactGridAdapter.maxIntervalDays) {
+        return '间隔需在 0–${ContactGridAdapter.maxIntervalDays} 天';
+      }
+      return null;
+    case 'contactAt':
+      if (text.isEmpty) return null;
+      if (ContactGridAdapter.parseDate(text) == null) {
+        return '日期格式应为 yyyy-MM-dd';
+      }
+      return null;
+    case 'type':
+      if (text.isEmpty) return null;
+      if (!RegExp(r'^[A-Ea-e]$').hasMatch(text)) return '客户类型只能是 A–E';
+      return null;
+    default:
+      return null;
+  }
+}
+
+/// 行内编辑后重建整条记录。
+///
+/// `CustomerContact.copyWith` 无法把 phone2 清回 null，因此必须整对象重造，
+/// 与 `_ContactEditorDialog._submit` 的口径保持一致：版本 +1、updatedAt 刷新。
+CustomerContact buildContactWithCellEdit(
+  CustomerContact source,
+  ContactTableColumn column,
+  String value, {
+  DateTime? now,
+}) {
+  final DateTime at = now ?? DateTime.now();
+  final String text = value.trim();
+  final Map<String, dynamic> note = <String, dynamic>{...source.note};
+  String name = source.name;
+  String phone = source.phone;
+  String? phone2 = source.phone2;
+  final String tag = source.tag;
+
+  switch (column.key) {
+    case 'name':
+      name = text;
+    case 'phone':
+      phone = text;
+    case 'phone2':
+      phone2 = text.isEmpty ? null : text;
+    case 'phone3':
+      if (text.isEmpty) {
+        note.remove('phone3');
+      } else {
+        note['phone3'] = text;
+      }
+    case 'type':
+      note['type'] = text.isEmpty ? 'A' : text.toUpperCase();
+    case 'remark':
+      if (text.isEmpty) {
+        note.remove('remark');
+      } else {
+        note['remark'] = text;
+      }
+    case 'extra1':
+    case 'extra2':
+    case 'extra3':
+      if (text.isEmpty) {
+        note.remove(column.key);
+      } else {
+        note[column.key] = text;
+      }
+    case 'contactAt':
+      final DateTime? parsed = ContactGridAdapter.parseDate(text);
+      if (parsed == null) {
+        note.remove('contactAt');
+      } else {
+        note['contactAt'] = parsed.toIso8601String();
+      }
+    case 'intervalDays':
+      note['intervalDays'] = (int.tryParse(text) ?? 0).clamp(
+        0,
+        ContactGridAdapter.maxIntervalDays,
+      );
+    default:
+      break;
+  }
+
+  return CustomerContact(
+    uid: source.uid,
+    name: name,
+    phone: phone,
+    phone2: phone2,
+    tag: tag,
+    rating: source.rating,
+    createdAt: source.createdAt,
+    note: note,
+    version: source.version + 1,
+    updatedAt: at,
+    deletedAt: source.deletedAt,
+  );
 }

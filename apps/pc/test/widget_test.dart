@@ -66,7 +66,8 @@ void main() {
     await tester.pumpWidget(buildHome(server, makeTempDir('pc_hub_home')));
     await tester.pumpAndSettle();
 
-    expect(find.text('Auto Call PC Hub'), findsOneWidget);
+    // 标题已移除：顶部改为左侧图标按钮 + 右侧当前页签。
+    expect(find.textContaining('当前页签'), findsOneWidget);
     expect(find.text('新增'), findsWidgets);
     expect(find.textContaining('暂无客户'), findsOneWidget);
 
@@ -115,7 +116,12 @@ void main() {
         tag: '客户',
         rating: 1,
         createdAt: at,
-        note: <String, dynamic>{'uid': 'u_edit_1', 'type': 'A'},
+        note: <String, dynamic>{
+          'uid': 'u_edit_1',
+          'type': 'A',
+          'contactAt': '2026-12-01T10:00:00.000',
+          'intervalDays': 2,
+        },
         version: 1,
         updatedAt: at,
       ),
@@ -124,9 +130,10 @@ void main() {
     await tester.pumpWidget(buildHome(server, makeTempDir('pc_hub_home')));
     await tester.pumpAndSettle();
 
-    await tester.tap(find.text('张三'));
+    // 双击只读列（下次联系）打开编辑弹窗；姓名已改为单击内联编辑。
+    await tester.tap(find.text('2026-12-03'));
     await tester.pump(const Duration(milliseconds: 50));
-    await tester.tap(find.text('张三'));
+    await tester.tap(find.text('2026-12-03'));
     await tester.pumpAndSettle();
     expect(find.text('编辑客户'), findsOneWidget);
 

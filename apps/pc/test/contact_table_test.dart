@@ -56,6 +56,8 @@ void main() {
         'extra1',
         'extra2',
         'extra3',
+        'lastDialedAt',
+        'dialCount',
         'updatedAt',
         'remark',
       ],
@@ -181,7 +183,7 @@ void main() {
 
     expect(find.text('张三'), findsOneWidget);
     expect(find.text('电话1跟进记录'), findsOneWidget);
-    expect(find.byType(TextFormField), findsNWidgets(17));
+    expect(find.byType(TextFormField), findsNWidgets(19));
 
     await tester.tap(find.byKey(const ValueKey<String>('contact-check-u1')));
     await tester.pumpAndSettle();
@@ -191,9 +193,14 @@ void main() {
     await tester.pumpAndSettle();
     expect(sortedKey, 'name');
 
-    await tester.tap(find.text('张三'));
+    // 双击只读单元格（下次联系）触发整行编辑弹窗；姓名等可编辑列改为单击内联编辑。
+    final String nextAtText = contactCellText(
+      kContactTableColumns[2],
+      contact,
+    );
+    await tester.tap(find.text(nextAtText));
     await tester.pump(const Duration(milliseconds: 50));
-    await tester.tap(find.text('张三'));
+    await tester.tap(find.text(nextAtText));
     await tester.pumpAndSettle();
     expect(edited?.uid, 'u1');
   });
