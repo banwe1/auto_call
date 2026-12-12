@@ -17,6 +17,8 @@ class EditableCell extends StatefulWidget {
     this.foreground,
     this.hint,
     this.startEditing = false,
+    this.fontFamily = '',
+    this.fontSize = 12.5,
   });
 
   /// 当前展示文本。
@@ -37,6 +39,12 @@ class EditableCell extends StatefulWidget {
 
   /// 挂载后立即进入编辑（新增草稿行自动聚焦姓名）。
   final bool startEditing;
+
+  /// 数据字体名；空串表示系统默认。
+  final String fontFamily;
+
+  /// 数据字号。
+  final double fontSize;
 
   @override
   State<EditableCell> createState() => _EditableCellState();
@@ -159,9 +167,12 @@ class _EditableCellState extends State<EditableCell> {
             maxLines: widget.multiline ? null : 1,
             textAlign: widget.align,
             style: TextStyle(
-              fontSize: 12.5,
+              fontSize: widget.fontSize,
               height: 1.35,
               color: widget.foreground ?? _text,
+              fontFamily: widget.fontFamily.isEmpty
+                  ? null
+                  : widget.fontFamily,
             ),
             decoration: InputDecoration(
               isDense: true,
@@ -198,9 +209,10 @@ class _EditableCellState extends State<EditableCell> {
       overflow: TextOverflow.clip,
       softWrap: true,
       style: TextStyle(
-        fontSize: 12.5,
+        fontSize: widget.fontSize,
         height: 1.35,
         color: widget.foreground ?? _text,
+        fontFamily: widget.fontFamily.isEmpty ? null : widget.fontFamily,
       ),
     );
     return MouseRegion(

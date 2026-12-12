@@ -13,6 +13,12 @@ class PcHubUiState {
     this.searchExpanded = false,
     this.activeTag = '客户',
     this.pageSize = 20,
+    this.hiddenColumns = const <String>[],
+    this.reminderFilter = 'all',
+    this.dataFontFamily = '',
+    this.dataFontSize = 12.5,
+    this.uiScale = 1.0,
+    this.customFontPath,
   });
 
   /// 列字段 → 列宽（逻辑像素）。
@@ -36,6 +42,24 @@ class PcHubUiState {
   /// 每页行数；0 表示「全部」。
   final int pageSize;
 
+  /// 被隐藏的数据列 key（复选框列不受影响）。
+  final List<String> hiddenColumns;
+
+  /// 提醒快速筛选：all / overdue / today / overdueToday。
+  final String reminderFilter;
+
+  /// 表格数据字体名；空串表示系统默认。
+  final String dataFontFamily;
+
+  /// 表格数据字号（10–20）。
+  final double dataFontSize;
+
+  /// 界面整体缩放（0.5–1.5，1 为原始大小）。
+  final double uiScale;
+
+  /// 自定义字体文件绝对路径（ttf/otf），仅本地使用。
+  final String? customFontPath;
+
   /// 默认状态（首次启动或状态文件损坏时使用）。
   static const PcHubUiState empty = PcHubUiState();
 
@@ -47,6 +71,12 @@ class PcHubUiState {
     bool? searchExpanded,
     String? activeTag,
     int? pageSize,
+    List<String>? hiddenColumns,
+    String? reminderFilter,
+    String? dataFontFamily,
+    double? dataFontSize,
+    double? uiScale,
+    String? customFontPath,
   }) {
     return PcHubUiState(
       columnWidths: columnWidths ?? this.columnWidths,
@@ -56,12 +86,18 @@ class PcHubUiState {
       searchExpanded: searchExpanded ?? this.searchExpanded,
       activeTag: activeTag ?? this.activeTag,
       pageSize: pageSize ?? this.pageSize,
+      hiddenColumns: hiddenColumns ?? this.hiddenColumns,
+      reminderFilter: reminderFilter ?? this.reminderFilter,
+      dataFontFamily: dataFontFamily ?? this.dataFontFamily,
+      dataFontSize: dataFontSize ?? this.dataFontSize,
+      uiScale: uiScale ?? this.uiScale,
+      customFontPath: customFontPath ?? this.customFontPath,
     );
   }
 
   Map<String, dynamic> toJson() {
     return <String, dynamic>{
-      'version': 2,
+      'version': 3,
       'columnWidths': columnWidths,
       'columnOrder': columnOrder,
       'sortKeys': sortKeys,
@@ -69,6 +105,12 @@ class PcHubUiState {
       'searchExpanded': searchExpanded,
       'activeTag': activeTag,
       'pageSize': pageSize,
+      'hiddenColumns': hiddenColumns,
+      'reminderFilter': reminderFilter,
+      'dataFontFamily': dataFontFamily,
+      'dataFontSize': dataFontSize,
+      'uiScale': uiScale,
+      'customFontPath': customFontPath,
     };
   }
 
@@ -106,6 +148,50 @@ class PcHubUiState {
       _ => 20,
     };
 
+    final List<String> hidden = <String>[];
+    final Object? rawHidden = json['hiddenColumns'];
+    if (rawHidden is List) {
+      for (final Object? item in rawHidden) {
+        if (item is String && item.isNotEmpty && !hidden.contains(item)) {
+          hidden.add(item);
+        }
+      }
+    }
+
+    const Set<String> reminderFilters = <String>{
+      'all',
+      'overdue',
+      'today',
+      'overdueToday',
+    };
+    final String reminderFilter =
+        json['reminderFilter'] is String &&
+            reminderFilters.contains(json['reminderFilter'])
+        ? json['reminderFilter'] as String
+        : 'all';
+
+    final String dataFontFamily =
+        json['dataFontFamily'] is String &&
+            (json['dataFontFamily'] as String).trim().isNotEmpty
+        ? (json['dataFontFamily'] as String).trim()
+        : '';
+
+    final double dataFontSize = switch (json['dataFontSize']) {
+      final num value when value >= 8 && value <= 24 => value.toDouble(),
+      _ => 12.5,
+    };
+
+    final double uiScale = switch (json['uiScale']) {
+      final num value when value >= 0.5 && value <= 1.5 => value.toDouble(),
+      _ => 1.0,
+    };
+
+    final String? customFontPath =
+        json['customFontPath'] is String &&
+            (json['customFontPath'] as String).trim().isNotEmpty
+        ? (json['customFontPath'] as String).trim()
+        : null;
+
     return PcHubUiState(
       columnWidths: widths,
       columnOrder: order,
@@ -118,6 +204,12 @@ class PcHubUiState {
           ? (json['activeTag'] as String).trim()
           : '客户',
       pageSize: pageSize,
+      hiddenColumns: hidden,
+      reminderFilter: reminderFilter,
+      dataFontFamily: dataFontFamily,
+      dataFontSize: dataFontSize,
+      uiScale: uiScale,
+      customFontPath: customFontPath,
     );
   }
 
@@ -129,9 +221,15 @@ class PcHubUiState {
         searchExpanded == other.searchExpanded &&
         activeTag == other.activeTag &&
         pageSize == other.pageSize &&
+        reminderFilter == other.reminderFilter &&
+        dataFontFamily == other.dataFontFamily &&
+        dataFontSize == other.dataFontSize &&
+        uiScale == other.uiScale &&
+        customFontPath == other.customFontPath &&
         _mapEquals(columnWidths, other.columnWidths) &&
         _listEquals(columnOrder, other.columnOrder) &&
-        _listEquals(sortKeys, other.sortKeys);
+        _listEquals(sortKeys, other.sortKeys) &&
+        _listEquals(hiddenColumns, other.hiddenColumns);
   }
 
   @override
@@ -140,8 +238,14 @@ class PcHubUiState {
     searchExpanded,
     activeTag,
     pageSize,
+    reminderFilter,
+    dataFontFamily,
+    dataFontSize,
+    uiScale,
+    customFontPath,
     Object.hashAll(columnOrder),
     Object.hashAll(sortKeys),
+    Object.hashAll(hiddenColumns),
     Object.hashAll(
       columnWidths.entries.map(
         (MapEntry<String, double> entry) => '${entry.key}=${entry.value}',

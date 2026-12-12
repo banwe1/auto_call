@@ -199,7 +199,7 @@ String contactCellText(ContactTableColumn column, CustomerContact contact) {
 
 /// 4 个状态列的背景色：逾期红 / 今天紫 / 明天黄 / 其他无色。
 Color? contactStatusBackground(CustomerContact contact, {DateTime? today}) {
-  final int? diff = _reminderDiff(contact, today: today);
+  final int? diff = contactReminderDiff(contact, today: today);
   if (diff == null) return null;
   if (diff < 0) return const Color(0xFFFDECEA);
   if (diff == 0) return const Color(0xFFF4EBFF);
@@ -209,7 +209,7 @@ Color? contactStatusBackground(CustomerContact contact, {DateTime? today}) {
 
 /// 与背景配套的文字色。
 Color? contactStatusForeground(CustomerContact contact, {DateTime? today}) {
-  final int? diff = _reminderDiff(contact, today: today);
+  final int? diff = contactReminderDiff(contact, today: today);
   if (diff == null) return null;
   if (diff < 0) return const Color(0xFFB42318);
   if (diff == 0) return const Color(0xFF6941C6);
@@ -217,7 +217,8 @@ Color? contactStatusForeground(CustomerContact contact, {DateTime? today}) {
   return null;
 }
 
-int? _reminderDiff(CustomerContact contact, {DateTime? today}) {
+/// 提醒差值（天）：负数逾期、0 今天、正数未来；无下次联系返回 null。
+int? contactReminderDiff(CustomerContact contact, {DateTime? today}) {
   final DateTime? next = ContactGridAdapter.nextContactAt(contact);
   if (next == null) return null;
   final DateTime now = today ?? DateTime.now();
@@ -232,8 +233,11 @@ double contactRowHeight(
   CustomerContact contact, {
   List<ContactTableColumn> columns = kContactTableColumns,
   Map<String, double>? widths,
+  double fontSize = 12.5,
+  String fontFamily = '',
 }) {
   double maxText = 0;
+  final String? family = fontFamily.isEmpty ? null : fontFamily;
   for (final ContactTableColumn column in columns) {
     final String text = contactCellText(column, contact);
     if (text.isEmpty) continue;
@@ -243,7 +247,7 @@ double contactRowHeight(
     final TextPainter painter = TextPainter(
       text: TextSpan(
         text: text,
-        style: const TextStyle(fontSize: 12.5, height: 1.35),
+        style: TextStyle(fontSize: fontSize, height: 1.35, fontFamily: family),
       ),
       textDirection: TextDirection.ltr,
       maxLines: null,

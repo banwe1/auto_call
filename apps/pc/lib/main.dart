@@ -7,6 +7,7 @@ import 'package:auto_call_pc/pc_hub/contact_dedupe.dart';
 import 'package:auto_call_pc/pc_hub/contact_grid_adapter.dart';
 import 'package:auto_call_pc/pc_hub/device/device_panel.dart';
 import 'package:auto_call_pc/pc_hub/pc_hub_credentials.dart';
+import 'package:auto_call_pc/pc_hub/pc_font_loader.dart';
 import 'package:auto_call_pc/pc_hub/pc_hub_mdns.dart';
 import 'package:auto_call_pc/pc_hub/pc_hub_server.dart';
 import 'package:auto_call_pc/pc_hub/pc_hub_settings_page.dart';
@@ -48,11 +49,25 @@ Future<void> main() async {
 }
 
 /// 应用根组件。
-class PcHubApp extends StatelessWidget {
+class PcHubApp extends StatefulWidget {
   const PcHubApp({super.key, this.credentials});
 
   /// PC Hub 长期凭据；测试可不传，由服务自行生成。
   final PcHubCredentials? credentials;
+
+  @override
+  State<PcHubApp> createState() => _PcHubAppState();
+}
+
+class _PcHubAppState extends State<PcHubApp> {
+  /// 界面整体缩放（由首页设置页写入）。
+  final ValueNotifier<double> _uiScale = ValueNotifier<double>(1);
+
+  @override
+  void dispose() {
+    _uiScale.dispose();
+    super.dispose();
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -62,7 +77,54 @@ class PcHubApp extends StatelessWidget {
         colorScheme: ColorScheme.fromSeed(seedColor: Colors.blue),
         useMaterial3: true,
       ),
-      home: PcHubHomePage(credentials: credentials),
+      builder: (BuildContext context, Widget? child) {
+        return ValueListenableBuilder<double>(
+          valueListenable: _uiScale,
+          builder: (BuildContext context, double scale, Widget? _) =>
+              _UiScaleHost(
+                scale: scale,
+                child: child ?? const SizedBox.shrink(),
+              ),
+        );
+      },
+      home: PcHubHomePage(
+        credentials: widget.credentials,
+        uiScaleNotifier: _uiScale,
+      ),
+    );
+  }
+}
+
+/// 按比例整体缩放应用；同步 MediaQuery 尺寸，保证布局与命中测试一致。
+class _UiScaleHost extends StatelessWidget {
+  const _UiScaleHost({required this.scale, required this.child});
+
+  final double scale;
+  final Widget child;
+
+  @override
+  Widget build(BuildContext context) {
+    if ((scale - 1).abs() < 0.001) return child;
+    return LayoutBuilder(
+      builder: (BuildContext context, BoxConstraints constraints) {
+        final Size logical = Size(
+          constraints.maxWidth / scale,
+          constraints.maxHeight / scale,
+        );
+        final MediaQueryData data = MediaQuery.of(context);
+        return Transform.scale(
+          scale: scale,
+          alignment: Alignment.topLeft,
+          child: SizedBox(
+            width: logical.width,
+            height: logical.height,
+            child: MediaQuery(
+              data: data.copyWith(size: logical),
+              child: child,
+            ),
+          ),
+        );
+      },
     );
   }
 }
@@ -77,6 +139,7 @@ class PcHubHomePage extends StatefulWidget {
     this.fileGateway,
     this.uiStateFile,
     this.autoStart = true,
+    this.uiScaleNotifier,
   });
 
   /// 可注入的服务实例（测试用）；为空时按默认路径创建。
@@ -96,6 +159,9 @@ class PcHubHomePage extends StatefulWidget {
 
   /// 是否在 initState 中启动服务（测试可关闭）。
   final bool autoStart;
+
+  /// 全局界面缩放通知（由 PcHubApp 注入；测试可为空）。
+  final ValueNotifier<double>? uiScaleNotifier;
 
   @override
   State<PcHubHomePage> createState() => _PcHubHomePageState();
@@ -137,10 +203,13 @@ class _PcHubHomePageState extends State<PcHubHomePage> {
   int _pageSize = 20;
   int _page = 0;
 
-  /// 行顺序快照：仅在排序/搜索/筛选/页签/记录集合变化时重算；
-  /// 行内编辑只更新值、不触发重排，避免行“跳动”。
+  /// 全量记录的行顺序快照（UID 顺序）。
+  /// 只有用户点击表头切换排序时才重新排序；行内编辑/新增只增删快照条目，
+  /// 保留既有行位置，避免“输入后行/页跳动”。
   List<String> _orderSnapshot = <String>[];
-  String? _orderSignature;
+  String? _appliedSortKey;
+  bool _appliedSortAscending = true;
+  bool _orderInitialized = false;
 
   /// 表格底部状态提示（替代 SnackBar，避免遮挡底部页签）。
   String? _statusMessage;
@@ -266,11 +335,29 @@ class _PcHubHomePageState extends State<PcHubHomePage> {
     return <CustomerContact>[draft, ...rows];
   }
 
-  /// 过滤（页签 + 搜索 + 列筛选），不含排序。
+  /// 提醒快速筛选：全部 / 只看逾期 / 只看今天 / 只看逾期+今天。
+  bool _matchesReminderFilter(CustomerContact contact) {
+    switch (_viewState.reminderFilter) {
+      case 'overdue':
+        final int? diff = contactReminderDiff(contact);
+        return diff != null && diff < 0;
+      case 'today':
+        final int? diff = contactReminderDiff(contact);
+        return diff == 0;
+      case 'overdueToday':
+        final int? diff = contactReminderDiff(contact);
+        return diff != null && diff <= 0;
+      default:
+        return true;
+    }
+  }
+
+  /// 过滤（页签 + 提醒 + 搜索 + 列筛选），不含排序。
   List<CustomerContact> _filteredContacts() {
     final String query = _query.trim().toLowerCase();
     final List<CustomerContact> result = _displayRecords
         .where((CustomerContact contact) => contactTagOf(contact) == _activeTag)
+        .where(_matchesReminderFilter)
         .where((CustomerContact contact) {
           if (query.isEmpty) return true;
           final String haystack =
@@ -305,23 +392,29 @@ class _PcHubHomePageState extends State<PcHubHomePage> {
     return result;
   }
 
-  /// 当前可见记录：过滤后按“顺序快照”输出。
-  /// 只有排序/搜索/筛选/页签或记录集合变化时才重排；行内编辑仅改值不重排。
+  /// 当前可见记录：过滤后按“全量顺序快照”输出。
+  /// 仅当用户点击表头切换排序（或整体数据集切换）时才重新排序；
+  /// 行内编辑/新增只增删快照条目，保持既有行位置，避免输入后跳动。
   List<CustomerContact> _visibleContacts() {
     final List<CustomerContact> filtered = _filteredContacts();
-    final String filterSig =
-        (_filters.entries.toList()
-              ..sort(
-                (MapEntry<String, String> a, MapEntry<String, String> b) =>
-                    a.key.compareTo(b.key),
-              ))
-            .map((MapEntry<String, String> e) => '${e.key}=${e.value}')
-            .join('&');
-    final String signature =
-        '$_sortKey|$_sortAscending|$_activeTag|${_query.trim()}|$filterSig|'
-        '${filtered.map((CustomerContact c) => c.uid).join(',')}';
-    if (signature != _orderSignature) {
-      final List<CustomerContact> ordered = List<CustomerContact>.of(filtered);
+    final List<CustomerContact> all = _displayRecords;
+    if (all.isEmpty) {
+      _orderSnapshot = <String>[];
+      _orderInitialized = false;
+      return filtered;
+    }
+    final Set<String> allUids = all.map((CustomerContact c) => c.uid).toSet();
+    bool sortNeeded =
+        !_orderInitialized ||
+        _appliedSortKey != _sortKey ||
+        _appliedSortAscending != _sortAscending;
+    if (!sortNeeded) {
+      // 数据集整体切换（如导入/切换来源）时与旧快照无交集，重算一次顺序。
+      final int overlap = _orderSnapshot.where(allUids.contains).length;
+      if (overlap == 0) sortNeeded = true;
+    }
+    if (sortNeeded) {
+      final List<CustomerContact> ordered = List<CustomerContact>.of(all);
       final String? sortKey = _sortKey;
       if (sortKey == null) {
         ordered.sort(ContactGridAdapter.compareByNextContact);
@@ -333,8 +426,22 @@ class _PcHubHomePageState extends State<PcHubHomePage> {
       }
       _orderSnapshot = ordered
           .map((CustomerContact c) => c.uid)
-          .toList(growable: false);
-      _orderSignature = signature;
+          .toList(growable: true);
+      _appliedSortKey = _sortKey;
+      _appliedSortAscending = _sortAscending;
+      _orderInitialized = true;
+    } else {
+      // 保留既有顺序：删除已消失记录；新增记录前插到顶部（保持可见、不打断编辑行）。
+      final Set<String> seen = <String>{};
+      final List<String> next = <String>[];
+      for (final String uid in _orderSnapshot) {
+        if (allUids.contains(uid) && seen.add(uid)) next.add(uid);
+      }
+      final List<String> newcomers = <String>[];
+      for (final CustomerContact c in all) {
+        if (seen.add(c.uid)) newcomers.add(c.uid);
+      }
+      _orderSnapshot = <String>[...newcomers, ...next];
     }
     final Map<String, CustomerContact> byUid = <String, CustomerContact>{
       for (final CustomerContact c in filtered) c.uid: c,
@@ -344,7 +451,7 @@ class _PcHubHomePageState extends State<PcHubHomePage> {
       final CustomerContact? c = byUid.remove(uid);
       if (c != null) result.add(c);
     }
-    // 兜底：快照里没有的新记录（正常会随 signature 变化重算）。
+    // 兜底：快照尚未收录的可见记录（正常已在上方追加）。
     result.addAll(byUid.values);
     return result;
   }
@@ -440,6 +547,8 @@ class _PcHubHomePageState extends State<PcHubHomePage> {
           mdns: _mdns,
           starting: _starting,
           startError: _error,
+          uiState: _viewState,
+          onUiStateChanged: _applyUiState,
         ),
       ),
     );
@@ -594,6 +703,19 @@ class _PcHubHomePageState extends State<PcHubHomePage> {
         }
       }
     });
+    widget.uiScaleNotifier?.value = state.uiScale;
+    if (state.dataFontFamily == kCustomFontFamily &&
+        state.customFontPath != null) {
+      await loadPcCustomFont(state.customFontPath!);
+      if (mounted) setState(() {});
+    }
+  }
+
+  /// 应用设置页回写的界面偏好：立即生效并按 300ms 防抖持久化。
+  void _applyUiState(PcHubUiState next) {
+    setState(() => _viewState = next);
+    widget.uiScaleNotifier?.value = next.uiScale;
+    _markViewStateDirty();
   }
 
   void _markViewStateDirty() {
@@ -1389,6 +1511,9 @@ class _PcHubHomePageState extends State<PcHubHomePage> {
                       onFilterChanged: _handleFilterChanged,
                       columnOrder: _viewState.columnOrder,
                       columnWidths: _viewState.columnWidths,
+                      hiddenColumns: _viewState.hiddenColumns.toSet(),
+                      dataFontFamily: _viewState.dataFontFamily,
+                      dataFontSize: _viewState.dataFontSize,
                       onColumnResized: _handleColumnResized,
                       onColumnReordered: _handleColumnReordered,
                       emptyText: _query.trim().isEmpty && _filters.isEmpty
@@ -1522,6 +1647,12 @@ class _PcHubHomePageState extends State<PcHubHomePage> {
               label: '清除筛选',
               onPressed: _handleClearFilters,
             ),
+          _buildReminderFilterMenu(),
+          _toolbarButton(
+            icon: Icons.view_column_outlined,
+            label: '列设置',
+            onPressed: _openColumnSettings,
+          ),
         ]),
         _toolbarDivider(),
         _toolbarGroup(<Widget>[
@@ -1642,6 +1773,124 @@ class _PcHubHomePageState extends State<PcHubHomePage> {
         onRequestBatches: _requestBatches,
       ),
     );
+  }
+
+  /// 工具栏“提醒筛选”下拉：快速只看逾期/今天。
+  Widget _buildReminderFilterMenu() {
+    const Map<String, String> labels = <String, String>{
+      'all': '全部提醒',
+      'overdue': '只看逾期',
+      'today': '只看今天',
+      'overdueToday': '逾期+今天',
+    };
+    final String current = labels.containsKey(_viewState.reminderFilter)
+        ? _viewState.reminderFilter
+        : 'all';
+    return PopupMenuButton<String>(
+      tooltip: '提醒筛选',
+      initialValue: current,
+      onSelected: _handleReminderFilterChanged,
+      itemBuilder: (BuildContext context) => <PopupMenuEntry<String>>[
+        for (final MapEntry<String, String> entry in labels.entries)
+          PopupMenuItem<String>(value: entry.key, child: Text(entry.value)),
+      ],
+      child: Container(
+        height: 34,
+        padding: const EdgeInsets.symmetric(horizontal: 10),
+        decoration: BoxDecoration(
+          border: Border.all(color: const Color(0xFFD0D5DD)),
+          borderRadius: BorderRadius.circular(8),
+        ),
+        child: Row(
+          mainAxisSize: MainAxisSize.min,
+          children: <Widget>[
+            const Icon(Icons.notifications_active_outlined, size: 18),
+            const SizedBox(width: 4),
+            Text(labels[current] ?? '全部提醒'),
+            const Icon(Icons.arrow_drop_down, size: 18),
+          ],
+        ),
+      ),
+    );
+  }
+
+  void _handleReminderFilterChanged(String value) {
+    setState(() {
+      _viewState = _viewState.copyWith(reminderFilter: value);
+      _page = 0;
+    });
+    _markViewStateDirty();
+  }
+
+  /// 列设置：勾选需要显示的列（至少保留 1 列）。
+  Future<void> _openColumnSettings() async {
+    final Set<String> selected = <String>{
+      for (final ContactTableColumn c in kContactTableColumns) c.key,
+    }..removeAll(_viewState.hiddenColumns);
+    final Set<String>? result = await showDialog<Set<String>>(
+      context: context,
+      builder: (BuildContext ctx) {
+        return StatefulBuilder(
+          builder: (BuildContext ctx, StateSetter setLocal) {
+            return AlertDialog(
+              title: const Text('列设置'),
+              content: SizedBox(
+                width: 420,
+                height: 460,
+                child: ListView(
+                  children: <Widget>[
+                    for (final ContactTableColumn c in kContactTableColumns)
+                      CheckboxListTile(
+                        dense: true,
+                        value: selected.contains(c.key),
+                        controlAffinity: ListTileControlAffinity.leading,
+                        title: Text(c.title),
+                        onChanged: (bool? checked) {
+                          setLocal(() {
+                            if (checked == true) {
+                              selected.add(c.key);
+                            } else if (selected.length > 1) {
+                              selected.remove(c.key);
+                            }
+                          });
+                        },
+                      ),
+                  ],
+                ),
+              ),
+              actions: <Widget>[
+                TextButton(
+                  onPressed: () => setLocal(() {
+                    selected
+                      ..clear()
+                      ..addAll(
+                        kContactTableColumns.map(
+                          (ContactTableColumn c) => c.key,
+                        ),
+                      );
+                  }),
+                  child: const Text('全选'),
+                ),
+                TextButton(
+                  onPressed: () => Navigator.of(ctx).pop(),
+                  child: const Text('取消'),
+                ),
+                FilledButton(
+                  onPressed: () => Navigator.of(ctx).pop(<String>{...selected}),
+                  child: const Text('确定'),
+                ),
+              ],
+            );
+          },
+        );
+      },
+    );
+    if (result == null || !mounted) return;
+    final List<String> hidden = <String>[
+      for (final ContactTableColumn c in kContactTableColumns)
+        if (!result.contains(c.key)) c.key,
+    ];
+    _applyUiState(_viewState.copyWith(hiddenColumns: hidden));
   }
 
   Widget _toolbarGroup(List<Widget> children) {

@@ -27,6 +27,36 @@ void main() {
       expect(restored.pageSize, 50);
     });
 
+    test('新版界面偏好 JSON 往返并校验非法值', () {
+      const PcHubUiState state = PcHubUiState(
+        hiddenColumns: <String>['remark', 'records'],
+        reminderFilter: 'overdue',
+        dataFontFamily: '微软雅黑',
+        dataFontSize: 15,
+        uiScale: 1.1,
+        customFontPath: 'C:/fonts/a.ttf',
+      );
+      final PcHubUiState restored = PcHubUiState.fromJson(state.toJson());
+
+      expect(restored, state);
+      expect(restored.hiddenColumns, <String>['remark', 'records']);
+      expect(restored.reminderFilter, 'overdue');
+      expect(restored.dataFontSize, 15);
+      expect(restored.uiScale, 1.1);
+      expect(restored.customFontPath, 'C:/fonts/a.ttf');
+
+      final PcHubUiState bad = PcHubUiState.fromJson(<String, dynamic>{
+        'reminderFilter': 'nope',
+        'dataFontSize': 100,
+        'uiScale': 9,
+        'hiddenColumns': <dynamic>['ok', 'ok', 3, ''],
+      });
+      expect(bad.reminderFilter, 'all');
+      expect(bad.dataFontSize, 12.5);
+      expect(bad.uiScale, 1.0);
+      expect(bad.hiddenColumns, <String>['ok']);
+    });
+
     test('非法字段被丢弃，不抛异常', () {
       final PcHubUiState state = PcHubUiState.fromJson(<String, dynamic>{
         'columnWidths': <String, dynamic>{

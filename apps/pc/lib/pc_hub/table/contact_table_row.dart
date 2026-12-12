@@ -17,6 +17,8 @@ class ContactTableRow extends StatefulWidget {
     this.onRecordsEdit,
     this.autoEditKey,
     this.today,
+    this.dataFontFamily = '',
+    this.dataFontSize = 12.5,
   });
 
   final CustomerContact contact;
@@ -44,6 +46,12 @@ class ContactTableRow extends StatefulWidget {
   /// 需要自动进入编辑的列 key（新增草稿行自动聚焦姓名）。
   final String? autoEditKey;
   final DateTime? today;
+
+  /// 数据字体名；空串表示系统默认。
+  final String dataFontFamily;
+
+  /// 数据字号。
+  final double dataFontSize;
 
   @override
   State<ContactTableRow> createState() => _ContactTableRowState();
@@ -133,11 +141,12 @@ class _ContactTableRowState extends State<ContactTableRow> {
                 overflow: TextOverflow.clip,
                 softWrap: true,
                 style: TextStyle(
-                  fontSize: 12.5,
+                  fontSize: widget.dataFontSize,
                   height: 1.35,
-                  color: empty
-                      ? _muted
-                      : (rowForeground ?? _text),
+                  fontFamily: widget.dataFontFamily.isEmpty
+                      ? null
+                      : widget.dataFontFamily,
+                  color: empty ? _muted : (rowForeground ?? _text),
                 ),
               ),
             ),
@@ -188,6 +197,8 @@ class _ContactTableRowState extends State<ContactTableRow> {
           multiline: column.key == 'remark',
           foreground: rowForeground,
           startEditing: widget.autoEditKey == column.key,
+          fontFamily: widget.dataFontFamily,
+          fontSize: widget.dataFontSize,
         ),
       );
     }
@@ -213,7 +224,14 @@ class _ContactTableRowState extends State<ContactTableRow> {
       maxLines: null,
       overflow: TextOverflow.clip,
       softWrap: true,
-      style: TextStyle(fontSize: 12.5, height: 1.35, color: color),
+      style: TextStyle(
+        fontSize: widget.dataFontSize,
+        height: 1.35,
+        fontFamily: widget.dataFontFamily.isEmpty
+            ? null
+            : widget.dataFontFamily,
+        color: color,
+      ),
     );
     if (text.isEmpty) return label;
     return Tooltip(

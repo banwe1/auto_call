@@ -130,6 +130,29 @@ void main() {
     );
     expect(narrow, greaterThanOrEqualTo(tall));
   });
+  test('字号增大时行高随之增大', () {
+    final CustomerContact many = _contact(
+      records: <Map<String, dynamic>>[
+        for (int i = 0; i < 12; i++)
+          <String, dynamic>{
+            'at': '2026-12-09T10:00:00.000',
+            'text': '第 $i 条比较长的跟进记录内容，用来触发多行换行与行高增长',
+          },
+      ],
+    );
+    final double small = contactRowHeight(
+      many,
+      widths: <String, double>{'records': 160},
+      fontSize: 12.5,
+    );
+    final double large = contactRowHeight(
+      many,
+      widths: <String, double>{'records': 160},
+      fontSize: 18,
+    );
+    expect(large, greaterThan(small));
+  });
+
   testWidgets('列顺序与列宽覆盖生效', (WidgetTester tester) async {
     final ContactTableController controller = ContactTableController();
     addTearDown(controller.dispose);
@@ -176,7 +199,33 @@ void main() {
     expect(remarkX, lessThan(contactAtX));
   });
 
-  test('控制器维护勾选与业务撤销栈', () async {
+  testWidgets('隐藏列后表头不显示且存在横向滚动条', (WidgetTester tester) async {
+    final ContactTableController controller = ContactTableController();
+    addTearDown(controller.dispose);
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Scaffold(
+          body: SizedBox(
+            width: 1200,
+            height: 400,
+            child: ContactTable(
+              rows: <CustomerContact>[_contact()],
+              controller: controller,
+              onEditRequested: (CustomerContact _) {},
+              hiddenColumns: const <String>{'remark', 'records2'},
+            ),
+          ),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    expect(find.text('备注'), findsNothing);
+    expect(find.text('姓名'), findsOneWidget);
+    expect(find.byType(Scrollbar), findsWidgets);
+  });
+
+  testWidgets('控制器维护勾选与业务撤销栈', (WidgetTester tester) async {
     final ContactTableController controller = ContactTableController();
     addTearDown(controller.dispose);
     final CustomerContact a = _contact(uid: 'a');

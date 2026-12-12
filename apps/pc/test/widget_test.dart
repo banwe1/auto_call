@@ -77,6 +77,7 @@ void main() {
     await tester.pump(const Duration(milliseconds: 400));
     expect(find.text('Hub 设置'), findsOneWidget);
     expect(find.textContaining('配对码：'), findsOneWidget);
+    expect(find.text('界面与字体'), findsOneWidget);
 
     // 返回主页，停止设置页的定时刷新。
     await tester.pageBack();
@@ -499,6 +500,68 @@ void main() {
 
     expect(gateway.saveCalled, isTrue);
   });
+  testWidgets('表头排序后行内编辑不触发重排', (WidgetTester tester) async {
+    final PcHubServer server = PcHubServer(
+      port: 0,
+      storage: InMemoryPcHubStorage(),
+    );
+    addTearDown(server.stop);
+    final DateTime at = DateTime(2026, 12, 10);
+    // 插入顺序 B、A，用于验证“仅表头点击才排序”。
+    await server.upsertMany(<CustomerContact>[
+      CustomerContact(
+        uid: 'u_order_b',
+        name: 'B',
+        phone: '13800000001',
+        tag: '客户',
+        rating: 1,
+        createdAt: at,
+        note: <String, dynamic>{'uid': 'u_order_b', 'type': 'A'},
+        version: 1,
+        updatedAt: at,
+      ),
+      CustomerContact(
+        uid: 'u_order_a',
+        name: 'A',
+        phone: '13800000002',
+        tag: '客户',
+        rating: 1,
+        createdAt: at,
+        note: <String, dynamic>{'uid': 'u_order_a', 'type': 'A'},
+        version: 1,
+        updatedAt: at,
+      ),
+    ]);
+
+    await tester.pumpWidget(buildHome(server, makeTempDir('pc_hub_order')));
+    await tester.pumpAndSettle();
+
+    List<String> rowNames() => tester
+        .widget<ContactTable>(find.byType(ContactTable))
+        .rows
+        .map((CustomerContact c) => c.name)
+        .toList();
+
+    // 等价点击“姓名”表头：按姓名升序。
+    tester
+        .widget<ContactTable>(find.byType(ContactTable))
+        .onSortRequested!('name');
+    await tester.pumpAndSettle();
+    expect(rowNames(), <String>['A', 'B']);
+
+    // 行内把 B 改成 A0：若仍实时排序会跳到最前；期望保持原位置不变。
+    await tester.tap(find.text('B'));
+    await tester.pump();
+    await tester.enterText(find.byType(TextField).first, 'A0');
+    await tester.testTextInput.receiveAction(TextInputAction.done);
+    await tester.pump();
+    // 等待 300ms 防抖落库与重建。
+    await tester.pump(const Duration(milliseconds: 400));
+    await tester.pumpAndSettle();
+
+    expect(rowNames(), <String>['A', 'A0']);
+  });
+
 
   testWidgets('导入 Excel 通过文件对话框网关（取消则不落库）', (WidgetTester tester) async {
     final Directory dir = makeTempDir('pc_hub_import');
@@ -572,5 +635,63 @@ void main() {
     await tester.enterText(find.byType(TextField), '李');
     await tester.pumpAndSettle();
     expect(find.text('李四'), findsOneWidget);
+  });
+
+  testWidgets('提醒筛选只看逾期', (WidgetTester tester) async {
+    final PcHubServer server = PcHubServer(
+      port: 0,
+      storage: InMemoryPcHubStorage(),
+    );
+    addTearDown(server.stop);
+    final DateTime now = DateTime.now();
+    final DateTime base = DateTime(now.year, now.month, now.day);
+
+    CustomerContact make(
+      String uid,
+      String name,
+      DateTime contactAt,
+      int intervalDays,
+    ) {
+      return CustomerContact(
+        uid: uid,
+        name: name,
+        phone: '13800000000',
+        tag: '客户',
+        rating: 1,
+        createdAt: base,
+        note: <String, dynamic>{
+          'uid': uid,
+          'type': 'A',
+          'contactAt': contactAt.toIso8601String(),
+          'intervalDays': intervalDays,
+        },
+        version: 1,
+        updatedAt: base,
+      );
+    }
+
+    // 逾期：9 天前联系、间隔 1 天 → 下次联系为 8 天前。
+    final CustomerContact overdue = make(
+      'u_overdue',
+      '逾期客户',
+      base.subtract(const Duration(days: 9)),
+      1,
+    );
+    // 未来：今天联系、间隔 7 天 → 下次联系为 7 天后。
+    final CustomerContact future = make('u_future', '未来客户', base, 7);
+    await server.upsertMany(<CustomerContact>[overdue, future]);
+
+    await tester.pumpWidget(buildHome(server, makeTempDir('pc_hub_reminder')));
+    await tester.pumpAndSettle();
+    expect(find.text('逾期客户'), findsOneWidget);
+    expect(find.text('未来客户'), findsOneWidget);
+
+    await tester.tap(find.text('全部提醒'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('只看逾期').last);
+    await tester.pumpAndSettle();
+
+    expect(find.text('逾期客户'), findsOneWidget);
+    expect(find.text('未来客户'), findsNothing);
   });
 }

@@ -3,6 +3,8 @@ import 'package:auto_call_pc/pc_hub/table/contact_table_cell.dart';
 import 'package:auto_call_pc/pc_hub/table/contact_table_columns.dart';
 import 'package:auto_call_pc/pc_hub/table/contact_table_controller.dart';
 import 'package:auto_call_pc/pc_hub/table/contact_table_row.dart';
+import 'package:flutter/gestures.dart';
+import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 
 /// 自绘联系人表格：冻结复选框列 + 固定表头 + 双横向滚动同步 + 动态行高。
@@ -31,6 +33,9 @@ class ContactTable extends StatefulWidget {
     this.columnWidths = const <String, double>{},
     this.onColumnResized,
     this.onColumnReordered,
+    this.hiddenColumns = const <String>{},
+    this.dataFontFamily = '',
+    this.dataFontSize = 12.5,
   });
 
   final List<CustomerContact> rows;
@@ -71,6 +76,15 @@ class ContactTable extends StatefulWidget {
 
   /// 列顺序调整回调（可滚动列内的旧/新下标）。
   final void Function(int oldIndex, int newIndex)? onColumnReordered;
+
+  /// 被隐藏的列 key（复选框列始终显示）。
+  final Set<String> hiddenColumns;
+
+  /// 数据字体名；空串表示系统默认。
+  final String dataFontFamily;
+
+  /// 数据字号。
+  final double dataFontSize;
 
   @override
   State<ContactTable> createState() => _ContactTableState();
@@ -142,6 +156,64 @@ class _ContactTableState extends State<ContactTable> {
     _syncingV = false;
   }
 
+  /// 允许鼠标/触控板/触控笔拖拽横向滚动（桌面默认只认触摸）。
+  static const Set<PointerDeviceKind> _horizontalDragDevices = <
+    PointerDeviceKind
+  >{
+    PointerDeviceKind.touch,
+    PointerDeviceKind.mouse,
+    PointerDeviceKind.trackpad,
+    PointerDeviceKind.stylus,
+  };
+
+  Widget _horizontalScrollView({
+    required ScrollController controller,
+    required Widget child,
+  }) {
+    return ScrollConfiguration(
+      behavior: ScrollConfiguration.of(
+        context,
+      ).copyWith(dragDevices: _horizontalDragDevices),
+      child: SingleChildScrollView(
+        controller: controller,
+        scrollDirection: Axis.horizontal,
+        child: child,
+      ),
+    );
+  }
+
+  void _applyHorizontalWheel(
+    ScrollController controller,
+    PointerScrollEvent event,
+  ) {
+    if (!controller.hasClients) return;
+    final double delta = event.scrollDelta.dy != 0
+        ? event.scrollDelta.dy
+        : event.scrollDelta.dx;
+    if (delta == 0) return;
+    final double target = (controller.offset + delta).clamp(
+      0.0,
+      controller.position.maxScrollExtent,
+    );
+    if ((target - controller.offset).abs() > 0.5) controller.jumpTo(target);
+  }
+
+  /// 内容区：Shift+滚轮或横向滚轮 → 横向滚动；普通滚轮留给纵向列表。
+  void _onBodyPointerSignal(PointerSignalEvent event) {
+    if (event is! PointerScrollEvent) return;
+    final bool horizontalIntent =
+        HardwareKeyboard.instance.isShiftPressed ||
+        event.scrollDelta.dx.abs() > event.scrollDelta.dy.abs();
+    if (!horizontalIntent) return;
+    _applyHorizontalWheel(_bodyH, event);
+  }
+
+  /// 表头区没有纵向内容，滚轮直接横向滚动。
+  void _onHeaderPointerSignal(PointerSignalEvent event) {
+    if (event is! PointerScrollEvent) return;
+    _applyHorizontalWheel(_headerH, event);
+  }
+
   /// 按保存的列顺序排序后的全部列。
   List<ContactTableColumn> get _orderedColumns {
     final Map<String, ContactTableColumn> byKey =
@@ -152,13 +224,17 @@ class _ContactTableState extends State<ContactTable> {
     final Set<String> used = <String>{};
     for (final String key in widget.columnOrder) {
       final ContactTableColumn? c = byKey[key];
-      if (c != null && !used.contains(key)) {
+      if (c != null &&
+          !used.contains(key) &&
+          !widget.hiddenColumns.contains(key)) {
         result.add(c);
         used.add(key);
       }
     }
     for (final ContactTableColumn c in kContactTableColumns) {
-      if (!used.contains(c.key)) result.add(c);
+      if (!used.contains(c.key) && !widget.hiddenColumns.contains(c.key)) {
+        result.add(c);
+      }
     }
     return result;
   }
@@ -212,7 +288,13 @@ class _ContactTableState extends State<ContactTable> {
     final List<double> heights = widget.rows
         .map(
           (CustomerContact contact) =>
-              contactRowHeight(contact, columns: columns, widths: widths),
+              contactRowHeight(
+                contact,
+                columns: columns,
+                widths: widths,
+                fontSize: widget.dataFontSize,
+                fontFamily: widget.dataFontFamily,
+              ),
         )
         .toList(growable: false);
     final double headerHeight = 36 + (widget.showFilterRow ? 36 : 0);
@@ -234,37 +316,49 @@ class _ContactTableState extends State<ContactTable> {
                       child: _buildFrozenList(heights, widths),
                     ),
                     Expanded(
-                      child: SingleChildScrollView(
+                      child: Scrollbar(
                         controller: _bodyH,
-                        scrollDirection: Axis.horizontal,
-                        child: SizedBox(
-                          width: _scrollTotalWidth,
-                          child: ListView.builder(
-                            controller: _rightV,
-                            itemCount: widget.rows.length,
-                            itemBuilder: (BuildContext context, int index) {
-                              final CustomerContact contact =
-                                  widget.rows[index];
-                              return ContactTableRow(
-                                key: ValueKey<String>(contact.uid),
-                                contact: contact,
-                                height: heights[index],
-                                zebra: index.isOdd,
-                                today: widget.today,
-                                onEdit: widget.onEditRequested,
-                                onCellCommit: widget.onCellCommit,
-                                onRecordsEdit: widget.onRecordsEdit,
-                                autoEditKey: widget.autoEditUid == contact.uid
-                                    ? 'name'
-                                    : null,
-                                columns: _scrollColumns,
-                                widths: <String, double>{
-                                  for (final ContactTableColumn c
-                                      in _scrollColumns)
-                                    c.key: widths[c.key] ?? c.width,
-                                },
-                              );
-                            },
+                        thumbVisibility: true,
+                        interactive: true,
+                        scrollbarOrientation: ScrollbarOrientation.bottom,
+                        child: Listener(
+                          onPointerSignal: _onBodyPointerSignal,
+                          child: _horizontalScrollView(
+                            controller: _bodyH,
+                            child: SizedBox(
+                              width: _scrollTotalWidth,
+                              child: ListView.builder(
+                                controller: _rightV,
+                                itemCount: widget.rows.length,
+                                itemBuilder:
+                                    (BuildContext context, int index) {
+                                      final CustomerContact contact =
+                                          widget.rows[index];
+                                      return ContactTableRow(
+                                        key: ValueKey<String>(contact.uid),
+                                        contact: contact,
+                                        height: heights[index],
+                                        zebra: index.isOdd,
+                                        today: widget.today,
+                                        onEdit: widget.onEditRequested,
+                                        onCellCommit: widget.onCellCommit,
+                                        onRecordsEdit: widget.onRecordsEdit,
+                                        autoEditKey:
+                                            widget.autoEditUid == contact.uid
+                                            ? 'name'
+                                            : null,
+                                        columns: _scrollColumns,
+                                        dataFontFamily: widget.dataFontFamily,
+                                        dataFontSize: widget.dataFontSize,
+                                        widths: <String, double>{
+                                          for (final ContactTableColumn c
+                                              in _scrollColumns)
+                                            c.key: widths[c.key] ?? c.width,
+                                        },
+                                      );
+                                    },
+                              ),
+                            ),
                           ),
                         ),
                       ),
@@ -326,23 +420,25 @@ class _ContactTableState extends State<ContactTable> {
           ),
         ),
         Expanded(
-          child: SingleChildScrollView(
-            controller: _headerH,
-            scrollDirection: Axis.horizontal,
-            child: SizedBox(
-              width: _scrollTotalWidth,
-              child: Column(
-                children: <Widget>[
-                  SizedBox(
-                    height: 36,
-                    child: Row(children: _scrollHeaderCells()),
-                  ),
-                  if (widget.showFilterRow)
+          child: Listener(
+            onPointerSignal: _onHeaderPointerSignal,
+            child: _horizontalScrollView(
+              controller: _headerH,
+              child: SizedBox(
+                width: _scrollTotalWidth,
+                child: Column(
+                  children: <Widget>[
                     SizedBox(
                       height: 36,
-                      child: Row(children: _scrollFilterCells()),
+                      child: Row(children: _scrollHeaderCells()),
                     ),
-                ],
+                    if (widget.showFilterRow)
+                      SizedBox(
+                        height: 36,
+                        child: Row(children: _scrollFilterCells()),
+                      ),
+                  ],
+                ),
               ),
             ),
           ),
@@ -457,6 +553,8 @@ class _ContactTableState extends State<ContactTable> {
         align: column.align,
         foreground: contactStatusForeground(contact, today: widget.today),
         startEditing: widget.autoEditUid == contact.uid,
+        fontFamily: widget.dataFontFamily,
+        fontSize: widget.dataFontSize,
       );
     }
     return Container(
@@ -471,11 +569,14 @@ class _ContactTableState extends State<ContactTable> {
         maxLines: null,
         overflow: TextOverflow.clip,
         softWrap: true,
-        style: const TextStyle(
-          fontSize: 12.5,
+        style: TextStyle(
+          fontSize: widget.dataFontSize,
           height: 1.35,
-          color: Color(0xFF1F2937),
+          color: const Color(0xFF1F2937),
           fontWeight: FontWeight.w600,
+          fontFamily: widget.dataFontFamily.isEmpty
+              ? null
+              : widget.dataFontFamily,
         ),
       ),
     );
