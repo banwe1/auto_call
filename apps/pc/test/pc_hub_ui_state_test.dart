@@ -11,6 +11,9 @@ void main() {
         columnOrder: <String>['phone', 'name'],
         sortKeys: <String>['nextAt:asc', 'updatedAt:desc'],
         showFilterRow: true,
+        searchExpanded: true,
+        activeTag: 'VIP',
+        pageSize: 50,
       );
       final PcHubUiState restored = PcHubUiState.fromJson(state.toJson());
 
@@ -19,6 +22,9 @@ void main() {
       expect(restored.columnOrder, <String>['phone', 'name']);
       expect(restored.sortKeys, <String>['nextAt:asc', 'updatedAt:desc']);
       expect(restored.showFilterRow, isTrue);
+      expect(restored.searchExpanded, isTrue);
+      expect(restored.activeTag, 'VIP');
+      expect(restored.pageSize, 50);
     });
 
     test('非法字段被丢弃，不抛异常', () {

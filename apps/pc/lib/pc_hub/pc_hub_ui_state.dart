@@ -10,6 +10,9 @@ class PcHubUiState {
     this.columnOrder = const <String>[],
     this.sortKeys = const <String>[],
     this.showFilterRow = false,
+    this.searchExpanded = false,
+    this.activeTag = '客户',
+    this.pageSize = 20,
   });
 
   /// 列字段 → 列宽（逻辑像素）。
@@ -24,6 +27,15 @@ class PcHubUiState {
   /// 是否显示每列下方的筛选行。
   final bool showFilterRow;
 
+  /// 搜索框是否展开（默认隐藏，由标题栏搜索图标切换）。
+  final bool searchExpanded;
+
+  /// 当前选中的标签页（Excel 工作表页签）。
+  final String activeTag;
+
+  /// 每页行数；0 表示「全部」。
+  final int pageSize;
+
   /// 默认状态（首次启动或状态文件损坏时使用）。
   static const PcHubUiState empty = PcHubUiState();
 
@@ -32,22 +44,31 @@ class PcHubUiState {
     List<String>? columnOrder,
     List<String>? sortKeys,
     bool? showFilterRow,
+    bool? searchExpanded,
+    String? activeTag,
+    int? pageSize,
   }) {
     return PcHubUiState(
       columnWidths: columnWidths ?? this.columnWidths,
       columnOrder: columnOrder ?? this.columnOrder,
       sortKeys: sortKeys ?? this.sortKeys,
       showFilterRow: showFilterRow ?? this.showFilterRow,
+      searchExpanded: searchExpanded ?? this.searchExpanded,
+      activeTag: activeTag ?? this.activeTag,
+      pageSize: pageSize ?? this.pageSize,
     );
   }
 
   Map<String, dynamic> toJson() {
     return <String, dynamic>{
-      'version': 1,
+      'version': 2,
       'columnWidths': columnWidths,
       'columnOrder': columnOrder,
       'sortKeys': sortKeys,
       'showFilterRow': showFilterRow,
+      'searchExpanded': searchExpanded,
+      'activeTag': activeTag,
+      'pageSize': pageSize,
     };
   }
 
@@ -80,11 +101,23 @@ class PcHubUiState {
       }
     }
 
+    final int pageSize = switch (json['pageSize']) {
+      final num value when value >= 0 && value <= 1000 => value.toInt(),
+      _ => 20,
+    };
+
     return PcHubUiState(
       columnWidths: widths,
       columnOrder: order,
       sortKeys: sortKeys,
       showFilterRow: json['showFilterRow'] == true,
+      searchExpanded: json['searchExpanded'] == true,
+      activeTag:
+          json['activeTag'] is String &&
+              (json['activeTag'] as String).trim().isNotEmpty
+          ? (json['activeTag'] as String).trim()
+          : '客户',
+      pageSize: pageSize,
     );
   }
 
@@ -93,6 +126,9 @@ class PcHubUiState {
     if (identical(this, other)) return true;
     if (other is! PcHubUiState) return false;
     return showFilterRow == other.showFilterRow &&
+        searchExpanded == other.searchExpanded &&
+        activeTag == other.activeTag &&
+        pageSize == other.pageSize &&
         _mapEquals(columnWidths, other.columnWidths) &&
         _listEquals(columnOrder, other.columnOrder) &&
         _listEquals(sortKeys, other.sortKeys);
@@ -101,6 +137,9 @@ class PcHubUiState {
   @override
   int get hashCode => Object.hash(
     showFilterRow,
+    searchExpanded,
+    activeTag,
+    pageSize,
     Object.hashAll(columnOrder),
     Object.hashAll(sortKeys),
     Object.hashAll(

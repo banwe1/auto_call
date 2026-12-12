@@ -346,6 +346,13 @@ class ContactGridAdapter {
     return '$line（共${items.length}条）';
   }
 
+  /// 单元格全量跟进记录：每条一行，按记录顺序展示（不截断）。
+  static String fullRecordsText(Object? raw) {
+    return recordItems(raw)
+        .map((Map<String, dynamic> item) => formatRecordLine(item))
+        .join('\n');
+  }
+
   /// 把 note 里的跟进记录拆成只含 `at` / `text` 的干净列表。
   ///
   /// 兼容历史数据：纯字符串按无时间内容处理，避免脏字段透传到 UI。

@@ -5,9 +5,9 @@ import 'package:auto_call_pc/main.dart';
 import 'package:auto_call_pc/pc_hub/pc_hub_server.dart';
 import 'package:auto_call_pc/pc_hub/pc_hub_storage.dart';
 import 'package:auto_call_pc/pc_hub/pc_xlsx_file_gateway.dart';
+import 'package:auto_call_pc/pc_hub/table/contact_table.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
-import 'package:trina_grid/trina_grid.dart' show TrinaGrid, TrinaGridState;
 
 /// 每个用例独立的 UI 状态文件，避免读写真实 Documents 目录。
 Directory makeTempDir(String prefix) {
@@ -437,11 +437,11 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.text('赵六'), findsOneWidget);
 
-    // 勾选状态用状态管理器设置：勾选框的命中区域在测试里不稳定。
-    final TrinaGridState grid = tester.state<TrinaGridState>(
-      find.byType(TrinaGrid),
+    // 勾选状态通过表格控制器设置：勾选框的命中区域在测试里不稳定。
+    final ContactTable table = tester.widget<ContactTable>(
+      find.byType(ContactTable),
     );
-    grid.stateManager.setRowChecked(grid.stateManager.rows.first, true);
+    table.controller.setChecked('u_del', true);
     await tester.pumpAndSettle();
 
     await tester.tap(find.text('删除选中'));
@@ -510,5 +510,60 @@ void main() {
 
     expect(gateway.openCalled, isTrue);
     expect(server.records, isEmpty);
+  });
+  testWidgets('页签切换只显示当前标签，搜索默认隐藏可展开', (WidgetTester tester) async {
+    final PcHubServer server = PcHubServer(
+      port: 0,
+      storage: InMemoryPcHubStorage(),
+    );
+    addTearDown(server.stop);
+    final DateTime at = DateTime(2026, 12, 1);
+    await server.upsertMany(<CustomerContact>[
+      CustomerContact(
+        uid: 'u_tab_a',
+        name: '张三',
+        phone: '13800000001',
+        tag: '客户',
+        rating: 1,
+        createdAt: at,
+        note: <String, dynamic>{'uid': 'u_tab_a', 'type': 'A'},
+        version: 1,
+        updatedAt: at,
+      ),
+      CustomerContact(
+        uid: 'u_tab_b',
+        name: '李四',
+        phone: '13800000002',
+        tag: 'VIP',
+        rating: 1,
+        createdAt: at,
+        note: <String, dynamic>{'uid': 'u_tab_b', 'type': 'A'},
+        version: 1,
+        updatedAt: at,
+      ),
+    ]);
+
+    await tester.pumpWidget(buildHome(server, makeTempDir('pc_hub_tabs')));
+    await tester.pumpAndSettle();
+
+    // 默认选中「客户」，VIP 联系人不应出现在表格里。
+    expect(find.text('张三'), findsOneWidget);
+    expect(find.text('李四'), findsNothing);
+    expect(find.text('VIP'), findsOneWidget);
+
+    await tester.tap(find.text('VIP'));
+    await tester.pumpAndSettle();
+    expect(find.text('李四'), findsOneWidget);
+    expect(find.text('张三'), findsNothing);
+
+    // 搜索框默认隐藏，点标题栏图标展开。
+    expect(find.byType(TextField), findsNothing);
+    await tester.tap(find.byIcon(Icons.search));
+    await tester.pumpAndSettle();
+    expect(find.byType(TextField), findsOneWidget);
+
+    await tester.enterText(find.byType(TextField), '李');
+    await tester.pumpAndSettle();
+    expect(find.text('李四'), findsOneWidget);
   });
 }

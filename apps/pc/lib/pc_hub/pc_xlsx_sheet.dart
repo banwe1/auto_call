@@ -5,8 +5,8 @@ import 'package:auto_call_contract/auto_call_contract.dart';
 /// 列映射：
 /// A 联系时间 / B 间隔 / C 下次联系 / D 提醒 / E 姓名 /
 /// F 电话1 / G 电话1记录 / H 电话2 / I 电话2记录 /
-/// J 电话3 / K 电话3记录 / L 空白 / M 类型 / N 标签 / O 备注 /
-/// P–T 隐藏同步元数据，U–AF 预留（隐藏）。
+/// J 电话3 / K 电话3记录 / L 客户类型 / M–O 其他信息①②③（预留）/
+/// P 更新时间 / Q 备注；R–V 隐藏同步元数据（UID/版本/删除/创建），W–AF 预留。
 class PcXlsxSheet {
   PcXlsxSheet._();
 
@@ -22,13 +22,14 @@ class PcXlsxSheet {
     '电话2跟进记录',
     '电话3',
     '电话3跟进记录',
-    '',
     '客户类型',
-    '标签',
+    '其他信息①',
+    '其他信息②',
+    '其他信息③',
+    '更新时间',
     '备注',
     'UID',
     '版本',
-    '更新时间',
     '删除时间',
     '创建时间',
   ];
@@ -66,15 +67,15 @@ class PcXlsxSheet {
     <col min="8" max="8" width="16" customWidth="1"/>
     <col min="9" max="9" width="30" customWidth="1"/>
     <col min="10" max="10" width="16" customWidth="1"/>
-    <col min="11" max="11" width="24" customWidth="1"/>
-    <col min="12" max="12" width="8" customWidth="1"/>
-    <col min="13" max="13" width="12" customWidth="1"/>
-    <col min="14" max="14" width="14" customWidth="1"/>
-    <col min="15" max="15" width="28" customWidth="1"/>
-    <col min="16" max="32" width="12" hidden="1" customWidth="1"/>
+    <col min="11" max="11" width="30" customWidth="1"/>
+    <col min="12" max="12" width="12" customWidth="1"/>
+    <col min="13" max="15" width="14" customWidth="1"/>
+    <col min="16" max="16" width="22" customWidth="1"/>
+    <col min="17" max="17" width="28" customWidth="1"/>
+    <col min="18" max="32" width="12" hidden="1" customWidth="1"/>
   </cols>
   <sheetData>${rows.join()}</sheetData>
-  <autoFilter ref="A1:O1"/>
+  <autoFilter ref="A1:Q1"/>
   <conditionalFormatting sqref="D2:D$conditionLast">
     <cfRule type="expression" dxfId="0" priority="1">
       <formula>${_escape('D2<0')}</formula>
@@ -128,15 +129,16 @@ class PcXlsxSheet {
       _textCell('I$row', records2, 4),
       _textCell('J$row', '${note['phone3'] ?? ''}', 5),
       _textCell('K$row', records3, 4),
-      _textCell('L$row', '', 4),
-      _textCell('M$row', type, 4),
-      _textCell('N$row', contact.tag, 4),
-      _textCell('O$row', remark, 4),
-      _textCell('P$row', contact.uid, 4),
-      _numberCell('Q$row', contact.version, 3),
-      _textCell('R$row', contact.updatedAt.toIso8601String(), 4),
-      _textCell('S$row', contact.deletedAt?.toIso8601String() ?? '', 4),
-      _textCell('T$row', contact.createdAt.toIso8601String(), 4),
+      _textCell('L$row', type, 4),
+      _textCell('M$row', '', 4),
+      _textCell('N$row', '', 4),
+      _textCell('O$row', '', 4),
+      _textCell('P$row', contact.updatedAt.toIso8601String(), 4),
+      _textCell('Q$row', remark, 4),
+      _textCell('R$row', contact.uid, 4),
+      _numberCell('S$row', contact.version, 3),
+      _textCell('T$row', contact.deletedAt?.toIso8601String() ?? '', 4),
+      _textCell('U$row', contact.createdAt.toIso8601String(), 4),
     ];
     return '<row r="$row" spans="1:32">${cells.join()}</row>';
   }

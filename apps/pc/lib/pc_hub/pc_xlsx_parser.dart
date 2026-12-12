@@ -3,7 +3,8 @@ import 'dart:typed_data';
 import 'package:auto_call_contract/auto_call_contract.dart';
 import 'package:excel/excel.dart';
 
-/// 读取固定模板，按表头定位 A–T 列；P–T 隐藏列保存同步元数据。
+/// 读取固定模板，按表头定位 A–U 列；R–U 隐藏列保存同步元数据。
+/// 旧模板（类型在 M、标签在 N）仍能按表头名解析。
 class PcXlsxParser {
   PcXlsxParser._();
 

@@ -4,7 +4,6 @@ import 'dart:typed_data';
 
 import 'package:auto_call_contract/auto_call_contract.dart';
 import 'package:auto_call_pc/pc_hub/contact_dedupe.dart';
-import 'package:auto_call_pc/pc_hub/contact_grid.dart';
 import 'package:auto_call_pc/pc_hub/contact_grid_adapter.dart';
 import 'package:auto_call_pc/pc_hub/pc_hub_credentials.dart';
 import 'package:auto_call_pc/pc_hub/pc_hub_mdns.dart';
@@ -12,11 +11,21 @@ import 'package:auto_call_pc/pc_hub/pc_hub_server.dart';
 import 'package:auto_call_pc/pc_hub/pc_hub_settings_page.dart';
 import 'package:auto_call_pc/pc_hub/pc_hub_storage.dart';
 import 'package:auto_call_pc/pc_hub/pc_hub_ui_state.dart';
+import 'package:auto_call_pc/pc_hub/table/contact_table.dart';
+import 'package:auto_call_pc/pc_hub/table/contact_table_columns.dart';
+import 'package:auto_call_pc/pc_hub/table/contact_table_controller.dart';
 import 'package:auto_call_pc/pc_hub/pc_xlsx_file_gateway.dart';
 import 'package:auto_call_pc/pc_hub/pc_xlsx_fixed_template.dart';
 import 'package:auto_call_pc/pc_hub/pc_xlsx_parser.dart';
 import 'package:auto_call_pc/pc_hub/tsv_paste.dart';
-import 'package:flutter/services.dart' show Clipboard, ClipboardData;
+import 'package:flutter/services.dart'
+    show
+        Clipboard,
+        ClipboardData,
+        HardwareKeyboard,
+        KeyDownEvent,
+        KeyEvent,
+        LogicalKeyboardKey;
 import 'package:material_ui/material_ui.dart';
 
 /// 回收站列表显示的删除时间（本地时区，精确到分钟）。
@@ -99,10 +108,21 @@ class _PcHubHomePageState extends State<PcHubHomePage> {
   bool _filterRowVisible = false;
   PcHubMdnsBroadcaster? _mdns;
 
-  final GlobalKey<ContactGridState> _gridKey = GlobalKey<ContactGridState>();
+  final ContactTableController _tableController = ContactTableController();
   final Map<String, CustomerContact> _pendingEdits =
       <String, CustomerContact>{};
   Timer? _flushTimer;
+
+  /// 当前搜索（仅作用于选中页签）。
+  bool _searchExpanded = false;
+  String _activeTag = '客户';
+  final Set<String> _extraTags = <String>{};
+  String? _sortKey;
+  bool _sortAscending = true;
+  final Map<String, String> _filters = <String, String>{};
+  int _filterResetToken = 0;
+  int _pageSize = 20;
+  int _page = 0;
 
   /// 回收站对话框的刷新句柄；关闭后置 null，撤销恢复时用它同步列表。
   StateSetter? _trashDialogRefresh;
@@ -114,15 +134,13 @@ class _PcHubHomePageState extends State<PcHubHomePage> {
 
   /// 快捷键说明（帮助对话框按两列渲染）。
   static const List<List<String>> _shortcutRows = <List<String>>[
-    <String>['Ctrl + Z', '撤销最近一步：单元格编辑 / 删除 / 恢复 / 查重合并'],
+    <String>['Ctrl + Z', '撤销最近一步：删除 / 恢复 / 查重合并'],
     <String>['双击行', '打开编辑弹窗'],
     <String>['点击列标题', '排序：升序 → 降序 → 取消'],
-    <String>['Shift / Ctrl + 点列标题', '多列排序，后点的作为次级条件'],
-    <String>['Ctrl + C / Ctrl + V', '复制、粘贴单元格（表格内置）'],
-    <String>['Ctrl + A', '选中整块单元格区域（表格内置）'],
+    <String>['底部页签', '单击切换；长按 / 右键重命名；+ 新建空页签'],
+    <String>['搜索框', '标题栏搜索图标展开，Esc 收起'],
+    <String>['筛选', '打开每列下方的筛选行，与搜索叠加'],
     <String>['粘贴表格', '先在 Excel 复制一块区域，再点此按钮导入'],
-    <String>['筛选', '打开每列下方的筛选行；类型列支持多选'],
-    <String>['搜索框', '姓名 / 电话 / 标签 / 类型 / 备注 模糊匹配，与列筛选叠加'],
   ];
 
   @override
@@ -142,6 +160,7 @@ class _PcHubHomePageState extends State<PcHubHomePage> {
       widget.uiStateFile ?? File(_join(base, 'pc_hub_ui_state.json')),
     );
     unawaited(_loadViewState());
+    HardwareKeyboard.instance.addHandler(_handleGlobalKey);
     if (widget.autoStart) {
       unawaited(_startServer());
     } else {
@@ -153,6 +172,8 @@ class _PcHubHomePageState extends State<PcHubHomePage> {
   void dispose() {
     _flushTimer?.cancel();
     _viewStateTimer?.cancel();
+    _tableController.dispose();
+    HardwareKeyboard.instance.removeHandler(_handleGlobalKey);
     if (_viewStateDirty) unawaited(_saveViewState());
     final PcHubMdnsBroadcaster? mdns = _mdns;
     if (mdns != null) unawaited(mdns.stop());
@@ -204,24 +225,132 @@ class _PcHubHomePageState extends State<PcHubHomePage> {
   static String _join(String a, String b) =>
       <String>[a, b].join(Platform.pathSeparator);
 
-  /// 搜索过滤 + 默认排序：按「下次联系」升序，无联系时间的排最后。
-  List<CustomerContact> _filtered(List<CustomerContact> all) {
+  /// 当前页签 + 搜索 + 列筛选 + 排序后的可见记录。
+  List<CustomerContact> _visibleContacts() {
     final String query = _query.trim().toLowerCase();
-    final List<CustomerContact> result = <CustomerContact>[];
-    for (final CustomerContact contact in all) {
-      if (query.isEmpty) {
-        result.add(contact);
-        continue;
-      }
-      final String haystack =
-          '${contact.name} ${contact.phone} ${contact.phone2 ?? ''} '
-                  '${contact.tag} ${contact.note['type'] ?? ''} '
-                  '${contact.note['remark'] ?? ''}'
-              .toLowerCase();
-      if (haystack.contains(query)) result.add(contact);
+    final List<CustomerContact> result = _server.records
+        .where((CustomerContact contact) => contactTagOf(contact) == _activeTag)
+        .where((CustomerContact contact) {
+          if (query.isEmpty) return true;
+          final String haystack =
+              '${contact.name} ${contact.phone} ${contact.phone2 ?? ''} '
+                      '${contact.note['phone3'] ?? ''} ${contact.tag} '
+                      '${contact.note['type'] ?? ''} '
+                      '${contact.note['remark'] ?? ''} '
+                      '${ContactGridAdapter.fullRecordsText(contact.note['records'])} '
+                      '${ContactGridAdapter.fullRecordsText(contact.note['records2'])} '
+                      '${ContactGridAdapter.fullRecordsText(contact.note['records3'])}'
+                  .toLowerCase();
+          return haystack.contains(query);
+        })
+        .where((CustomerContact contact) {
+          for (final MapEntry<String, String> entry in _filters.entries) {
+            final String needle = entry.value.trim().toLowerCase();
+            if (needle.isEmpty) continue;
+            final ContactTableColumn? column = kContactTableColumns
+                .where((ContactTableColumn item) => item.key == entry.key)
+                .firstOrNull;
+            if (column == null) continue;
+            if (!contactCellText(
+              column,
+              contact,
+            ).toLowerCase().contains(needle)) {
+              return false;
+            }
+          }
+          return true;
+        })
+        .toList();
+    final String? sortKey = _sortKey;
+    if (sortKey == null) {
+      result.sort(ContactGridAdapter.compareByNextContact);
+    } else {
+      result.sort((CustomerContact a, CustomerContact b) {
+        final int value = compareContacts(a, b, sortKey);
+        return _sortAscending ? value : -value;
+      });
     }
-    result.sort(ContactGridAdapter.compareByNextContact);
     return result;
+  }
+
+  /// 所有标签页：数据里出现的标签 + 空白页签；「客户」固定第一。
+  List<String> _allTags() {
+    final Set<String> tags = <String>{'客户', ..._extraTags};
+    for (final CustomerContact contact in _server.records) {
+      tags.add(contactTagOf(contact));
+    }
+    final List<String> sorted = tags.toList()
+      ..sort((String a, String b) {
+        if (a == '客户') return -1;
+        if (b == '客户') return 1;
+        return a.compareTo(b);
+      });
+    return sorted;
+  }
+
+  int _pagesFor(int total) {
+    if (_pageSize <= 0 || total == 0) return 1;
+    return (total + _pageSize - 1) ~/ _pageSize;
+  }
+
+  List<CustomerContact> _pageRows(List<CustomerContact> visible) {
+    if (_pageSize <= 0) return visible;
+    final int pages = _pagesFor(visible.length);
+    if (_page >= pages) _page = pages - 1;
+    if (_page < 0) _page = 0;
+    final int start = _page * _pageSize;
+    final int end = start + _pageSize;
+    return visible.sublist(start, end > visible.length ? visible.length : end);
+  }
+
+  void _persistSortKeys() {
+    _viewState = _viewState.copyWith(
+      sortKeys: _sortKey == null
+          ? const <String>[]
+          : <String>['$_sortKey:${_sortAscending ? 'asc' : 'desc'}'],
+    );
+    _markViewStateDirty();
+  }
+
+  void _handleSortRequested(String key) {
+    setState(() {
+      if (_sortKey == key) {
+        if (_sortAscending) {
+          _sortAscending = false;
+        } else {
+          _sortKey = null;
+          _sortAscending = true;
+        }
+      } else {
+        _sortKey = key;
+        _sortAscending = true;
+      }
+      _page = 0;
+    });
+    _persistSortKeys();
+  }
+
+  void _handleFilterChanged(String key, String value) {
+    setState(() {
+      if (value.trim().isEmpty) {
+        _filters.remove(key);
+      } else {
+        _filters[key] = value;
+      }
+      _page = 0;
+    });
+  }
+
+  void _setActiveTag(String tag) {
+    setState(() {
+      _activeTag = tag;
+      _page = 0;
+      _filters.clear();
+      _filterResetToken += 1;
+      _tableController.clearChecked();
+    });
+    _viewState = _viewState.copyWith(activeTag: tag);
+    _markViewStateDirty();
   }
 
   /// 打开 Hub 设置页（端口 / 配对码 / mDNS / 持久化状态）。
@@ -245,15 +374,6 @@ class _PcHubHomePageState extends State<PcHubHomePage> {
         .showSnackBar(SnackBar(content: Text(message)));
   }
 
-  /// 表格单元格变化：先攒在内存，300ms 内合并一次广播与落盘。
-  void _handleContactChanged(CustomerContact contact) {
-    _pendingEdits[contact.uid] = contact;
-    _flushTimer?.cancel();
-    _flushTimer = Timer(const Duration(milliseconds: 300), () {
-      unawaited(_flushPendingEdits());
-    });
-  }
-
   Future<void> _flushPendingEdits() async {
     _flushTimer?.cancel();
     _flushTimer = null;
@@ -272,14 +392,18 @@ class _PcHubHomePageState extends State<PcHubHomePage> {
     setState(() {
       _viewState = state;
       _filterRowVisible = state.showFilterRow;
+      _searchExpanded = state.searchExpanded;
+      _activeTag = state.activeTag;
+      _pageSize = state.pageSize;
+      if (!<int>[0, 20, 50, 100].contains(_pageSize)) _pageSize = 20;
+      if (state.sortKeys.isNotEmpty) {
+        final List<String> parts = state.sortKeys.first.split(':');
+        if (parts.length == 2) {
+          _sortKey = parts.first;
+          _sortAscending = parts.last != 'desc';
+        }
+      }
     });
-  }
-
-  /// 网格排序 / 列移动变化：更新内存状态并延后 300ms 落盘，避免连续拖拽写盘。
-  void _handleViewStateChanged(PcHubUiState next) {
-    if (next == _viewState) return;
-    setState(() => _viewState = next);
-    _markViewStateDirty();
   }
 
   void _markViewStateDirty() {
@@ -305,7 +429,6 @@ class _PcHubHomePageState extends State<PcHubHomePage> {
   /// 切换列筛选行（每列下方一行筛选控件）。
   void _handleToggleFilterRow() {
     final bool visible = !_filterRowVisible;
-    _gridKey.currentState?.setShowColumnFilter(visible);
     setState(() {
       _filterRowVisible = visible;
       _viewState = _viewState.copyWith(showFilterRow: visible);
@@ -314,29 +437,47 @@ class _PcHubHomePageState extends State<PcHubHomePage> {
   }
 
   void _handleClearFilters() {
-    _gridKey.currentState?.clearColumnFilters();
+    setState(() {
+      _filters.clear();
+      _filterResetToken += 1;
+      _page = 0;
+    });
     _toast('已清除列筛选');
   }
 
   void _handleAddRow() {
     if (_starting) return;
-    _gridKey.currentState?.addDraftRow();
+    unawaited(_openEditor());
   }
 
-  /// 撤销最近一步（单元格编辑 / 删除 / 恢复 / 查重合并）。
+  /// 撤销最近一步（删除 / 恢复 / 查重合并）。
   Future<void> _handleUndo() async {
-    final ContactGridState? grid = _gridKey.currentState;
-    if (grid == null || !grid.canUndo) {
+    if (!_tableController.canUndo) {
       _toast('没有可撤销的操作');
       return;
     }
-    final String label = grid.nextUndoLabel ?? '上一步';
-    final bool done = await grid.undoAsync();
+    final String label = _tableController.nextUndoLabel ?? '上一步';
+    final bool done = await _tableController.undoAsync();
     if (!done) {
       _toast('没有可撤销的操作');
       return;
     }
     _toast('已撤销：$label');
+  }
+
+  /// Ctrl+Z 兜底：输入框（搜索 / 编辑弹窗）里让位给文本框自身的撤销。
+  bool _handleGlobalKey(KeyEvent event) {
+    if (event is! KeyDownEvent) return false;
+    if (event.logicalKey != LogicalKeyboardKey.keyZ) return false;
+    if (!HardwareKeyboard.instance.isControlPressed) return false;
+    if (!_tableController.canUndo) return false;
+    final BuildContext? focus = FocusManager.instance.primaryFocus?.context;
+    if (focus != null &&
+        focus.findAncestorStateOfType<EditableTextState>() != null) {
+      return false;
+    }
+    unawaited(_handleUndo());
+    return true;
   }
 
   /// 重建一条记录：`copyWith` 无法把 `deletedAt` 清回 null，只能整对象重造。
@@ -383,9 +524,9 @@ class _PcHubHomePageState extends State<PcHubHomePage> {
     _refreshTrashDialog();
   }
 
-  /// 把一步业务操作压入网格的撤销栈（网格未挂载时忽略）。
+  /// 把一步业务操作压入表格的撤销栈。
   void _pushUndo(String label, Future<void> Function() revert) {
-    _gridKey.currentState?.pushOperationUndo(label: label, revert: revert);
+    _tableController.pushOperationUndo(label: label, revert: revert);
   }
 
   /// 回收站对话框若还开着，让它重新读一次软删除列表。
@@ -425,8 +566,9 @@ class _PcHubHomePageState extends State<PcHubHomePage> {
   }
 
   Future<void> _handleDeleteSelected() async {
-    final List<CustomerContact> selected =
-        _gridKey.currentState?.checkedContacts ?? const <CustomerContact>[];
+    final List<CustomerContact> selected = _tableController.checkedContacts(
+      _server.records,
+    );
     if (selected.isEmpty) {
       _toast('请先勾选要删除的行');
       return;
@@ -458,7 +600,7 @@ class _PcHubHomePageState extends State<PcHubHomePage> {
     for (final CustomerContact contact in selected) {
       await _server.delete(contact.uid);
     }
-    _gridKey.currentState?.removeDrafts(
+    _tableController.removeUids(
       selected.map((CustomerContact contact) => contact.uid),
     );
     if (mounted) setState(() {});
@@ -658,7 +800,10 @@ class _PcHubHomePageState extends State<PcHubHomePage> {
   Future<void> _openEditor({CustomerContact? existing}) async {
     final CustomerContact? result = await showDialog<CustomerContact>(
       context: context,
-      builder: (BuildContext ctx) => _ContactEditorDialog(existing: existing),
+      builder: (BuildContext ctx) => _ContactEditorDialog(
+        existing: existing,
+        initialTag: existing == null ? _activeTag : null,
+      ),
     );
     if (result == null) return;
     await _flushPendingEdits();
@@ -771,11 +916,23 @@ class _PcHubHomePageState extends State<PcHubHomePage> {
 
   @override
   Widget build(BuildContext context) {
-    final List<CustomerContact> records = _filtered(_server.records);
+    final List<String> tags = _allTags();
+    final String activeTag = tags.contains(_activeTag)
+        ? _activeTag
+        : tags.first;
+    _activeTag = activeTag;
+    final List<CustomerContact> visible = _visibleContacts();
+    final List<CustomerContact> pageRows = _pageRows(visible);
+    final int pages = _pagesFor(visible.length);
     return Scaffold(
       appBar: AppBar(
         title: const Text('Auto Call PC Hub'),
         actions: <Widget>[
+          IconButton(
+            tooltip: _searchExpanded ? '收起搜索' : '搜索',
+            icon: Icon(_searchExpanded ? Icons.search_off : Icons.search),
+            onPressed: _toggleSearch,
+          ),
           IconButton(
             tooltip: 'Hub 设置',
             icon: const Icon(Icons.settings),
@@ -798,114 +955,462 @@ class _PcHubHomePageState extends State<PcHubHomePage> {
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: <Widget>[
+            if (_searchExpanded) ...<Widget>[
+              _buildSearchBar(),
+              const SizedBox(height: 8),
+            ],
             _buildToolbar(context),
             const SizedBox(height: 12),
             Expanded(
               child: _starting
                   ? const Center(child: CircularProgressIndicator())
-                  : ContactGrid(
-                      key: _gridKey,
-                      contacts: records,
-                      // 搜索或列筛选激活时隐藏草稿行，避免空行混进结果。
-                      showDrafts: _query.trim().isEmpty && !_filterRowVisible,
-                      initialViewState: _viewState,
-                      onViewStateChanged: _handleViewStateChanged,
-                      onContactChanged: _handleContactChanged,
+                  : ContactTable(
+                      rows: pageRows,
+                      controller: _tableController,
                       onEditRequested: (CustomerContact contact) =>
                           _openEditor(existing: contact),
+                      sortKey: _sortKey,
+                      sortAscending: _sortAscending,
+                      onSortRequested: _handleSortRequested,
+                      showFilterRow: _filterRowVisible,
+                      filterValues: _filters,
+                      filterResetToken: _filterResetToken,
+                      onFilterChanged: _handleFilterChanged,
+                      emptyText: _query.trim().isEmpty && _filters.isEmpty
+                          ? '暂无客户'
+                          : '没有匹配的客户',
                     ),
             ),
+            _buildBottomBar(tags, activeTag, visible.length, pages),
           ],
         ),
       ),
     );
   }
 
+  void _toggleSearch() {
+    setState(() {
+      _searchExpanded = !_searchExpanded;
+      if (!_searchExpanded) _query = '';
+    });
+    _viewState = _viewState.copyWith(searchExpanded: _searchExpanded);
+    _markViewStateDirty();
+  }
+
+  Widget _buildSearchBar() {
+    return CallbackShortcuts(
+      bindings: <ShortcutActivator, VoidCallback>{
+        const SingleActivator(LogicalKeyboardKey.escape): _toggleSearch,
+      },
+      child: TextField(
+        autofocus: true,
+        decoration: const InputDecoration(
+          isDense: true,
+          border: OutlineInputBorder(),
+          prefixIcon: Icon(Icons.search),
+          hintText: '搜索姓名 / 电话 / 类型 / 备注 / 跟进记录',
+        ),
+        onChanged: (String value) => setState(() {
+          _query = value;
+          _page = 0;
+        }),
+      ),
+    );
+  }
+
   Widget _buildToolbar(BuildContext context) {
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.start,
+    return Wrap(
+      spacing: 4,
+      runSpacing: 8,
+      crossAxisAlignment: WrapCrossAlignment.center,
       children: <Widget>[
-        TextField(
-          decoration: const InputDecoration(
-            isDense: true,
-            border: OutlineInputBorder(),
-            prefixIcon: Icon(Icons.search),
-            hintText: '搜索姓名 / 电话 / 类型 / 标签',
+        _toolbarGroup(<Widget>[
+          FilledButton.icon(
+            onPressed: _starting ? null : _handleAddRow,
+            icon: const Icon(Icons.add, size: 18),
+            label: const Text('新增'),
+            style: FilledButton.styleFrom(
+              visualDensity: VisualDensity.compact,
+              padding: const EdgeInsets.symmetric(horizontal: 12),
+              minimumSize: const Size(0, 34),
+            ),
           ),
-          onChanged: (String value) => setState(() => _query = value),
-        ),
-        const SizedBox(height: 8),
-        Wrap(
-          spacing: 8,
-          runSpacing: 8,
-          children: <Widget>[
-            FilledButton.icon(
-              onPressed: _starting ? null : _handleAddRow,
-              icon: const Icon(Icons.add),
-              label: const Text('新增'),
+          _toolbarButton(
+            icon: Icons.delete_outline,
+            label: '删除选中',
+            onPressed: _starting ? null : _handleDeleteSelected,
+            danger: true,
+          ),
+        ]),
+        _toolbarDivider(),
+        _toolbarGroup(<Widget>[
+          _toolbarButton(
+            icon: Icons.content_paste,
+            label: '粘贴表格',
+            onPressed: _starting ? null : _handlePasteRows,
+          ),
+          _toolbarButton(
+            icon: Icons.cleaning_services_outlined,
+            label: '查重合并',
+            onPressed: _starting ? null : _handleDedupe,
+          ),
+        ]),
+        _toolbarDivider(),
+        _toolbarGroup(<Widget>[
+          _toolbarButton(
+            icon: Icons.undo,
+            label: '撤销',
+            onPressed: _starting ? null : _handleUndo,
+          ),
+          _toolbarButton(
+            icon: Icons.restore_from_trash_outlined,
+            label: '回收站',
+            onPressed: _starting ? null : _openRecycleBin,
+          ),
+        ]),
+        _toolbarDivider(),
+        _toolbarGroup(<Widget>[
+          _toolbarButton(
+            icon: _filterRowVisible
+                ? Icons.filter_alt
+                : Icons.filter_alt_outlined,
+            label: _filterRowVisible ? '隐藏筛选' : '筛选',
+            onPressed: _starting ? null : _handleToggleFilterRow,
+          ),
+          if (_filterRowVisible)
+            _toolbarButton(
+              icon: Icons.filter_alt_off_outlined,
+              label: '清除筛选',
+              onPressed: _handleClearFilters,
             ),
-            OutlinedButton.icon(
-              onPressed: _starting ? null : _handleDeleteSelected,
-              icon: const Icon(Icons.delete_outline),
-              label: const Text('删除选中'),
-            ),
-            OutlinedButton.icon(
-              onPressed: _starting ? null : _handlePasteRows,
-              icon: const Icon(Icons.content_paste),
-              label: const Text('粘贴表格'),
-            ),
-            OutlinedButton.icon(
-              onPressed: _starting ? null : _handleDedupe,
-              icon: const Icon(Icons.cleaning_services_outlined),
-              label: const Text('查重合并'),
-            ),
-            OutlinedButton.icon(
-              onPressed: _starting ? null : _openRecycleBin,
-              icon: const Icon(Icons.restore_from_trash_outlined),
-              label: const Text('回收站'),
-            ),
-            OutlinedButton.icon(
-              onPressed: _starting ? null : _handleUndo,
-              icon: const Icon(Icons.undo),
-              label: const Text('撤销'),
-            ),
-            OutlinedButton.icon(
-              onPressed: _starting ? null : _handleToggleFilterRow,
-              icon: Icon(
-                _filterRowVisible
-                    ? Icons.filter_alt
-                    : Icons.filter_alt_outlined,
-              ),
-              label: Text(_filterRowVisible ? '隐藏筛选' : '筛选'),
-            ),
-            if (_filterRowVisible)
-              OutlinedButton.icon(
-                onPressed: _handleClearFilters,
-                icon: const Icon(Icons.filter_alt_off_outlined),
-                label: const Text('清除筛选'),
-              ),
-            OutlinedButton.icon(
-              onPressed: _importTemplate,
-              icon: const Icon(Icons.file_upload_outlined),
-              label: const Text('导入 Excel'),
-            ),
-            OutlinedButton.icon(
-              onPressed: _exportTemplate,
-              icon: const Icon(Icons.file_download_outlined),
-              label: const Text('导出 Excel'),
-            ),
-          ],
-        ),
+        ]),
+        _toolbarDivider(),
+        _toolbarGroup(<Widget>[
+          _toolbarButton(
+            icon: Icons.file_upload_outlined,
+            label: '导入 Excel',
+            onPressed: _importTemplate,
+          ),
+          _toolbarButton(
+            icon: Icons.file_download_outlined,
+            label: '导出 Excel',
+            onPressed: _exportTemplate,
+          ),
+        ]),
       ],
     );
+  }
+
+  Widget _toolbarGroup(List<Widget> children) {
+    return Row(
+      mainAxisSize: MainAxisSize.min,
+      children: <Widget>[
+        for (final Widget child in children)
+          Padding(padding: const EdgeInsets.only(right: 4), child: child),
+      ],
+    );
+  }
+
+  Widget _toolbarDivider() {
+    return Container(
+      width: 1,
+      height: 22,
+      margin: const EdgeInsets.symmetric(horizontal: 4),
+      color: const Color(0xFFDDE1E6),
+    );
+  }
+
+  Widget _toolbarButton({
+    required IconData icon,
+    required String label,
+    required VoidCallback? onPressed,
+    bool danger = false,
+  }) {
+    return OutlinedButton.icon(
+      onPressed: onPressed,
+      icon: Icon(icon, size: 18),
+      label: Text(label),
+      style: OutlinedButton.styleFrom(
+        visualDensity: VisualDensity.compact,
+        padding: const EdgeInsets.symmetric(horizontal: 10),
+        minimumSize: const Size(0, 34),
+        foregroundColor: danger ? Theme.of(context).colorScheme.error : null,
+        side: danger
+            ? BorderSide(color: Theme.of(context).colorScheme.error)
+            : null,
+      ),
+    );
+  }
+
+  Widget _buildBottomBar(
+    List<String> tags,
+    String activeTag,
+    int total,
+    int pages,
+  ) {
+    final int safePages = pages < 1 ? 1 : pages;
+    return Container(
+      height: 42,
+      decoration: const BoxDecoration(
+        border: Border(top: BorderSide(color: Color(0xFFDDE1E6))),
+      ),
+      child: Row(
+        children: <Widget>[
+          Expanded(
+            child: SingleChildScrollView(
+              scrollDirection: Axis.horizontal,
+              child: Row(
+                crossAxisAlignment: CrossAxisAlignment.end,
+                children: <Widget>[
+                  for (final String tag in tags)
+                    _buildTagTab(tag, tag == activeTag),
+                  IconButton(
+                    tooltip: '新建标签页',
+                    visualDensity: VisualDensity.compact,
+                    icon: const Icon(Icons.add, size: 18),
+                    onPressed: _createTag,
+                  ),
+                ],
+              ),
+            ),
+          ),
+          Text(
+            '共 $total 条',
+            style: const TextStyle(fontSize: 12, color: Color(0xFF475467)),
+          ),
+          const SizedBox(width: 10),
+          DropdownButton<int>(
+            value: _pageSize,
+            isDense: true,
+            underline: const SizedBox.shrink(),
+            style: const TextStyle(fontSize: 12, color: Color(0xFF344054)),
+            items: const <DropdownMenuItem<int>>[
+              DropdownMenuItem<int>(value: 20, child: Text('20/页')),
+              DropdownMenuItem<int>(value: 50, child: Text('50/页')),
+              DropdownMenuItem<int>(value: 100, child: Text('100/页')),
+              DropdownMenuItem<int>(value: 0, child: Text('全部')),
+            ],
+            onChanged: (int? value) {
+              if (value == null) return;
+              setState(() {
+                _pageSize = value;
+                _page = 0;
+              });
+              _viewState = _viewState.copyWith(pageSize: value);
+              _markViewStateDirty();
+            },
+          ),
+          const SizedBox(width: 6),
+          _pagerIcon(
+            Icons.chevron_left,
+            _page > 0 ? () => setState(() => _page -= 1) : null,
+          ),
+          Text(
+            '${_page + 1}/$safePages',
+            style: const TextStyle(fontSize: 12, color: Color(0xFF344054)),
+          ),
+          _pagerIcon(
+            Icons.chevron_right,
+            _page < safePages - 1 ? () => setState(() => _page += 1) : null,
+          ),
+          const SizedBox(width: 8),
+        ],
+      ),
+    );
+  }
+
+  Widget _pagerIcon(IconData icon, VoidCallback? onTap) {
+    return InkWell(
+      onTap: onTap,
+      child: SizedBox(
+        width: 28,
+        height: 28,
+        child: Icon(
+          icon,
+          size: 18,
+          color: onTap == null
+              ? const Color(0xFFB8C0CC)
+              : const Color(0xFF344054),
+        ),
+      ),
+    );
+  }
+
+  Widget _buildTagTab(String tag, bool active) {
+    final int count = _server.records
+        .where((CustomerContact contact) => contactTagOf(contact) == tag)
+        .length;
+    final bool closable = tag != '客户' && count == 0;
+    return InkWell(
+      onTap: () => _setActiveTag(tag),
+      onLongPress: () => _renameTag(tag),
+      onSecondaryTap: () => _renameTag(tag),
+      child: Container(
+        margin: const EdgeInsets.only(right: 2),
+        padding: const EdgeInsets.symmetric(horizontal: 14),
+        height: 34,
+        decoration: BoxDecoration(
+          color: active ? Colors.white : const Color(0xFFF2F4F7),
+          border: Border(
+            left: BorderSide(
+              color: active ? const Color(0xFFDDE1E6) : Colors.transparent,
+            ),
+            right: BorderSide(
+              color: active ? const Color(0xFFDDE1E6) : Colors.transparent,
+            ),
+            top: BorderSide(
+              color: active ? const Color(0xFFDDE1E6) : Colors.transparent,
+            ),
+          ),
+        ),
+        child: Row(
+          mainAxisSize: MainAxisSize.min,
+          children: <Widget>[
+            Text(
+              tag,
+              style: TextStyle(
+                fontSize: 12.5,
+                fontWeight: active ? FontWeight.w600 : FontWeight.w400,
+                color: active
+                    ? const Color(0xFF1D2939)
+                    : const Color(0xFF667085),
+              ),
+            ),
+            if (count > 0)
+              Padding(
+                padding: const EdgeInsets.only(left: 4),
+                child: Text(
+                  '$count',
+                  style: const TextStyle(
+                    fontSize: 11,
+                    color: Color(0xFF98A2B3),
+                  ),
+                ),
+              ),
+            if (closable)
+              InkWell(
+                onTap: () => _closeTag(tag),
+                child: const Padding(
+                  padding: EdgeInsets.only(left: 4),
+                  child: Icon(Icons.close, size: 13, color: Color(0xFF98A2B3)),
+                ),
+              ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  void _persistActiveTag() {
+    _viewState = _viewState.copyWith(activeTag: _activeTag);
+    _markViewStateDirty();
+  }
+
+  Future<void> _createTag() async {
+    final String? input = await _promptTagName('新建标签页', '');
+    if (input == null) return;
+    final String name = input.trim();
+    if (name.isEmpty) return;
+    if (_allTags().contains(name)) {
+      _toast('标签「$name」已存在');
+      return;
+    }
+    setState(() {
+      _extraTags.add(name);
+      _activeTag = name;
+      _page = 0;
+    });
+    _persistActiveTag();
+  }
+
+  Future<void> _renameTag(String oldTag) async {
+    final String? input = await _promptTagName('重命名标签页', oldTag);
+    if (input == null) return;
+    final String name = input.trim();
+    if (name.isEmpty || name == oldTag) return;
+    if (_allTags().contains(name)) {
+      _toast('标签「$name」已存在');
+      return;
+    }
+    await _flushPendingEdits();
+    final List<CustomerContact> affected = _server.records
+        .where((CustomerContact contact) => contactTagOf(contact) == oldTag)
+        .toList();
+    final DateTime now = DateTime.now();
+    await _server.upsertMany(
+      affected
+          .map(
+            (CustomerContact contact) => contact.copyWith(
+              tag: name,
+              version: contact.version + 1,
+              updatedAt: now,
+            ),
+          )
+          .toList(),
+    );
+    if (!mounted) return;
+    setState(() {
+      _extraTags.remove(oldTag);
+      if (affected.isEmpty) _extraTags.add(name);
+      _activeTag = name;
+      _page = 0;
+    });
+    _persistActiveTag();
+    _toast('已重命名标签页：$oldTag → $name');
+  }
+
+  void _closeTag(String tag) {
+    if (tag == '客户') return;
+    setState(() {
+      _extraTags.remove(tag);
+      if (_activeTag == tag) _activeTag = '客户';
+      _page = 0;
+    });
+    _persistActiveTag();
+  }
+
+  Future<String?> _promptTagName(String title, String initial) async {
+    final TextEditingController controller = TextEditingController(
+      text: initial,
+    );
+    final String? result = await showDialog<String>(
+      context: context,
+      builder: (BuildContext ctx) => AlertDialog(
+        title: Text(title),
+        content: TextField(
+          controller: controller,
+          autofocus: true,
+          decoration: const InputDecoration(
+            labelText: '标签名',
+            border: OutlineInputBorder(),
+          ),
+          onSubmitted: (String value) => Navigator.of(ctx).pop(value),
+        ),
+        actions: <Widget>[
+          TextButton(
+            onPressed: () => Navigator.of(ctx).pop(),
+            child: const Text('取消'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.of(ctx).pop(controller.text),
+            child: const Text('确定'),
+          ),
+        ],
+      ),
+    );
+    controller.dispose();
+    return result;
   }
 }
 
 /// 新增/编辑客户对话框；返回填好的 [CustomerContact]，取消时返回 null。
 class _ContactEditorDialog extends StatefulWidget {
-  const _ContactEditorDialog({this.existing});
+  const _ContactEditorDialog({this.existing, this.initialTag});
 
   final CustomerContact? existing;
+
+  /// 新增时默认落到的标签页（当前页签）。
+  final String? initialTag;
 
   @override
   State<_ContactEditorDialog> createState() => _ContactEditorDialogState();
@@ -936,9 +1441,12 @@ class _ContactEditorDialogState extends State<_ContactEditorDialog> {
     _name = TextEditingController(text: e?.name ?? '');
     _phone = TextEditingController(text: e?.phone ?? '');
     _phone2 = TextEditingController(text: e?.phone2 ?? '');
-    _tag = TextEditingController(
-      text: (e?.tag.isNotEmpty ?? false) ? e!.tag : '客户',
-    );
+    final String defaultTag = (e?.tag ?? '').trim().isNotEmpty
+        ? e!.tag
+        : ((widget.initialTag ?? '').trim().isNotEmpty
+              ? widget.initialTag!.trim()
+              : '客户');
+    _tag = TextEditingController(text: defaultTag);
     _remark = TextEditingController(text: '${e?.note['remark'] ?? ''}');
     _phone3 = TextEditingController(text: '${e?.note['phone3'] ?? ''}');
     _records1 = _draftsFrom(e?.note['records']);

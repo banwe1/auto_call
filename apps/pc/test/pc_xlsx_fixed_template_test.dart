@@ -65,6 +65,7 @@ void main() {
     expect(xml, contains('电话1记录'));
     expect(xml, contains('电话2记录'));
     expect(xml, contains('hidden="1"'));
+    expect(xml, contains('其他信息①'));
     expect(xml, contains('sqref="D2:D2"'));
 
     final Excel excel = Excel.decodeBytes(bytes);
@@ -80,6 +81,12 @@ void main() {
     final CellValue? d2 = sheet.cell(CellIndex.indexByString('D2')).value;
     expect(d2, isA<FormulaCellValue>());
     expect((d2! as FormulaCellValue).formula, contains('TODAY'));
+    // 新布局：L 客户类型 / M–O 其他信息 / P 更新时间 / Q 备注 / R UID（隐藏）。
+    expect(sheet.cell(CellIndex.indexByString('L1')).value.toString(), '客户类型');
+    expect(sheet.cell(CellIndex.indexByString('M1')).value.toString(), '其他信息①');
+    expect(sheet.cell(CellIndex.indexByString('L2')).value.toString(), 'B');
+    expect(sheet.cell(CellIndex.indexByString('Q2')).value.toString(), '重点客户');
+    expect(sheet.cell(CellIndex.indexByString('R2')).value.toString(), 'u1');
   });
 
   test('固定模板可反向解析，保留 UID、电话、类型与记录', () {

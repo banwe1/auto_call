@@ -1,0 +1,200 @@
+import 'package:auto_call_contract/auto_call_contract.dart';
+import 'package:auto_call_pc/pc_hub/table/contact_table.dart';
+import 'package:auto_call_pc/pc_hub/table/contact_table_columns.dart';
+import 'package:auto_call_pc/pc_hub/table/contact_table_controller.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:material_ui/material_ui.dart';
+
+CustomerContact _contact({
+  String uid = 'u1',
+  String name = '张三',
+  int intervalDays = 2,
+  List<Map<String, dynamic>> records = const <Map<String, dynamic>>[],
+}) {
+  return CustomerContact(
+    uid: uid,
+    name: name,
+    phone: '13800000000',
+    phone2: '13900000000',
+    tag: '客户',
+    rating: 1,
+    createdAt: DateTime(2026, 12, 1),
+    note: <String, dynamic>{
+      'uid': uid,
+      'type': 'B',
+      'remark': '重点客户',
+      'contactAt': '2026-12-10T10:00:00.000',
+      'intervalDays': intervalDays,
+      'phone3': '13700000000',
+      'records': records,
+      'records2': <Map<String, dynamic>>[
+        <String, dynamic>{'at': '2026-12-09T10:00:00.000', 'text': '电话2记录'},
+      ],
+    },
+    version: 1,
+    updatedAt: DateTime(2026, 12, 9),
+  );
+}
+
+void main() {
+  test('列顺序与标题符合 17 列布局', () {
+    expect(
+      kContactTableColumns.map((ContactTableColumn c) => c.key).toList(),
+      <String>[
+        'contactAt',
+        'intervalDays',
+        'nextAt',
+        'reminder',
+        'name',
+        'phone',
+        'records',
+        'phone2',
+        'records2',
+        'phone3',
+        'records3',
+        'type',
+        'extra1',
+        'extra2',
+        'extra3',
+        'updatedAt',
+        'remark',
+      ],
+    );
+    expect(kContactTableColumns.last.title, '备注');
+    expect(kContactTableColumns[12].title, '其他信息①');
+  });
+
+  test('跟进记录单元格展示全量多行，不截断', () {
+    final CustomerContact contact = _contact(
+      records: <Map<String, dynamic>>[
+        <String, dynamic>{'at': '2026-12-08T10:00:00.000', 'text': '第一条'},
+        <String, dynamic>{'at': '2026-12-09T10:00:00.000', 'text': '第二条'},
+      ],
+    );
+    final ContactTableColumn records = kContactTableColumns.firstWhere(
+      (ContactTableColumn c) => c.key == 'records',
+    );
+    final String text = contactCellText(records, contact);
+    expect(text.split('\n'), hasLength(2));
+    expect(text, contains('第一条'));
+    expect(text, contains('第二条'));
+    expect(contactCellText(kContactTableColumns[11], contact), 'B');
+    expect(contactCellText(kContactTableColumns.last, contact), '重点客户');
+  });
+
+  test('状态色只覆盖逾期/今天/明天，其他日期透明', () {
+    final DateTime today = DateTime(2026, 12, 12);
+    final CustomerContact overdue = _contact(intervalDays: 1);
+    final CustomerContact dueToday = _contact(intervalDays: 2);
+    final CustomerContact tomorrow = _contact(intervalDays: 3);
+    final CustomerContact later = _contact(intervalDays: 10);
+
+    expect(
+      contactStatusBackground(overdue, today: today),
+      const Color(0xFFFDECEA),
+    );
+    expect(
+      contactStatusForeground(overdue, today: today),
+      const Color(0xFFB42318),
+    );
+    expect(
+      contactStatusBackground(dueToday, today: today),
+      const Color(0xFFF4EBFF),
+    );
+    expect(
+      contactStatusBackground(tomorrow, today: today),
+      const Color(0xFFFFF7CC),
+    );
+    expect(contactStatusBackground(later, today: today), isNull);
+  });
+
+  test('行高随跟进记录条数增长，单行保持 32', () {
+    expect(contactRowHeight(_contact()), 32);
+    final CustomerContact many = _contact(
+      records: <Map<String, dynamic>>[
+        <String, dynamic>{'text': 'a'},
+        <String, dynamic>{'text': 'b'},
+        <String, dynamic>{'text': 'c'},
+      ],
+    );
+    // 3 条 records + 默认的 1 条 records2 = 4 行：20 + 3*18 + 12 = 86。
+    expect(contactRowHeight(many), 86);
+  });
+  test('控制器维护勾选与业务撤销栈', () async {
+    final ContactTableController controller = ContactTableController();
+    addTearDown(controller.dispose);
+    final CustomerContact a = _contact(uid: 'a');
+    final CustomerContact b = _contact(uid: 'b');
+
+    controller.setChecked('a', true);
+    controller.setChecked('b', true);
+    expect(controller.checkedCount, 2);
+    expect(
+      controller
+          .checkedContacts(<CustomerContact>[a, b])
+          .map((CustomerContact contact) => contact.uid),
+      <String>['a', 'b'],
+    );
+
+    bool reverted = false;
+    controller.pushOperationUndo(
+      label: '删除客户',
+      revert: () async => reverted = true,
+    );
+    expect(controller.canUndo, isTrue);
+    expect(controller.nextUndoLabel, '删除客户');
+    expect(await controller.undoAsync(), isTrue);
+    expect(reverted, isTrue);
+    expect(controller.canUndo, isFalse);
+    expect(await controller.undoAsync(), isFalse);
+  });
+
+  testWidgets('表格渲染、勾选、双击编辑、表头排序与筛选行', (WidgetTester tester) async {
+    final ContactTableController controller = ContactTableController();
+    addTearDown(controller.dispose);
+    final CustomerContact contact = _contact();
+    String? sortedKey;
+    CustomerContact? edited;
+    final Map<String, String> filters = <String, String>{};
+
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Scaffold(
+          body: SizedBox(
+            width: 1200,
+            height: 400,
+            child: ContactTable(
+              rows: <CustomerContact>[contact],
+              controller: controller,
+              onEditRequested: (CustomerContact value) => edited = value,
+              onSortRequested: (String key) => sortedKey = key,
+              showFilterRow: true,
+              filterValues: filters,
+              onFilterChanged: (String key, String value) =>
+                  filters[key] = value,
+            ),
+          ),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    expect(find.text('张三'), findsOneWidget);
+    expect(find.text('电话1跟进记录'), findsOneWidget);
+    expect(find.byType(TextFormField), findsNWidgets(17));
+
+    await tester.tap(find.byKey(const ValueKey<String>('contact-check-u1')));
+    await tester.pumpAndSettle();
+    expect(controller.isChecked('u1'), isTrue);
+
+    await tester.tap(find.text('姓名'));
+    await tester.pumpAndSettle();
+    expect(sortedKey, 'name');
+
+    await tester.tap(find.text('张三'));
+    await tester.pump(const Duration(milliseconds: 50));
+    await tester.tap(find.text('张三'));
+    await tester.pumpAndSettle();
+    expect(edited?.uid, 'u1');
+  });
+}
