@@ -112,6 +112,40 @@ void main() {
     expect(pong['ts'], '2026-12-13T00:00:00Z');
   });
 
+  test('收到 sync_request 时执行同步并回传 sync_request_ack', () async {
+    final _FakeSocket socket = _FakeSocket();
+    int calls = 0;
+    final PcHubLiveSync sync = PcHubLiveSync(
+      endpoint: () async => Uri.parse('ws://127.0.0.1:1/ws'),
+      onRecords: (List<CustomerSyncRecord> records) async {},
+      connect: (Uri uri) async => socket,
+      heartbeat: const Duration(seconds: 30),
+      onSyncRequest: () async {
+        calls++;
+        return (ok: true, pushed: 3, pulled: 2);
+      },
+    );
+    addTearDown(sync.dispose);
+
+    await sync.start();
+    socket.controller.add(
+      jsonEncode(<String, dynamic>{
+        'type': SyncProtocol.msgSyncRequest,
+        'requestId': 'r-1',
+      }),
+    );
+    await Future<void>.delayed(const Duration(milliseconds: 30));
+    expect(calls, 1);
+    final Map<String, dynamic> ack = socket.sent
+        .map((String raw) => jsonDecode(raw) as Map<String, dynamic>)
+        .firstWhere((Map<String, dynamic> body) =>
+            body['type'] == SyncProtocol.msgSyncRequestAck);
+    expect(ack['requestId'], 'r-1');
+    expect(ack['ok'], isTrue);
+    expect(ack['pushed'], 3);
+    expect(ack['pulled'], 2);
+  });
+
   test('连接后进入 online 并发送 ping', () async {
     final _FakeSocket socket = _FakeSocket();
     final PcHubLiveSync sync = PcHubLiveSync(

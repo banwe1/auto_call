@@ -155,6 +155,29 @@ void main() {
       expect(runs, greaterThanOrEqualTo(2));
     });
 
+    test('forceSync 返回本次推/拉条数供 PC 回执', () async {
+      final PcHubAutoSync coordinator = PcHubAutoSync(
+        loadSettings: () async => _paired(),
+        runSync: (PcHubClient client) async => const PcHubSyncOutcome(
+          pulled: 2,
+          pushed: 3,
+          remoteNewer: 2,
+          localNewer: 3,
+        ),
+        pendingUids: () async => <String>[],
+        interval: const Duration(hours: 1),
+      );
+      addTearDown(coordinator.dispose);
+
+      await coordinator.start();
+      final ({bool ok, int pushed, int pulled}) result =
+          await coordinator.forceSync();
+
+      expect(result.ok, isTrue);
+      expect(result.pushed, 3);
+      expect(result.pulled, 2);
+    });
+
     test('收到广播后去抖触发一次同步', () async {
       final _FakeSocket socket = _FakeSocket();
       int runs = 0;

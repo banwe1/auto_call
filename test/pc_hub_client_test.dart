@@ -246,6 +246,31 @@ void main() {
       expect(result.adopt.single.uid, 'u2');
     });
 
+    test('推送：解析服务端 acked 列表，只有被确认的才出队', () async {
+      final _FakeAdapter adapter = _FakeAdapter(
+        (RequestOptions options) async => _jsonBody(<String, dynamic>{
+          'saved': <Map<String, dynamic>>[_recordJson()],
+          'acked': <String, dynamic>{
+            'contact': <String>['u1'],
+          },
+          'stats': <String, dynamic>{
+            'inserted': 1,
+            'updated': 0,
+            'unchanged': 0,
+          },
+        }),
+      );
+      final PcHubClient client = _client(adapter, token: 't1');
+      final CustomerSyncRecord record =
+          CustomerSyncRecord.fromJson(_recordJson());
+
+      final PcHubPushResult result =
+          await client.push(<CustomerSyncRecord>[record]);
+
+      expect(result.ackedUids, <String>{'u1'});
+      expect(result.savedCount, 1);
+    });
+
     test('401 映射为配对码/通行证错误', () async {
       final _FakeAdapter adapter = _FakeAdapter(
         (RequestOptions options) async =>

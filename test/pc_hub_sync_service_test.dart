@@ -2,6 +2,7 @@ import 'dart:convert';
 
 import 'package:auto_call/services/CustomerSyncService.dart';
 import 'package:auto_call/services/PcHubClient.dart';
+import 'package:auto_call/services/PcHubOutbox.dart';
 import 'package:auto_call/services/PcHubSyncService.dart';
 import 'package:auto_call/viewmodels/Customer.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -59,6 +60,23 @@ class _FakeGateway implements PcHubGateway {
   Future<PcHubPushResult> push(List<CustomerSyncRecord> records) async {
     pushed.add(records);
     return pushResult;
+  }
+}
+
+class _FakeOutbox extends PcHubOutbox {
+  final Set<String> store = <String>{};
+
+  @override
+  Future<void> add(Iterable<String> uids) async {
+    store.addAll(
+        uids.map((String uid) => uid.trim()).where((String u) => u.isNotEmpty));
+  }
+
+  @override
+  Future<void> removeAll(Iterable<String> uids) async {
+    for (final String uid in uids) {
+      store.remove(uid.trim());
+    }
   }
 }
 
@@ -161,6 +179,33 @@ void main() {
     await service.sync(since: since);
 
     expect(gateway.lastSince, since);
+  });
+
+  test('未收到 ACK 的 UID 保留在待推送队列', () async {
+    final _FakeGateway gateway = _FakeGateway(
+      adoptResult: const PcHubPushResult(
+        adopt: <CustomerSyncRecord>[],
+        savedCount: 1,
+        ackedUids: <String>{'c'},
+      ),
+    );
+    final _FakeOutbox outbox = _FakeOutbox();
+    final List<Customer> local = <Customer>[
+      _customer(uid: 'c', version: 1, updatedAt: DateTime.utc(2026, 12, 9)),
+      _customer(uid: 'd', version: 1, updatedAt: DateTime.utc(2026, 12, 9)),
+    ];
+    final PcHubSyncService service = PcHubSyncService(
+      gateway: gateway,
+      loadAll: () async => local,
+      saveAll: (List<Customer> list) async {},
+      outbox: outbox,
+    );
+
+    await service.sync();
+
+    // c 被 PC 确认，d 未确认：只清 c，d 留在队列等待重试。
+    expect(outbox.store.contains('c'), isFalse);
+    expect(outbox.store.contains('d'), isTrue);
   });
 
   test('缺少 UID 的旧数据会补齐并落库', () async {

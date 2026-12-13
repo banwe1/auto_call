@@ -64,7 +64,14 @@ class PcHubSyncService {
       await outbox?.add(pushUids);
       final PcHubPushResult result = await gateway.push(merged.toPush);
       pushed = merged.toPush.length;
-      await outbox?.removeAll(pushUids);
+      // 只有 PC 明确 ACK 的记录才出队；未确认的留在队列等下次重试。
+      // 旧版 PC 不返回 acked 时，回退为“落库条数大于 0 视为全部确认”。
+      final Set<String> acked = result.ackedUids.isNotEmpty
+          ? result.ackedUids
+          : (result.savedCount > 0 ? pushUids.toSet() : const <String>{});
+      final List<String> confirmed =
+          pushUids.where(acked.contains).toList(growable: false);
+      if (confirmed.isNotEmpty) await outbox?.removeAll(confirmed);
       if (result.adopt.isNotEmpty) {
         final List<Customer> adopt = result.adopt
             .map((CustomerSyncRecord record) => record.toCustomer())

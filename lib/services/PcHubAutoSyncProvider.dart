@@ -44,6 +44,7 @@ final pcHubAutoSyncProvider = Provider<PcHubAutoSync>((ref) {
       onRecords: (List<CustomerSyncRecord> _) async {
         coordinator.notifyRemoteChanged();
       },
+      onSyncRequest: () => coordinator.forceSync(),
     ),
     onLiveCreated: (PcHubLiveSync live) {
       final PcHubCommandHandler handler = PcHubCommandHandler(

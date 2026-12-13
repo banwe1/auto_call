@@ -69,6 +69,7 @@ class PcHubLiveSync {
     this.reconnectBase = const Duration(seconds: 5),
     this.reconnectMax = const Duration(seconds: 60),
     this.onCommand,
+    this.onSyncRequest,
     Future<String> Function()? deviceIdLoader,
     Future<String> Function()? deviceNameLoader,
     Future<Map<String, dynamic>> Function()? telemetryLoader,
@@ -102,6 +103,9 @@ class PcHubLiveSync {
 
   /// PC 下发命令回调（dial_task / dial_control / batch_query）。
   Future<void> Function(Map<String, dynamic> message)? onCommand;
+
+  /// PC 请求手机立即执行 Push + Pull；返回 ok 与本次推/拉条数用于回执。
+  Future<({bool ok, int pushed, int pulled})> Function()? onSyncRequest;
 
   /// 连接状态，供设置页展示。
   final ValueNotifier<PcHubLiveStatus> status =
@@ -311,6 +315,10 @@ class PcHubLiveSync {
       return;
     }
     if (type == SyncProtocol.msgHelloAck) return;
+    if (type == SyncProtocol.msgSyncRequest) {
+      unawaited(_handleSyncRequest(body));
+      return;
+    }
     if (type == SyncProtocol.msgDialTask ||
         type == SyncProtocol.msgDialControl ||
         type == SyncProtocol.msgBatchQuery) {
@@ -322,6 +330,33 @@ class PcHubLiveSync {
     final List<CustomerSyncRecord> records = recordsOf(body['records']);
     if (records.isEmpty) return;
     unawaited(_onRecords(records));
+  }
+
+  /// 处理 PC 的强制同步请求：执行一次同步并回执计数。
+  Future<void> _handleSyncRequest(Map<String, dynamic> message) async {
+    final Future<({bool ok, int pushed, int pulled})> Function()? handler =
+        onSyncRequest;
+    final Object? requestId = message['requestId'];
+    bool ok = false;
+    int pushed = 0;
+    int pulled = 0;
+    if (handler != null) {
+      try {
+        final ({bool ok, int pushed, int pulled}) result = await handler();
+        ok = result.ok;
+        pushed = result.pushed;
+        pulled = result.pulled;
+      } catch (_) {
+        ok = false;
+      }
+    }
+    sendMessage(<String, dynamic>{
+      'type': SyncProtocol.msgSyncRequestAck,
+      if (requestId != null) 'requestId': requestId,
+      'ok': ok,
+      'pushed': pushed,
+      'pulled': pulled,
+    });
   }
 
   /// 解析 `changes` 广播里的记录列表。

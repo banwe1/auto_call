@@ -140,6 +140,7 @@ class PcHubPushResult {
   const PcHubPushResult({
     required this.adopt,
     required this.savedCount,
+    this.ackedUids = const <String>{},
     this.serverTime,
   });
 
@@ -148,6 +149,9 @@ class PcHubPushResult {
 
   /// PC Hub 本次落库的条数。
   final int savedCount;
+
+  /// PC 已确认接收的记录 UID；只有这些才能从待推送队列清除。
+  final Set<String> ackedUids;
   final DateTime? serverTime;
 }
 
@@ -310,9 +314,12 @@ class PcHubClient implements PcHubGateway {
         options: Options(headers: _authHeaders()),
       );
       final Map<String, dynamic> body = _asMap(response.data);
+      final SyncAck ack = SyncAck.fromJson(body);
       return PcHubPushResult(
         adopt: _recordsOf(body['toPush']),
         savedCount: _recordsOf(body['saved']).length,
+        ackedUids:
+            (ack.acked[SyncProtocol.entityContact] ?? const <String>[]).toSet(),
         serverTime: DateTime.tryParse('${body['serverTime'] ?? ''}'),
       );
     } on DioException catch (error) {

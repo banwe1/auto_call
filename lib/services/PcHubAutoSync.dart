@@ -88,6 +88,9 @@ class PcHubAutoSync {
   final ValueNotifier<String?> lastError = ValueNotifier<String?>(null);
   final ValueNotifier<DateTime?> lastSyncedAt = ValueNotifier<DateTime?>(null);
 
+  /// 最近一次成功同步的结果（供强制同步回执计数）。
+  PcHubSyncOutcome? _lastOutcome;
+
   Timer? _timer;
   Timer? _liveTimer;
   bool _started = false;
@@ -157,6 +160,22 @@ class PcHubAutoSync {
     _liveTimer = Timer(liveDebounce, () => unawaited(syncNow()));
   }
 
+  /// PC 远程请求立即同步：执行一次并返回 ok 与推/拉条数，用于回执。
+  Future<({bool ok, int pushed, int pulled})> forceSync() async {
+    if (_disposed) return (ok: false, pushed: 0, pulled: 0);
+    await syncNow();
+    final PcHubSyncOutcome? outcome = _lastOutcome;
+    final bool ok = lastError.value == null &&
+        phase.value != PcHubAutoSyncPhase.retrying &&
+        phase.value != PcHubAutoSyncPhase.syncing &&
+        phase.value != PcHubAutoSyncPhase.unpaired;
+    return (
+      ok: ok,
+      pushed: outcome?.pushed ?? 0,
+      pulled: outcome?.pulled ?? 0,
+    );
+  }
+
   /// 立即同步一次（设置页按钮也复用此入口）。
   Future<void> syncNow() async {
     if (_disposed) return;
@@ -189,8 +208,9 @@ class PcHubAutoSync {
         deviceName: identity?.name ?? '我的手机',
         batteryLevel: battery,
       );
-      await _runSync(client);
+      final PcHubSyncOutcome outcome = await _runSync(client);
       if (_disposed) return;
+      _lastOutcome = outcome;
       _failures = 0;
       lastError.value = null;
       lastSyncedAt.value = DateTime.now();
