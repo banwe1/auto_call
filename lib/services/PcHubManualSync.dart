@@ -85,8 +85,9 @@ class PcHubManualSync {
     final DateTime? since = await _lastSyncedAt?.call();
     final List<Customer> all = await _loadAll();
     final PcHubChanges changes = await gateway.fetchChanges(since: since);
-    if (changes.records.isEmpty)
+    if (changes.records.isEmpty) {
       return const PcHubManualSyncResult(pushed: 0, pulled: 0);
+    }
     final SyncMergeResult merged = CustomerSyncService.mergeLocalWithRemote(
       all,
       remote: changes.records,
