@@ -136,6 +136,25 @@ class _BatchMergeOutcome {
   final List<CallBatch> toAdopt;
 }
 
+/// 通话记录事件合并结果。
+///
+/// 事件型数据没有"输赢"：`merged` 表示被跨来源指纹识别为同一通电话而并入
+/// 已有记录（不新增、不覆盖事实），它与 `unchanged`（同 recordId 幂等重复）
+/// 都不会增加总条数。
+class _CallMergeOutcome {
+  const _CallMergeOutcome({
+    required this.inserted,
+    required this.unchanged,
+    required this.merged,
+    required this.ackedIds,
+  });
+
+  final int inserted;
+  final int unchanged;
+  final int merged;
+  final List<String> ackedIds;
+}
+
 /// PC Hub 的最小可运行服务端。
 class PcHubServer {
   PcHubServer({
@@ -171,6 +190,7 @@ class PcHubServer {
   final String _discoveryToken = generateDeviceToken();
   final Map<String, CustomerContact> _store = <String, CustomerContact>{};
   final Map<String, CallBatch> _batchStore = <String, CallBatch>{};
+  final Map<String, CallLog> _callLogStore = <String, CallLog>{};
   final List<WebSocket> _sockets = <WebSocket>[];
   final Map<WebSocket, PcDeviceSession> _sessions =
       <WebSocket, PcDeviceSession>{};
@@ -179,6 +199,7 @@ class PcHubServer {
   final Map<WebSocket, String> _socketIps = <WebSocket, String>{};
   final Map<String, DateTime> _serverChangedAt = <String, DateTime>{};
   final Map<String, DateTime> _serverBatchChangedAt = <String, DateTime>{};
+  final Map<String, DateTime> _serverCallChangedAt = <String, DateTime>{};
   final Map<String, String> _pendingSyncRequests = <String, String>{};
 
   int _authorizationSeq = 0;
@@ -231,6 +252,21 @@ class PcHubServer {
 
   /// 批次总数（含 tombstone），用于幂等测试与状态展示。
   int get batchCount => _batchStore.length;
+
+  /// 通话记录快照（事件型，含作废标记），按拨号时间倒序。只读展示用。
+  List<CallLog> get callLogs {
+    final List<CallLog> result = _callLogStore.values.toList();
+    result.sort((CallLog a, CallLog b) {
+      final DateTime? at = a.dialedAt;
+      final DateTime? bt = b.dialedAt;
+      if (at == null || bt == null) return 0;
+      return bt.compareTo(at);
+    });
+    return result;
+  }
+
+  /// 通话记录总数（含作废），用于幂等测试与状态展示。
+  int get callLogCount => _callLogStore.length;
 
   /// 未删除、按更新时间倒序的联系人快照（供桌面 UI 展示）。
   List<CustomerContact> get records {
@@ -301,6 +337,11 @@ class PcHubServer {
         _batchStore[batch.recordId] = batch;
         _serverBatchChangedAt[batch.recordId] = loadedAt;
       }
+      final List<CallLog> loadedCalls = await _storage.loadCallLogs();
+      for (final CallLog call in loadedCalls) {
+        _callLogStore[call.recordId] = call;
+        _serverCallChangedAt[call.recordId] = loadedAt;
+      }
       _persistenceError = null;
     } catch (error) {
       _persistenceError = error.toString();
@@ -311,6 +352,7 @@ class PcHubServer {
     try {
       await _storage.save(_store.values);
       await _storage.saveBatches(_batchStore.values);
+      await _storage.saveCallLogs(_callLogStore.values);
       _persistenceError = null;
     } catch (error) {
       _persistenceError = error.toString();
@@ -413,6 +455,16 @@ class PcHubServer {
 
       if (path == SyncProtocol.batchesPushPath && request.method == 'POST') {
         await _batchPush(request, auth);
+        return;
+      }
+
+      if (path == SyncProtocol.callsChangesPath && request.method == 'GET') {
+        await _callChanges(request);
+        return;
+      }
+
+      if (path == SyncProtocol.callsPushPath && request.method == 'POST') {
+        await _callPush(request, auth);
         return;
       }
 
@@ -1337,6 +1389,164 @@ class PcHubServer {
       ackedIds: ackedIds,
       toAdopt: toAdopt,
     );
+  }
+
+  Future<void> _callChanges(HttpRequest request) async {
+    final DateTime? since = DateTime.tryParse(
+      request.uri.queryParameters['since'] ?? '',
+    );
+    final List<CallLog> list = _callLogStore.values
+        .where((CallLog call) {
+          if (since == null) return true;
+          final DateTime? changedAt = _serverCallChangedAt[call.recordId];
+          if (changedAt == null) return true;
+          return !changedAt.isBefore(since);
+        })
+        .toList(growable: false);
+    await _json(request.response, HttpStatus.ok, <String, dynamic>{
+      'protocol': SyncProtocol.version,
+      'serverTime': DateTime.now().toUtc().toIso8601String(),
+      'calls': list
+          .map((CallLog call) => call.toJson())
+          .toList(growable: false),
+    });
+  }
+
+  Future<void> _callPush(HttpRequest request, PcHubAuthContext auth) async {
+    final Map<String, dynamic> body = await _readJson(request);
+    final List<CallLog> incoming = _callsOf(body['calls']);
+    final _CallMergeOutcome outcome = _applyIncomingCalls(
+      incoming,
+      deviceId: auth.deviceId,
+    );
+    await _json(request.response, HttpStatus.ok, <String, dynamic>{
+      'protocol': SyncProtocol.version,
+      'serverTime': DateTime.now().toUtc().toIso8601String(),
+      'acked': <String, List<String>>{
+        SyncProtocol.entityCallLog: outcome.ackedIds,
+      },
+      'stats': <String, dynamic>{
+        'inserted': outcome.inserted,
+        'unchanged': outcome.unchanged,
+        'merged': outcome.merged,
+      },
+    });
+  }
+
+  /// 事件合并：并集 + 同 recordId 幂等 + 跨来源指纹去重，永不覆盖事实。
+  _CallMergeOutcome _applyIncomingCalls(
+    List<CallLog> incoming, {
+    String deviceId = '',
+  }) {
+    // 同一请求内按 recordId 去重；事件事实不可覆盖，保留先到者。
+    final Map<String, CallLog> byId = <String, CallLog>{};
+    for (final CallLog call in incoming) {
+      if (call.recordId.isEmpty) continue;
+      byId.putIfAbsent(call.recordId, () => call);
+    }
+
+    final List<String> ackedIds = <String>[];
+    final List<CallLog> changed = <CallLog>[];
+    int inserted = 0;
+    int unchanged = 0;
+    int merged = 0;
+    final DateTime changedAt = DateTime.now().toUtc();
+    for (final CallLog candidate in byId.values) {
+      ackedIds.add(candidate.recordId);
+      final CallLog? existing = _callLogStore[candidate.recordId];
+      if (existing != null) {
+        // 同 recordId 视为同一事实：只接受作废标记，事实字段保持不变。
+        if (existing.voidedAt == null && candidate.voidedAt != null) {
+          final CallLog voided = _withVoided(existing, candidate.voidedAt!);
+          _callLogStore[candidate.recordId] = voided;
+          _serverCallChangedAt[candidate.recordId] = changedAt;
+          changed.add(voided);
+          merged++;
+        } else {
+          unchanged++;
+        }
+        continue;
+      }
+      // 跨来源指纹命中：同一通电话已被另一端记录过，并入已有，不新增。
+      if (_findCallTwin(candidate) != null) {
+        merged++;
+        continue;
+      }
+      _callLogStore[candidate.recordId] = candidate;
+      _serverCallChangedAt[candidate.recordId] = changedAt;
+      changed.add(candidate);
+      inserted++;
+    }
+
+    if (changed.isNotEmpty) {
+      unawaited(_persist());
+      _broadcast(<String, dynamic>{
+        'type': SyncProtocol.msgChanges,
+        'calls': changed
+            .map((CallLog call) => call.toJson())
+            .toList(growable: false),
+      });
+    }
+    if (deviceId.isNotEmpty && inserted + merged > 0) {
+      _lastRecordsReceivedAt = DateTime.now();
+      final String alias =
+          deviceRegistry.byDeviceId(deviceId)?.displayAlias ?? '';
+      onRecordsReceived?.call(
+        PcRecordsReceived(
+          deviceId: deviceId,
+          deviceAlias: alias,
+          inserted: inserted,
+          updated: merged,
+          receivedAt: _lastRecordsReceivedAt!,
+        ),
+      );
+    }
+    return _CallMergeOutcome(
+      inserted: inserted,
+      unchanged: unchanged,
+      merged: merged,
+      ackedIds: ackedIds,
+    );
+  }
+
+  CallLog? _findCallTwin(CallLog candidate) {
+    for (final CallLog existing in _callLogStore.values) {
+      if (existing.sameCallAs(candidate)) return existing;
+    }
+    return null;
+  }
+
+  static CallLog _withVoided(CallLog base, DateTime voidedAt) => CallLog(
+    recordId: base.recordId,
+    number: base.number,
+    dialedAt: base.dialedAt,
+    connected: base.connected,
+    durationSec: base.durationSec,
+    dialSeconds: base.dialSeconds,
+    timeLabel: base.timeLabel,
+    batchId: base.batchId,
+    batchName: base.batchName,
+    source: base.source,
+    origin: base.origin,
+    createdAt: base.createdAt,
+    voidedAt: voidedAt,
+  );
+
+  List<CallLog> _callsOf(dynamic raw) {
+    if (raw is! List) return <CallLog>[];
+    final List<CallLog> result = <CallLog>[];
+    for (final dynamic item in raw) {
+      if (item is! Map) continue;
+      result.add(
+        CallLog.fromJson(
+          item.map(
+            (dynamic key, dynamic value) =>
+                MapEntry<String, dynamic>(key.toString(), value),
+          ),
+        ),
+      );
+    }
+    return result;
   }
 
   static bool _sameBatchRevision(CallBatch a, CallBatch b) =>

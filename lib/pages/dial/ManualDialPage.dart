@@ -1,12 +1,16 @@
+import 'package:auto_call_contract/auto_call_contract.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../components/CommonToast.dart';
 import '../../components/CustomAppBar.dart';
+import '../../services/CallLogCacheStore.dart';
+import '../../services/CallLogSyncService.dart';
 import '../../services/DialChannel.dart';
 import '../../services/DialHistoryStore.dart';
 import '../../services/DialStatsStore.dart';
+import '../../services/PcHubAutoSyncProvider.dart';
 import '../settings/components/DialSettingsPage.dart';
 
 const Color _accent = Color(0xFF3D7CF6);
@@ -53,9 +57,39 @@ class _ManualDialPageState extends ConsumerState<ManualDialPage> {
 
   Future<void> _loadHistory() async {
     final Map<String, dynamic> raw = await DialChannel.getDialHistory();
+    final DialHistoryData native = DialHistoryData.fromMap(raw);
+    List<DialRecord> records = native.records;
+    // 并入从 PC 拉回 / 补录的通话（原生只读，无法写回，靠应用层缓存保存）。
+    try {
+      final CallLogCacheStore cache = ref.read(callLogCacheStoreProvider);
+      final List<CallLog> cached = await cache.loadAll();
+      if (cached.isNotEmpty) {
+        final Set<String> seen = records
+            .map(
+              (DialRecord r) => CallLogSyncService.recordIdFor(
+                number: r.number,
+                dialedAt: r.at,
+                dialSeconds: r.dialSec,
+              ),
+            )
+            .toSet();
+        final List<DialRecord> extra = <DialRecord>[];
+        for (final CallLog log in cached) {
+          if (seen.contains(log.recordId)) continue;
+          extra.add(CallLogSyncService.fromRecord(log));
+        }
+        records = <DialRecord>[...extra, ...records];
+      }
+    } catch (_) {
+      // 缓存不可用时退回仅展示原生记录。
+    }
     if (!mounted) return;
     setState(() {
-      _data = DialHistoryData.fromMap(raw);
+      _data = DialHistoryData(
+        limit: native.limit,
+        total: records.length,
+        records: records,
+      );
       _loading = false;
     });
   }

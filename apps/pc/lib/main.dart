@@ -15,6 +15,7 @@ import 'package:auto_call_pc/pc_hub/pc_hub_credentials.dart';
 import 'package:auto_call_pc/pc_hub/pc_font_loader.dart';
 import 'package:auto_call_pc/pc_hub/pc_hub_mdns.dart';
 import 'package:auto_call_pc/pc_hub/pc_hub_server.dart';
+import 'package:auto_call_pc/pc_hub/call_log_viewer_dialog.dart';
 import 'package:auto_call_pc/pc_hub/pc_hub_settings_page.dart';
 import 'package:auto_call_pc/pc_hub/pc_hub_storage.dart';
 import 'package:auto_call_pc/pc_hub/pc_hub_ui_state.dart';
@@ -1874,6 +1875,11 @@ class _PcHubHomePageState extends State<PcHubHomePage> {
             label: '手机批次',
             onPressed: _requestBatches,
           ),
+          _toolbarButton(
+            icon: Icons.history,
+            label: '通话记录',
+            onPressed: _openCallLogViewer,
+          ),
         ]),
       ],
     );
@@ -1943,6 +1949,14 @@ class _PcHubHomePageState extends State<PcHubHomePage> {
     showDialog<void>(
       context: context,
       builder: (BuildContext ctx) => DeviceManagementDialog(server: _server),
+    );
+  }
+
+  /// 只读查看从手机同步过来的通话记录。
+  void _openCallLogViewer() {
+    showDialog<void>(
+      context: context,
+      builder: (BuildContext ctx) => CallLogViewerDialog(server: _server),
     );
   }
 

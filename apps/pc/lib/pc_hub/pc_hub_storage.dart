@@ -19,6 +19,12 @@ abstract class PcHubStorage {
 
   /// 覆盖式持久化全部拨号批次快照；默认实现不落盘。
   Future<void> saveBatches(Iterable<CallBatch> batches) async {}
+
+  /// 读取已持久化的通话记录快照（事件型，含作废标记）；默认实现返回空。
+  Future<List<CallLog>> loadCallLogs() async => const <CallLog>[];
+
+  /// 覆盖式持久化全部通话记录快照；默认实现不落盘。
+  Future<void> saveCallLogs(Iterable<CallLog> calls) async {}
 }
 
 /// 内存实现：测试与无持久化场景使用，不做任何磁盘写入。
@@ -31,6 +37,7 @@ class InMemoryPcHubStorage implements PcHubStorage {
 
   final Map<String, CustomerContact> _contacts;
   final Map<String, CallBatch> _batches = <String, CallBatch>{};
+  final Map<String, CallLog> _callLogs = <String, CallLog>{};
 
   @override
   Future<List<CustomerContact>> load() async =>
@@ -60,6 +67,21 @@ class InMemoryPcHubStorage implements PcHubStorage {
         batches.map(
           (CallBatch batch) =>
               MapEntry<String, CallBatch>(batch.recordId, batch),
+        ),
+      );
+  }
+
+  @override
+  Future<List<CallLog>> loadCallLogs() async =>
+      _callLogs.values.toList(growable: false);
+
+  @override
+  Future<void> saveCallLogs(Iterable<CallLog> calls) async {
+    _callLogs
+      ..clear()
+      ..addEntries(
+        calls.map(
+          (CallLog call) => MapEntry<String, CallLog>(call.recordId, call),
         ),
       );
   }
@@ -141,6 +163,45 @@ class FilePcHubStorage implements PcHubStorage {
     await target.parent.create(recursive: true);
     final List<Map<String, dynamic>> data = batches
         .map((CallBatch batch) => batch.toJson())
+        .toList(growable: false);
+    final String text = const JsonEncoder.withIndent('  ').convert(data);
+    final File temp = File('${target.path}.tmp');
+    await temp.writeAsString(text, flush: true);
+    if (await target.exists()) {
+      await target.delete();
+    }
+    await temp.rename(target.path);
+  }
+
+  File get _callLogFile => File('${file.path}.calls.json');
+
+  @override
+  Future<List<CallLog>> loadCallLogs() async {
+    if (!await _callLogFile.exists()) return <CallLog>[];
+    final String text = await _callLogFile.readAsString();
+    if (text.trim().isEmpty) return <CallLog>[];
+    final dynamic decoded = jsonDecode(text);
+    if (decoded is! List) return <CallLog>[];
+    final Map<String, CallLog> byId = <String, CallLog>{};
+    for (final dynamic item in decoded) {
+      if (item is! Map) continue;
+      final CallLog call = CallLog.fromJson(
+        item.map(
+          (dynamic key, dynamic value) =>
+              MapEntry<String, dynamic>(key.toString(), value),
+        ),
+      );
+      if (call.recordId.isNotEmpty) byId[call.recordId] = call;
+    }
+    return byId.values.toList(growable: false);
+  }
+
+  @override
+  Future<void> saveCallLogs(Iterable<CallLog> calls) async {
+    final File target = _callLogFile;
+    await target.parent.create(recursive: true);
+    final List<Map<String, dynamic>> data = calls
+        .map((CallLog call) => call.toJson())
         .toList(growable: false);
     final String text = const JsonEncoder.withIndent('  ').convert(data);
     final File temp = File('${target.path}.tmp');

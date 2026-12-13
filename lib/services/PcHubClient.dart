@@ -183,6 +183,30 @@ class PcHubBatchPushResult {
   final DateTime? serverTime;
 }
 
+/// 一次通话记录增量拉取的结果。
+class PcHubCallLogChanges {
+  const PcHubCallLogChanges({required this.calls, this.serverTime});
+
+  final List<CallLog> calls;
+  final DateTime? serverTime;
+}
+
+/// 一次通话记录推送的结果。
+class PcHubCallLogPushResult {
+  const PcHubCallLogPushResult({
+    required this.savedCount,
+    this.ackedIds = const <String>{},
+    this.serverTime,
+  });
+
+  /// PC Hub 本次新增落库的通话记录条数。
+  final int savedCount;
+
+  /// PC 已确认接收的 recordId。
+  final Set<String> ackedIds;
+  final DateTime? serverTime;
+}
+
 /// 手机端访问 PC Hub 的最小接口（便于测试替换）。
 abstract class PcHubGateway {
   Uri get baseUri;
@@ -207,8 +231,16 @@ abstract class PcHubBatchGateway {
   Future<PcHubBatchChanges> fetchBatchChanges({DateTime? since});
 }
 
+/// 通话记录独立同步通道（事件型：并集去重，不覆盖事实）。
+abstract class PcHubCallLogGateway {
+  Future<PcHubCallLogPushResult> pushCallLogs(List<CallLog> calls);
+
+  Future<PcHubCallLogChanges> fetchCallLogChanges({DateTime? since});
+}
+
 /// 基于 dio 的 PC Hub 客户端：https 走系统证书校验，不额外放宽证书。
-class PcHubClient implements PcHubGateway, PcHubBatchGateway {
+class PcHubClient
+    implements PcHubGateway, PcHubBatchGateway, PcHubCallLogGateway {
   PcHubClient({
     required Uri baseUri,
     String? token,
@@ -412,6 +444,73 @@ class PcHubClient implements PcHubGateway, PcHubBatchGateway {
     } on DioException catch (error) {
       throw _mapDioError(error);
     }
+  }
+
+  @override
+  Future<PcHubCallLogPushResult> pushCallLogs(List<CallLog> calls) async {
+    try {
+      final Response<dynamic> response = await _dio.postUri<dynamic>(
+        _uri(SyncProtocol.callsPushPath),
+        data: <String, dynamic>{
+          'calls': calls
+              .map((CallLog call) => call.toJson())
+              .toList(growable: false),
+        },
+        options: Options(headers: _authHeaders()),
+      );
+      final Map<String, dynamic> body = _asMap(response.data);
+      final SyncAck ack = SyncAck.fromJson(body);
+      final Map<String, dynamic> stats = body['stats'] is Map
+          ? Map<String, dynamic>.from(body['stats'] as Map)
+          : const <String, dynamic>{};
+      return PcHubCallLogPushResult(
+        savedCount: (stats['inserted'] as num?)?.toInt() ?? 0,
+        ackedIds:
+            (ack.acked[SyncProtocol.entityCallLog] ?? const <String>[]).toSet(),
+        serverTime: DateTime.tryParse('${body['serverTime'] ?? ''}'),
+      );
+    } on DioException catch (error) {
+      throw _mapDioError(error);
+    }
+  }
+
+  @override
+  Future<PcHubCallLogChanges> fetchCallLogChanges({DateTime? since}) async {
+    try {
+      final Response<dynamic> response = await _dio.getUri<dynamic>(
+        _uri(
+          SyncProtocol.callsChangesPath,
+          since == null
+              ? null
+              : <String, String>{'since': since.toUtc().toIso8601String()},
+        ),
+        options: Options(headers: _authHeaders()),
+      );
+      final Map<String, dynamic> body = _asMap(response.data);
+      return PcHubCallLogChanges(
+        calls: _callsOf(body['calls']),
+        serverTime: DateTime.tryParse('${body['serverTime'] ?? ''}'),
+      );
+    } on DioException catch (error) {
+      throw _mapDioError(error);
+    }
+  }
+
+  static List<CallLog> _callsOf(dynamic raw) {
+    if (raw is! List) return <CallLog>[];
+    final List<CallLog> result = <CallLog>[];
+    for (final dynamic item in raw) {
+      if (item is! Map) continue;
+      result.add(
+        CallLog.fromJson(
+          item.map(
+            (dynamic key, dynamic value) =>
+                MapEntry<String, dynamic>(key.toString(), value),
+          ),
+        ),
+      );
+    }
+    return result;
   }
 
   static List<CallBatch> _batchesOf(dynamic raw) {

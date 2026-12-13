@@ -20,6 +20,10 @@ class SyncProtocol {
   /// 拨号批次独立同步通道（与客户同步互不混用）。
   static const String batchesPushPath = '/api/sync/batches/push';
   static const String batchesChangesPath = '/api/sync/batches/changes';
+
+  /// 通话记录独立同步通道（事件型：并集去重、不覆盖事实）。
+  static const String callsPushPath = '/api/sync/calls/push';
+  static const String callsChangesPath = '/api/sync/calls/changes';
   static const String websocketPath = '/api/sync/ws';
 
   /// 手机在 API / WebSocket 请求中携带的设备身份头。

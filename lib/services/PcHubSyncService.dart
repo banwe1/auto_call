@@ -3,6 +3,7 @@ import 'package:auto_call_contract/auto_call_contract.dart';
 import '../viewmodels/Customer.dart';
 import 'BatchService.dart';
 import 'CallBatchSyncService.dart';
+import 'CallLogSyncService.dart';
 import 'CustomerSyncService.dart';
 import 'NumberMeta.dart';
 import 'PcHubClient.dart';
@@ -17,6 +18,8 @@ class PcHubSyncOutcome {
     required this.localNewer,
     this.batchesPushed = 0,
     this.batchesPulled = 0,
+    this.callsPushed = 0,
+    this.callsPulled = 0,
   });
 
   /// 写回手机端的条数（远端更新 + 推送后回填）。
@@ -32,8 +35,17 @@ class PcHubSyncOutcome {
   final int batchesPushed;
   final int batchesPulled;
 
+  /// 通话记录推送 / 拉取条数（独立通道）。
+  final int callsPushed;
+  final int callsPulled;
+
   bool get unchanged =>
-      pulled == 0 && pushed == 0 && batchesPushed == 0 && batchesPulled == 0;
+      pulled == 0 &&
+      pushed == 0 &&
+      batchesPushed == 0 &&
+      batchesPulled == 0 &&
+      callsPushed == 0 &&
+      callsPulled == 0;
 }
 
 /// 手机端与 PC Hub 的同步编排：
@@ -47,6 +59,9 @@ class PcHubSyncService {
     this.batchGateway,
     this.loadBatches,
     this.mergeBatches,
+    this.callLogGateway,
+    this.loadCallLogs,
+    this.mergeCallLogs,
   });
 
   final PcHubGateway gateway;
@@ -60,6 +75,11 @@ class PcHubSyncService {
   final PcHubBatchGateway? batchGateway;
   final Future<List<DialBatch>> Function()? loadBatches;
   final Future<void> Function(List<DialBatch>)? mergeBatches;
+
+  /// 通话记录独立通道；通道与加载器都不为空时才执行通话同步。
+  final PcHubCallLogGateway? callLogGateway;
+  final Future<List<CallLog>> Function()? loadCallLogs;
+  final Future<void> Function(List<CallLog>)? mergeCallLogs;
 
   Future<PcHubSyncOutcome> sync({DateTime? since}) async {
     final List<Customer> local = await _loadWithSyncMeta();
@@ -86,6 +106,7 @@ class PcHubSyncService {
     }
 
     final _BatchSyncStats batchStats = await _syncBatches(since);
+    final _CallSyncStats callStats = await _syncCalls(since);
 
     return PcHubSyncOutcome(
       pulled: pulled,
@@ -94,6 +115,8 @@ class PcHubSyncService {
       localNewer: merged.localNewer,
       batchesPushed: batchStats.pushed,
       batchesPulled: batchStats.pulled,
+      callsPushed: callStats.pushed,
+      callsPulled: callStats.pulled,
     );
   }
 
@@ -136,6 +159,39 @@ class PcHubSyncService {
       await mergeBatches?.call(incoming);
     }
     return _BatchSyncStats(pushed: pushed, pulled: pulled);
+  }
+
+  /// 通话记录独立通道（事件型）：推送本地增量 → 拉取远端增量并合并。
+  ///
+  /// 事件不可覆盖，合并只做并集与去重；拉取后把完整视图写回缓存，避免
+  /// "拉下来就丢"。任何一步失败都会抛出，由上层按"本次同步失败"处理。
+  Future<_CallSyncStats> _syncCalls(DateTime? since) async {
+    final PcHubCallLogGateway? gateway = callLogGateway;
+    final Future<List<CallLog>> Function()? loader = loadCallLogs;
+    if (gateway == null || loader == null) {
+      return const _CallSyncStats(pushed: 0, pulled: 0);
+    }
+
+    final List<CallLog> local = await loader();
+    int pushed = 0;
+    final List<CallLog> outgoing =
+        CallLogSyncService.dirty(local, since: since);
+    if (outgoing.isNotEmpty) {
+      await gateway.pushCallLogs(outgoing);
+      pushed = outgoing.length;
+    }
+
+    int pulled = 0;
+    final PcHubCallLogChanges changes = await gateway.fetchCallLogChanges(
+      since: since,
+    );
+    if (changes.calls.isNotEmpty) {
+      pulled = changes.calls.length;
+      final List<CallLog> mergedLogs =
+          CallLogSyncService.mergeEvents(local, changes.calls);
+      await mergeCallLogs?.call(mergedLogs);
+    }
+    return _CallSyncStats(pushed: pushed, pulled: pulled);
   }
 
   /// 推送一组记录并按 ACK 出队，同时把 PC 较新记录写回本地。
@@ -185,6 +241,13 @@ class PcHubSyncService {
 
 class _BatchSyncStats {
   const _BatchSyncStats({required this.pushed, required this.pulled});
+
+  final int pushed;
+  final int pulled;
+}
+
+class _CallSyncStats {
+  const _CallSyncStats({required this.pushed, required this.pulled});
 
   final int pushed;
   final int pulled;

@@ -1,5 +1,6 @@
 import 'dart:async';
 
+import 'package:auto_call_contract/auto_call_contract.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../stores/StorageService.dart';
@@ -7,8 +8,12 @@ import '../viewmodels/BatchProvider.dart';
 import '../viewmodels/Customer.dart';
 import '../viewmodels/CustomerProvider.dart';
 import 'BatchService.dart';
+import 'CallLogCacheStore.dart';
+import 'CallLogSyncService.dart';
 import 'CustomerSyncService.dart';
 import 'DeviceTelemetry.dart';
+import 'DialChannel.dart';
+import 'DialHistoryStore.dart';
 import 'NumberMeta.dart';
 import 'PcHubAutoSync.dart';
 import 'PcHubClient.dart';
@@ -27,11 +32,34 @@ final pcHubSettingsStoreProvider = Provider<PcHubSettingsStore>(
 /// 待推送队列单例。
 final pcHubOutboxProvider = Provider<PcHubOutbox>((ref) => PcHubOutbox());
 
+/// 通话记录缓存单例：保存从 PC 拉回 / 合并后的完整视图。
+final callLogCacheStoreProvider = Provider<CallLogCacheStore>(
+  (ref) => CallLogCacheStore(),
+);
+
+/// 汇总本地通话记录：原生拨号历史（事实源）∪ 应用层缓存（PC 拉回/补录）。
+///
+/// 原生只读、且只保留最近若干条，因此把缓存一并并入，保证两端数据都不丢。
+Future<List<CallLog>> _loadLocalCallLogs(CallLogCacheStore cache) async {
+  final List<CallLog> native = <CallLog>[];
+  try {
+    final Map<String, dynamic> raw = await DialChannel.getDialHistory();
+    for (final DialRecord record in DialHistoryData.fromMap(raw).records) {
+      native.add(CallLogSyncService.toRecord(record));
+    }
+  } catch (_) {
+    // 非 Android 平台或原生不可用：只用缓存。
+  }
+  final List<CallLog> cached = await cache.loadAll();
+  return CallLogSyncService.mergeEvents(native, cached);
+}
+
 /// 手动「上传 / 拉取」编排：只触发单次 Push 或 Pull，与自动同步解耦。
 final pcHubManualSyncProvider = Provider<PcHubManualSync>((ref) {
   final StorageService storage = ref.watch(storageServiceProvider);
   final PcHubSettingsStore store = ref.watch(pcHubSettingsStoreProvider);
   final BatchService batchService = ref.watch(batchServiceProvider);
+  final CallLogCacheStore callLogCache = ref.watch(callLogCacheStoreProvider);
   return PcHubManualSync(
     clientBuilder: () async {
       final PcHubSettings settings = await store.load();
@@ -52,6 +80,8 @@ final pcHubManualSyncProvider = Provider<PcHubManualSync>((ref) {
     loadBatches: batchService.loadAll,
     mergeBatches: (List<DialBatch> batches) =>
         batchService.mergeRemote(batches),
+    loadCallLogs: () => _loadLocalCallLogs(callLogCache),
+    mergeCallLogs: (List<CallLog> calls) => callLogCache.saveAll(calls),
     onChanged: () async {
       await store.saveLastSyncAt(DateTime.now());
       await ref.read(customerListProvider.notifier).loadCustomers();
@@ -92,6 +122,8 @@ final pcHubAutoSyncProvider = Provider<PcHubAutoSync>((ref) {
     runSync: (PcHubClient client) async {
       final PcHubSettings settings = await store.load();
       final BatchService batchService = ref.read(batchServiceProvider);
+      final CallLogCacheStore callLogCache =
+          ref.read(callLogCacheStoreProvider);
       final PcHubSyncService service = PcHubSyncService(
         gateway: client,
         loadAll: storage.getAllCustomers,
@@ -101,6 +133,9 @@ final pcHubAutoSyncProvider = Provider<PcHubAutoSync>((ref) {
         loadBatches: batchService.loadAll,
         mergeBatches: (List<DialBatch> batches) =>
             batchService.mergeRemote(batches),
+        callLogGateway: client,
+        loadCallLogs: () => _loadLocalCallLogs(callLogCache),
+        mergeCallLogs: (List<CallLog> calls) => callLogCache.saveAll(calls),
       );
       final PcHubSyncOutcome outcome = await service.sync(
         since: settings.lastSyncAt,

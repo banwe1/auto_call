@@ -118,4 +118,45 @@ void main() {
     expect(server.batchCount, 2);
     expect(server.batches.single.recordId, 'b1');
   });
+
+  test('文件存储通话记录落盘并读回（含作废标记）', () async {
+    final Directory dir = await Directory.systemTemp.createTemp(
+      'pc_hub_call_store_',
+    );
+    addTearDown(() => dir.delete(recursive: true));
+    final FilePcHubStorage storage = FilePcHubStorage(
+      File('${dir.path}/s.json'),
+    );
+
+    final DateTime base = DateTime.utc(2026, 10, 1, 9, 30);
+    await storage.saveCallLogs(<CallLog>[
+      CallLog(
+        recordId: 'c1',
+        number: '13800000000',
+        dialedAt: base,
+        connected: true,
+        durationSec: 42,
+      ),
+      CallLog(
+        recordId: 'c2',
+        number: '13900000000',
+        dialedAt: base.add(const Duration(minutes: 5)),
+        voidedAt: base.add(const Duration(days: 1)),
+      ),
+    ]);
+
+    final Map<String, CallLog> byId = <String, CallLog>{
+      for (final CallLog c in await storage.loadCallLogs()) c.recordId: c,
+    };
+    expect(byId['c1']!.durationSec, 42);
+    expect(byId['c1']!.voided, isFalse);
+    expect(byId['c2']!.voided, isTrue);
+
+    final PcHubServer server = PcHubServer(port: 0, storage: storage);
+    await server.start();
+    addTearDown(server.stop);
+    expect(server.callLogCount, 2);
+    // 只读快照按拨号时间倒序，最新在前。
+    expect(server.callLogs.first.recordId, 'c2');
+  });
 }

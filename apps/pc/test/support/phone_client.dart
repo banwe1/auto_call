@@ -116,6 +116,26 @@ class PhoneClient {
         : <String, String>{'since': since.toIso8601String()},
   );
 
+  /// `POST /api/sync/calls/push`，响应含 `acked` / `stats`。
+  Future<(int, Map<String, dynamic>)> pushCalls(List<CallLog> calls) => _send(
+    'POST',
+    SyncProtocol.callsPushPath,
+    body: <String, dynamic>{
+      'calls': calls
+          .map((CallLog call) => call.toJson())
+          .toList(growable: false),
+    },
+  );
+
+  /// `GET /api/sync/calls/changes`；传入 [since] 时只取之后变更的通话记录。
+  Future<(int, Map<String, dynamic>)> pullCalls({DateTime? since}) => _send(
+    'GET',
+    SyncProtocol.callsChangesPath,
+    query: since == null
+        ? null
+        : <String, String>{'since': since.toIso8601String()},
+  );
+
   /// 用当前 [token] 建立 WebSocket；未配对时的连接会被服务端拒绝。
   Future<WebSocket> openSocket() => WebSocket.connect(
     '${baseUrl.replaceFirst('http://', 'ws://')}'
@@ -157,6 +177,22 @@ List<CallBatch> batchesOf(Map<String, dynamic> body, [String key = 'batches']) {
               MapEntry<String, dynamic>(field.toString(), value),
         );
         return CallBatch.fromJson(json);
+      })
+      .toList(growable: false);
+}
+
+/// 从响应体的列表字段解析通话记录，默认读 `calls`。
+List<CallLog> callsOf(Map<String, dynamic> body, [String key = 'calls']) {
+  final dynamic raw = body[key];
+  if (raw is! List) return <CallLog>[];
+  return raw
+      .whereType<Map<dynamic, dynamic>>()
+      .map((Map<dynamic, dynamic> item) {
+        final Map<String, dynamic> json = item.map(
+          (dynamic field, dynamic value) =>
+              MapEntry<String, dynamic>(field.toString(), value),
+        );
+        return CallLog.fromJson(json);
       })
       .toList(growable: false);
 }
