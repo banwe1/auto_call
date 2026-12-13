@@ -3,6 +3,7 @@ import 'dart:typed_data';
 
 import 'package:auto_call/services/PcHubClient.dart';
 import 'package:auto_call/services/CustomerSyncService.dart';
+import 'package:auto_call_contract/auto_call_contract.dart';
 import 'package:dio/dio.dart';
 import 'package:flutter_test/flutter_test.dart';
 
@@ -85,6 +86,39 @@ void main() {
       expect(uri.port, 47832);
     });
 
+    test('局域网裸地址自动补 http 与 47832', () {
+      final Uri uri = PcHubEndpoint.parse('192.168.2.54');
+      expect(uri.scheme, 'http');
+      expect(uri.host, '192.168.2.54');
+      expect(uri.port, 47832);
+      expect(
+        PcHubEndpoint.formatServerUrl('192.168.2.54'),
+        'http://192.168.2.54:47832',
+      );
+      expect(
+        PcHubEndpoint.formatServerUrl('192.168.2.54:50000'),
+        'http://192.168.2.54:50000',
+      );
+      expect(
+        PcHubEndpoint.formatServerUrl('http://192.168.2.54'),
+        'http://192.168.2.54:47832',
+      );
+    });
+
+    test('二维码配对串解析为可连接地址', () {
+      final String raw = const PairingPayload(
+        serverId: '4a3f0c3e-7f11-4a45-9f6c-1c3c7f7b1a11',
+        name: '办公室电脑',
+        host: '192.168.2.54',
+        port: 47832,
+        code: '012345',
+      ).encode();
+      final Uri uri = PcHubEndpoint.parse(raw);
+      expect(uri.scheme, 'http');
+      expect(uri.host, '192.168.2.54');
+      expect(uri.port, 47832);
+    });
+
     test('公网地址使用 http 会被拒绝', () {
       expect(
         () => PcHubEndpoint.parse('http://example.com'),
@@ -145,6 +179,22 @@ void main() {
       expect((request.data as Map<String, dynamic>)['pairingCode'], '12345678');
       expect(token, 't1');
       expect(client.token, 't1');
+    });
+
+    test('发现结果带 discoveryToken 时不发送配对码', () async {
+      final _FakeAdapter adapter = _FakeAdapter(
+        (RequestOptions options) async =>
+            _jsonBody(<String, dynamic>{'token': 't2'}),
+      );
+      final PcHubClient client = _client(adapter);
+
+      await client.pair('',
+          discoveryToken: 'hint-1'); // security-ignore 单元测试占位发现令牌，非真实凭据
+
+      final Map<String, dynamic> data =
+          adapter.requests.single.data as Map<String, dynamic>;
+      expect(data.containsKey('pairingCode'), isFalse);
+      expect(data['discoveryToken'], 'hint-1');
     });
 
     test('拉取增量：带上 since 与 Bearer 头，并解析记录', () async {

@@ -1,11 +1,49 @@
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
-import 'dart:math';
 
 import 'package:auto_call_contract/auto_call_contract.dart';
 
+import 'device/pc_device_registry.dart';
+import 'device/pc_device_registry_storage.dart';
+import 'device/pc_device_token_store.dart';
+import 'pc_hub_credentials.dart';
 import 'pc_hub_storage.dart';
+
+/// 已通过 Bearer token 解析出的设备身份。
+class PcHubAuthContext {
+  const PcHubAuthContext({required this.deviceId, required this.record});
+
+  final String deviceId;
+  final PcDeviceRecord record;
+}
+
+/// PC 弹出的首次连接授权请求。
+class PcHubAuthorizationRequest {
+  const PcHubAuthorizationRequest({
+    required this.requestId,
+    required this.deviceId,
+    required this.deviceName,
+    required this.ip,
+    required this.platform,
+    required this.systemVersion,
+    required this.batteryLevel,
+  });
+
+  final String requestId;
+  final String deviceId;
+  final String deviceName;
+  final String ip;
+  final String platform;
+  final String systemVersion;
+  final int? batteryLevel;
+}
+
+enum PcHubAuthorizationResult { approved, rejected, timeout }
+
+typedef PcHubAuthorizationHandler = Future<bool> Function(
+  PcHubAuthorizationRequest request,
+);
 
 /// 已连接的手机端会话（运行时状态，不落库）。
 class PcDeviceSession {
@@ -15,13 +53,22 @@ class PcDeviceSession {
     required this.deviceName,
     required this.platform,
     required this.appVersion,
-  });
+    this.deviceModel = '',
+    this.systemVersion = '',
+    this.batteryLevel,
+    this.lastIp = '',
+  }) : connectedAt = DateTime.now();
 
-  final WebSocket socket;
-  final String deviceId;
-  final String deviceName;
-  final String platform;
-  final String appVersion;
+  WebSocket socket;
+  String deviceId;
+  String deviceName;
+  String platform;
+  String appVersion;
+  String deviceModel;
+  String systemVersion;
+  int? batteryLevel;
+  String lastIp;
+  DateTime connectedAt;
 
   /// 最近一次回传的拨号进度。
   DialStatus? status;
@@ -29,42 +76,72 @@ class PcDeviceSession {
   /// 最近一次回传的批次列表。
   List<BatchSummary> batches = const <BatchSummary>[];
   DateTime? lastSeenAt;
+  int? latencyMs;
+  DateTime? latencySentAt;
 }
 
 /// PC Hub 的最小可运行服务端。
 class PcHubServer {
   PcHubServer({
     int? port,
-    String? token,
     String? pairingCode,
     PcHubStorage? storage,
+    PcHubDeviceRegistry? deviceRegistry,
+    PcHubDeviceTokenStore? tokenStore,
+    this.autoApprovePairing = false,
+    this.authorizationTimeout = const Duration(seconds: 30),
+    this.latencyInterval = const Duration(seconds: 60),
   }) : _port = port ?? SyncProtocol.defaultPort,
-       _token = token ?? _randomHex(16),
-       _pairingCode = pairingCode ?? _randomHex(4),
-       _storage = storage ?? InMemoryPcHubStorage();
+       _pairingCode = pairingCode ?? PcHubCredentials.generatePairingCode(),
+       _storage = storage ?? InMemoryPcHubStorage(),
+       deviceRegistry =
+           deviceRegistry ??
+           PcHubDeviceRegistry(
+             storage: InMemoryPcHubDeviceRegistryStorage(),
+             identityMirror: InMemoryPcHubIdentityMirror(),
+           ),
+       tokenStore = tokenStore ?? InMemoryPcHubDeviceTokenStore();
 
   final int _port;
-  final String _token;
   final String _pairingCode;
   final PcHubStorage _storage;
+  final PcHubDeviceRegistry deviceRegistry;
+  final PcHubDeviceTokenStore tokenStore;
+  final bool autoApprovePairing;
+  final Duration authorizationTimeout;
+
+  /// 在线设备延迟探测周期；0 表示不自动探测（测试可设 0）。
+  final Duration latencyInterval;
+  final String _discoveryToken = generateDeviceToken();
   final Map<String, CustomerContact> _store = <String, CustomerContact>{};
   final List<WebSocket> _sockets = <WebSocket>[];
   final Map<WebSocket, PcDeviceSession> _sessions =
       <WebSocket, PcDeviceSession>{};
+  final Map<WebSocket, PcHubAuthContext> _socketAuth =
+      <WebSocket, PcHubAuthContext>{};
+  final Map<WebSocket, String> _socketIps = <WebSocket, String>{};
+
+  int _authorizationSeq = 0;
 
   /// 设备上下线 / 进度变化时通知 UI 刷新。
   void Function()? onDevicesChanged;
+
+  /// 首次连接时请求 UI 授权；返回 true 表示同意并信任。
+  PcHubAuthorizationHandler? onAuthorizationRequest;
 
   Iterable<PcDeviceSession> get devices => _sessions.values;
   int get onlineDeviceCount => _sessions.length;
 
   HttpServer? _server;
   StreamSubscription<HttpRequest>? _subscription;
+  Timer? _latencyTimer;
   String? _persistenceError;
 
   int get port => _server?.port ?? _port;
-  String get token => _token;
   String get pairingCode => _pairingCode;
+  String get discoveryToken => _discoveryToken;
+  String get serverId => deviceRegistry.localIdentity.deviceId;
+  String get serverName => deviceRegistry.localIdentity.name;
   bool get running => _server != null;
   int get recordCount => _store.length;
 
@@ -103,6 +180,7 @@ class PcHubServer {
 
   Future<void> start() async {
     if (_server != null) return;
+    await deviceRegistry.load();
     await _loadPersisted();
     final HttpServer server = await HttpServer.bind(
       InternetAddress.anyIPv4,
@@ -110,6 +188,10 @@ class PcHubServer {
     );
     _server = server;
     _subscription = server.listen(_handleRequest);
+    _latencyTimer?.cancel();
+    if (latencyInterval > Duration.zero) {
+      _latencyTimer = Timer.periodic(latencyInterval, (_) => requestLatency());
+    }
   }
 
   Future<void> _loadPersisted() async {
@@ -134,11 +216,15 @@ class PcHubServer {
   }
 
   Future<void> stop() async {
+    _latencyTimer?.cancel();
+    _latencyTimer = null;
     for (final WebSocket socket in List<WebSocket>.of(_sockets)) {
       await socket.close(WebSocketStatus.goingAway, 'server stopping');
     }
     _sockets.clear();
     _sessions.clear();
+    _socketAuth.clear();
+    _socketIps.clear();
     await _subscription?.cancel();
     _subscription = null;
     await _server?.close(force: true);
@@ -161,6 +247,9 @@ class PcHubServer {
           'service': SyncProtocol.serviceType,
           'protocol': SyncProtocol.version,
           'port': port,
+          'serverId': serverId,
+          'serverName': serverName,
+          'lanIp': '',
           'records': recordCount,
           'pairingRequired': true,
         });
@@ -173,7 +262,8 @@ class PcHubServer {
       }
 
       if (path == SyncProtocol.websocketPath) {
-        if (!_authorized(request)) {
+        final PcHubAuthContext? auth = await _authorized(request);
+        if (auth == null) {
           await _json(
             request.response,
             HttpStatus.unauthorized,
@@ -183,24 +273,24 @@ class PcHubServer {
         }
         final WebSocket socket = await WebSocketTransformer.upgrade(request);
         _sockets.add(socket);
+        _socketAuth[socket] = auth;
+        _socketIps[socket] =
+            request.connectionInfo?.remoteAddress.address ?? '';
         socket.listen(
           (dynamic data) => _onSocketMessage(socket, data),
           onDone: () {
-            _sockets.remove(socket);
-            _sessions.remove(socket);
-            _notifyDevices();
+            _removeSocket(socket);
           },
           onError: (_) {
-            _sockets.remove(socket);
-            _sessions.remove(socket);
-            _notifyDevices();
+            _removeSocket(socket);
           },
           cancelOnError: true,
         );
         return;
       }
 
-      if (!_authorized(request)) {
+      final PcHubAuthContext? auth = await _authorized(request);
+      if (auth == null) {
         await _json(
           request.response,
           HttpStatus.unauthorized,
@@ -240,19 +330,121 @@ class PcHubServer {
 
   Future<void> _pair(HttpRequest request) async {
     final Map<String, dynamic> body = await _readJson(request);
+    final String deviceId = '${body['deviceId'] ?? ''}'.trim();
+    if (!isValidDeviceUuid(deviceId)) {
+      await _json(request.response, HttpStatus.badRequest, <String, dynamic>{
+        'error': 'device_id_required',
+      });
+      return;
+    }
+
+    final String ip = request.connectionInfo?.remoteAddress.address ?? '';
+    if (deviceRegistry.isBlacklisted(deviceId)) {
+      await _json(request.response, HttpStatus.forbidden, <String, dynamic>{
+        'error': 'device_blacklisted',
+      });
+      return;
+    }
+
     final String code = '${body['pairingCode'] ?? ''}'.trim();
-    if (!_constantTimeEquals(code, _pairingCode)) {
+    final String discoveryHint = '${body['discoveryToken'] ?? ''}'.trim();
+    final bool codeValid = _constantTimeEquals(code, _pairingCode);
+    final bool discoveryValid =
+        discoveryHint.isNotEmpty &&
+        _constantTimeEquals(discoveryHint, _discoveryToken);
+    if (!codeValid && !discoveryValid) {
       await _json(request.response, HttpStatus.unauthorized, <String, dynamic>{
         'error': 'invalid_pairing_code',
       });
       return;
     }
+
+    final String deviceName = sanitizeAlias(
+      '${body['deviceName'] ?? '手机'}',
+      fallback: '手机',
+    );
+    PcDeviceRecord? record = deviceRegistry.byDeviceId(deviceId);
+    if (record == null || !record.isTrusted) {
+      final PcHubAuthorizationResult result = await _askAuthorization(
+        deviceId: deviceId,
+        deviceName: deviceName,
+        ip: ip,
+        platform: '${body['platform'] ?? ''}',
+        systemVersion: '${body['systemVersion'] ?? ''}',
+        batteryLevel: body['batteryLevel'] is num
+            ? (body['batteryLevel'] as num).toInt()
+            : null,
+      );
+      if (result != PcHubAuthorizationResult.approved) {
+        final int status = result == PcHubAuthorizationResult.timeout
+            ? HttpStatus.requestTimeout
+            : HttpStatus.forbidden;
+        await _json(request.response, status, <String, dynamic>{
+          'error': result == PcHubAuthorizationResult.timeout
+              ? 'authorization_timeout'
+              : 'device_rejected',
+        });
+        return;
+      }
+      await deviceRegistry.approve(deviceId, alias: deviceName, ip: ip);
+      record = deviceRegistry.byDeviceId(deviceId);
+    } else {
+      await deviceRegistry.touchConnected(
+        record,
+        ip: ip,
+        reportedName: deviceName,
+      );
+    }
+
+    if (record == null || deviceRegistry.isBlacklisted(deviceId)) {
+      await _json(request.response, HttpStatus.forbidden, <String, dynamic>{
+        'error': 'device_blacklisted',
+      });
+      return;
+    }
+
+    final String token = await tokenStore.issueToken(deviceId);
     await _json(request.response, HttpStatus.ok, <String, dynamic>{
-      'token': _token,
+      'token': token,
+      'deviceId': deviceId,
       'service': SyncProtocol.serviceType,
       'protocol': SyncProtocol.version,
       'port': port,
+      'serverId': serverId,
+      'serverName': serverName,
+      'lanIp': '',
     });
+  }
+
+  Future<PcHubAuthorizationResult> _askAuthorization({
+    required String deviceId,
+    required String deviceName,
+    required String ip,
+    required String platform,
+    required String systemVersion,
+    required int? batteryLevel,
+  }) async {
+    if (autoApprovePairing) return PcHubAuthorizationResult.approved;
+    final PcHubAuthorizationHandler? handler = onAuthorizationRequest;
+    if (handler == null) return PcHubAuthorizationResult.rejected;
+    final PcHubAuthorizationRequest request = PcHubAuthorizationRequest(
+      requestId: 'auth-${++_authorizationSeq}',
+      deviceId: deviceId,
+      deviceName: deviceName,
+      ip: ip,
+      platform: platform,
+      systemVersion: systemVersion,
+      batteryLevel: batteryLevel,
+    );
+    try {
+      final bool approved = await handler(request)
+          .timeout(authorizationTimeout);
+      return approved
+          ? PcHubAuthorizationResult.approved
+          : PcHubAuthorizationResult.rejected;
+    } on TimeoutException {
+      return PcHubAuthorizationResult.timeout;
+    }
   }
 
   Future<void> _push(HttpRequest request) async {
@@ -359,7 +551,7 @@ class PcHubServer {
     await _persist();
   }
 
-  void _onSocketMessage(WebSocket socket, dynamic data) {
+  void _onSocketMessage(WebSocket socket, dynamic data) async {
     if (data is! String) return;
     Map<String, dynamic> body;
     try {
@@ -377,6 +569,13 @@ class PcHubServer {
     }
 
     final String type = '${body['type'] ?? ''}';
+    final PcHubAuthContext? auth = _socketAuth[socket];
+    if (auth == null ||
+        deviceRegistry.isBlacklisted(auth.deviceId) ||
+        !deviceRegistry.isTrusted(auth.deviceId)) {
+      await socket.close(4003, 'device_not_trusted');
+      return;
+    }
     if (type == 'ping') {
       socket.add(
         jsonEncode(<String, dynamic>{
@@ -400,21 +599,83 @@ class PcHubServer {
       return;
     }
     if (type == SyncProtocol.msgHello) {
+      final PcHubAuthContext? auth = _socketAuth[socket];
+      if (auth == null) {
+        await socket.close(4003, 'unauthorized');
+        return;
+      }
+      final String bodyDeviceId = '${body['deviceId'] ?? ''}'.trim();
+      if (bodyDeviceId.isEmpty || bodyDeviceId != auth.deviceId) {
+        await socket.close(4003, 'device_mismatch');
+        return;
+      }
+      final PcDeviceRecord? record = deviceRegistry.byDeviceId(auth.deviceId);
+      if (record == null ||
+          !record.isTrusted ||
+          record.isBlacklisted ||
+          deviceRegistry.isBlacklisted(auth.deviceId)) {
+        await socket.close(4003, 'device_not_trusted');
+        return;
+      }
+      final String deviceName = sanitizeAlias(
+        '${body['deviceName'] ?? record.displayAlias}',
+        fallback: record.displayAlias,
+      );
+      final String ip = _socketIps[socket] ?? '';
       _sessions[socket] = PcDeviceSession(
         socket: socket,
-        deviceId: '${body['deviceId'] ?? ''}',
-        deviceName: '${body['deviceName'] ?? ''}',
+        deviceId: auth.deviceId,
+        deviceName: deviceName,
         platform: '${body['platform'] ?? ''}',
         appVersion: '${body['appVersion'] ?? ''}',
+        deviceModel: '${body['deviceModel'] ?? ''}',
+        systemVersion: '${body['systemVersion'] ?? ''}',
+        batteryLevel: body['batteryLevel'] is num
+            ? (body['batteryLevel'] as num).toInt()
+            : null,
+        lastIp: ip,
+      );
+      unawaited(
+        deviceRegistry.touchConnected(record, ip: ip, reportedName: deviceName),
       );
       socket.add(
         jsonEncode(<String, dynamic>{
           'type': SyncProtocol.msgHelloAck,
-          'serverName': 'Auto Call PC Hub',
+          'serverId': serverId,
+          'serverName': serverName,
+          'protocol': SyncProtocol.version,
+          'port': port,
+          'trusted': true,
           'serverTime': DateTime.now().toUtc().toIso8601String(),
         }),
       );
       _notifyDevices();
+      return;
+    }
+    if (type == SyncProtocol.msgDeviceTelemetry) {
+      final PcDeviceSession? session = _sessions[socket];
+      if (session != null) {
+        session.deviceModel = '${body['deviceModel'] ?? session.deviceModel}';
+        session.systemVersion =
+            '${body['systemVersion'] ?? session.systemVersion}';
+        session.appVersion = '${body['appVersion'] ?? session.appVersion}';
+        session.batteryLevel = body['batteryLevel'] is num
+            ? (body['batteryLevel'] as num).toInt()
+            : session.batteryLevel;
+        session.lastSeenAt = DateTime.now();
+        _notifyDevices();
+      }
+      return;
+    }
+    if (type == SyncProtocol.msgLatencyPong) {
+      final PcDeviceSession? session = _sessions[socket];
+      final DateTime? sentAt = session?.latencySentAt;
+      if (session != null && sentAt != null) {
+        final int elapsed = DateTime.now().difference(sentAt).inMilliseconds;
+        session.latencyMs = elapsed < 0 ? 0 : elapsed;
+        session.lastSeenAt = DateTime.now();
+        _notifyDevices();
+      }
       return;
     }
     if (type == SyncProtocol.msgDialAck) {
@@ -447,6 +708,99 @@ class PcHubServer {
 
   void _notifyDevices() => onDevicesChanged?.call();
 
+  bool isDeviceOnline(String deviceId) =>
+      _sessions.values.any((PcDeviceSession item) => item.deviceId == deviceId);
+
+  /// 主动断开某台设备，但保留信任/历史。
+  Future<void> disconnectDevice(String deviceId) async {
+    await _closeDeviceSockets(deviceId, 'disconnected_by_host');
+  }
+
+  Future<void> renameDevice(String deviceId, String alias) async {
+    await deviceRegistry.rename(deviceId, alias);
+    _notifyDevices();
+  }
+
+  /// 拉黑：写标记、删令牌、断 socket；后续 pair/WS/API 全部拒绝。
+  Future<void> addToBlacklist(String deviceId) async {
+    await deviceRegistry.addToBlacklist(deviceId);
+    await tokenStore.removeToken(deviceId);
+    await _closeDeviceSockets(deviceId, 'device_blacklisted');
+    _notifyDevices();
+  }
+
+  Future<void> unblockDevice(String deviceId) async {
+    await deviceRegistry.unblock(deviceId);
+    _notifyDevices();
+  }
+
+  /// 在线设备不能删除；黑名单记录必须先解除拉黑（由 registry 保证）。
+  Future<bool> removeDeviceRecord(String deviceId) async {
+    if (isDeviceOnline(deviceId)) return false;
+    final bool removed = await deviceRegistry.removeRecord(deviceId);
+    if (removed) await tokenStore.removeToken(deviceId);
+    _notifyDevices();
+    return removed;
+  }
+
+  /// 在线时刷新会话（重发 hello_ack）；离线返回 false，由 UI 展示重新邀请。
+  Future<bool> refreshDeviceSession(String deviceId) async {
+    bool found = false;
+    for (final PcDeviceSession session in _sessions.values) {
+      if (session.deviceId != deviceId) continue;
+      found = true;
+      session.latencySentAt = DateTime.now();
+      session.socket.add(
+        jsonEncode(<String, dynamic>{
+          'type': SyncProtocol.msgLatencyPing,
+          'ts': DateTime.now().toUtc().toIso8601String(),
+        }),
+      );
+      session.socket.add(
+        jsonEncode(<String, dynamic>{
+          'type': SyncProtocol.msgHelloAck,
+          'serverId': serverId,
+          'serverName': serverName,
+          'protocol': SyncProtocol.version,
+          'port': port,
+          'trusted': true,
+          'serverTime': DateTime.now().toUtc().toIso8601String(),
+        }),
+      );
+    }
+    return found;
+  }
+
+  /// 对所有在线设备发起延迟探测。
+  void requestLatency() {
+    final String ts = DateTime.now().toUtc().toIso8601String();
+    for (final PcDeviceSession session in _sessions.values) {
+      session.latencySentAt = DateTime.now();
+      final WebSocket socket = session.socket;
+      if (socket.readyState != WebSocket.open) continue;
+      socket.add(
+        jsonEncode(<String, dynamic>{
+          'type': SyncProtocol.msgLatencyPing,
+          'ts': ts,
+        }),
+      );
+    }
+  }
+
+  Future<void> _closeDeviceSockets(String deviceId, String reason) async {
+    final List<WebSocket> targets = _sessions.entries
+        .where(
+          (MapEntry<WebSocket, PcDeviceSession> entry) =>
+              entry.value.deviceId == deviceId,
+        )
+        .map((MapEntry<WebSocket, PcDeviceSession> entry) => entry.key)
+        .toList();
+    for (final WebSocket socket in targets) {
+      _removeSocket(socket);
+      await socket.close(4001, reason);
+    }
+  }
+
   /// 下发拨号任务（广播给所有在线手机）。
   void sendDialTask(DialTask task) => _broadcast(<String, dynamic>{
     'type': SyncProtocol.msgDialTask,
@@ -468,20 +822,40 @@ class PcHubServer {
   void _broadcast(Map<String, dynamic> message) {
     final String payload = jsonEncode(message);
     for (final WebSocket socket in List<WebSocket>.of(_sockets)) {
-      if (socket.readyState == WebSocket.open) socket.add(payload);
+      if (socket.readyState != WebSocket.open) continue;
+      final PcHubAuthContext? auth = _socketAuth[socket];
+      if (auth != null && deviceRegistry.isBlacklisted(auth.deviceId)) {
+        continue;
+      }
+      socket.add(payload);
     }
   }
 
-  bool _authorized(HttpRequest request) {
-    final String? queryToken = request.uri.queryParameters['token'];
-    if (queryToken != null && _constantTimeEquals(queryToken, _token)) {
-      return true;
+  void _removeSocket(WebSocket socket) {
+    _sockets.remove(socket);
+    _sessions.remove(socket);
+    _socketAuth.remove(socket);
+    _socketIps.remove(socket);
+    _notifyDevices();
+  }
+
+  Future<PcHubAuthContext?> _authorized(HttpRequest request) async {
+    String? token = request.uri.queryParameters['token'];
+    if (token == null || token.isEmpty) {
+      final String header =
+          request.headers.value(HttpHeaders.authorizationHeader) ?? '';
+      const String prefix = 'bearer ';
+      if (!header.toLowerCase().startsWith(prefix)) return null;
+      token = header.substring(prefix.length).trim();
     }
-    final String header =
-        request.headers.value(HttpHeaders.authorizationHeader) ?? '';
-    const String prefix = 'bearer ';
-    if (!header.toLowerCase().startsWith(prefix)) return false;
-    return _constantTimeEquals(header.substring(prefix.length).trim(), _token);
+    if (token.isEmpty) return null;
+    final String? deviceId = await tokenStore.deviceIdForToken(token);
+    if (deviceId == null) return null;
+    final PcDeviceRecord? record = deviceRegistry.byDeviceId(deviceId);
+    if (record == null || !record.isTrusted || record.isBlacklisted) {
+      return null;
+    }
+    return PcHubAuthContext(deviceId: deviceId, record: record);
   }
 
   Future<Map<String, dynamic>> _readJson(HttpRequest request) async {
@@ -564,7 +938,7 @@ class PcHubServer {
     response.headers.set('Access-Control-Allow-Origin', '*');
     response.headers.set(
       'Access-Control-Allow-Headers',
-      'Content-Type, Authorization',
+      'Content-Type, Authorization, ${SyncProtocol.deviceIdHeader}',
     );
     response.headers.set('Access-Control-Allow-Methods', 'GET, POST, OPTIONS');
   }
@@ -587,15 +961,6 @@ class PcHubServer {
       diff |= a.codeUnitAt(i) ^ b.codeUnitAt(i);
     }
     return diff == 0;
-  }
-
-  static String _randomHex(int bytes) {
-    final Random random = Random.secure();
-    final StringBuffer buffer = StringBuffer();
-    for (int i = 0; i < bytes; i++) {
-      buffer.write(random.nextInt(256).toRadixString(16).padLeft(2, '0'));
-    }
-    return buffer.toString();
   }
 
   Future<void> _changes(HttpRequest request) async {

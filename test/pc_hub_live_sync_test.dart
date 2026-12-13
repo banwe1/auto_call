@@ -60,6 +60,58 @@ void main() {
     expect(https.path, '/api${SyncProtocol.websocketPath}');
   });
 
+  test('连接建立后上报设备遥测', () async {
+    final _FakeSocket socket = _FakeSocket();
+    final PcHubLiveSync sync = PcHubLiveSync(
+      endpoint: () async => Uri.parse('ws://127.0.0.1:1/ws'),
+      onRecords: (List<CustomerSyncRecord> records) async {},
+      connect: (Uri uri) async => socket,
+      heartbeat: const Duration(seconds: 30),
+      telemetryLoader: () async => <String, dynamic>{
+        'batteryLevel': 82,
+        'systemVersion': 'Android 14',
+      },
+    );
+    addTearDown(sync.dispose);
+
+    await sync.start();
+    await Future<void>.delayed(const Duration(milliseconds: 20));
+    final List<dynamic> types =
+        socket.sent.map((String raw) => jsonDecode(raw)['type']).toList();
+    expect(types, contains(SyncProtocol.msgDeviceTelemetry));
+    final Map<String, dynamic> telemetry = socket.sent
+        .map((String raw) => jsonDecode(raw) as Map<String, dynamic>)
+        .firstWhere((Map<String, dynamic> body) =>
+            body['type'] == SyncProtocol.msgDeviceTelemetry);
+    expect(telemetry['batteryLevel'], 82);
+    expect(telemetry['systemVersion'], 'Android 14');
+  });
+
+  test('收到 latency_ping 时回传 latency_pong', () async {
+    final _FakeSocket socket = _FakeSocket();
+    final PcHubLiveSync sync = PcHubLiveSync(
+      endpoint: () async => Uri.parse('ws://127.0.0.1:1/ws'),
+      onRecords: (List<CustomerSyncRecord> records) async {},
+      connect: (Uri uri) async => socket,
+      heartbeat: const Duration(seconds: 30),
+    );
+    addTearDown(sync.dispose);
+
+    await sync.start();
+    socket.controller.add(
+      jsonEncode(<String, dynamic>{
+        'type': SyncProtocol.msgLatencyPing,
+        'ts': '2026-12-13T00:00:00Z',
+      }),
+    );
+    await Future<void>.delayed(const Duration(milliseconds: 20));
+    final Map<String, dynamic> pong = socket.sent
+        .map((String raw) => jsonDecode(raw) as Map<String, dynamic>)
+        .firstWhere((Map<String, dynamic> body) =>
+            body['type'] == SyncProtocol.msgLatencyPong);
+    expect(pong['ts'], '2026-12-13T00:00:00Z');
+  });
+
   test('连接后进入 online 并发送 ping', () async {
     final _FakeSocket socket = _FakeSocket();
     final PcHubLiveSync sync = PcHubLiveSync(

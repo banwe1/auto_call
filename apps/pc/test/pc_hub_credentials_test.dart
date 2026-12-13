@@ -25,10 +25,7 @@ class _MemoryStore implements PcHubCredentialStore {
 }
 
 void main() {
-  const PcHubCredentials fixed = PcHubCredentials(
-    token: 'token-fixed', // security-ignore 单元测试占位凭据，非真实通行证
-    pairingCode: 'code-fixed',
-  );
+  const PcHubCredentials fixed = PcHubCredentials(pairingCode: '123456');
 
   test('首次启动生成凭据并写入存储', () async {
     final _MemoryStore store = _MemoryStore();
@@ -37,9 +34,8 @@ void main() {
       generator: () => fixed,
     );
 
-    expect(result.token, 'token-fixed');
-    expect(result.pairingCode, 'code-fixed');
-    expect(store.value?.token, 'token-fixed');
+    expect(result.pairingCode, '123456');
+    expect(store.value?.pairingCode, '123456');
     expect(store.saves, 1);
   });
 
@@ -54,7 +50,7 @@ void main() {
       },
     );
 
-    expect(result.token, 'token-fixed');
+    expect(result.pairingCode, '123456');
     expect(generated, 0);
     expect(store.saves, 0);
   });
@@ -66,8 +62,8 @@ void main() {
       generator: () => fixed,
     );
 
-    expect(result.token, 'token-fixed');
-    expect(store.value?.token, 'token-fixed');
+    expect(result.pairingCode, '123456');
+    expect(store.value?.pairingCode, '123456');
     expect(store.saves, 1);
   });
 
@@ -78,30 +74,20 @@ void main() {
       generator: () => fixed,
     );
 
-    expect(result.token, 'token-fixed');
+    expect(result.pairingCode, '123456');
     expect(store.value, isNull);
   });
 
-  test('默认生成：token 32 位 hex、配对码 8 位 hex 且互不相同', () {
-    final PcHubCredentials first = PcHubCredentials.generate();
-    final PcHubCredentials second = PcHubCredentials.generate();
-
-    expect(first.token, matches(RegExp(r'^[0-9a-f]{32}$')));
-    expect(first.pairingCode, matches(RegExp(r'^[0-9a-f]{8}$')));
-    expect(
-      first.token == second.token && first.pairingCode == second.pairingCode,
-      isFalse,
-    );
+  test('默认生成 6 位数字配对码且保留前导 0', () {
+    for (int i = 0; i < 100; i++) {
+      expect(PcHubCredentials.generate().pairingCode, matches(RegExp(r'^\d{6}$')));
+    }
   });
 
-  test('服务端使用注入的凭据而不是随机值', () {
-    final PcHubServer server = PcHubServer(
-      port: 0,
-      token: 'token-fixed', // security-ignore 单元测试占位凭据，非真实通行证
-      pairingCode: 'code-fixed',
-    );
+  test('服务端使用注入的配对码而不是随机值', () {
+    final PcHubServer server = PcHubServer(port: 0, pairingCode: '654321');
 
-    expect(server.token, 'token-fixed');
-    expect(server.pairingCode, 'code-fixed');
+    expect(server.pairingCode, '654321');
   });
 }
+

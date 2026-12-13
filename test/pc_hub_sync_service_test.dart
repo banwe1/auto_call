@@ -46,7 +46,8 @@ class _FakeGateway implements PcHubGateway {
   Future<Map<String, dynamic>> health() async => <String, dynamic>{};
 
   @override
-  Future<String> pair(String pairingCode) async => 'token';
+  Future<String> pair(String pairingCode, {String? discoveryToken}) async =>
+      'token';
 
   @override
   Future<PcHubChanges> fetchChanges({DateTime? since}) async {

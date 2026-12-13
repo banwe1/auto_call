@@ -88,5 +88,8 @@
 	</array>
 	<key>NSLocalNetworkUsageDescription</key>
 	<string>用于在局域网内发现并连接电脑上的 Auto Call 同步服务。</string>
+	<key>NSCameraUsageDescription</key>
+	<string>用于扫描电脑端显示的配对二维码，快速填入地址与配对码。</string>
+
 </dict>
 </plist>

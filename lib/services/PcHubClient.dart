@@ -38,13 +38,36 @@ class PcHubEndpoint {
     if (input.isEmpty) {
       throw const PcHubEndpointException('请填写服务器地址，例如 pchub.example.com');
     }
+    // 二维码 / 剪贴板里的配对串只用于填表；解析后仍按普通地址连接。
+    final PairingPayload? pairing = PairingPayload.tryParse(input);
+    if (pairing != null) {
+      return normalize(
+        Uri(scheme: 'http', host: pairing.host, port: pairing.port),
+      );
+    }
     final bool hasScheme = input.contains('://');
-    final Uri? parsed = Uri.tryParse(hasScheme ? input : 'https://$input');
+    Uri? parsed;
+    if (hasScheme) {
+      parsed = Uri.tryParse(input);
+    } else {
+      // 局域网主机默认 http + 47832；公网域名默认 https + 443。
+      const String localScheme = 'http';
+      final Uri? probe = Uri.tryParse('$localScheme://$input');
+      final bool local =
+          probe != null && probe.host.isNotEmpty && isPrivateHost(probe.host);
+      parsed = Uri.tryParse('${local ? localScheme : 'https'}://$input');
+    }
     if (parsed == null || parsed.host.isEmpty) {
       throw const PcHubEndpointException('服务器地址格式不正确');
     }
     return normalize(parsed);
   }
+
+  /// 把用户输入整理成可连接的完整地址（设置页 helper / 测试使用）。
+  static String formatServerUrl(String raw) => parse(raw).toString();
+
+  /// 界面上展示的纯地址：不含协议与默认端口。
+  static String displayAddress(Uri uri) => uri.host;
 
   static Uri normalize(Uri uri) {
     final String scheme = uri.scheme.toLowerCase();
@@ -55,12 +78,12 @@ class PcHubEndpoint {
       throw const PcHubEndpointException('公网地址必须使用 https');
     }
     final String path = uri.path == '/' ? '' : _trimSlash(uri.path);
-    return Uri(
-      scheme: scheme,
-      host: uri.host,
-      port: uri.hasPort ? uri.port : null,
-      path: path,
-    );
+    final int? port = uri.hasPort
+        ? uri.port
+        : (scheme == 'http' && isPrivateHost(uri.host)
+            ? SyncProtocol.defaultPort
+            : null);
+    return Uri(scheme: scheme, host: uri.host, port: port, path: path);
   }
 
   static String _trimSlash(String path) =>
@@ -135,7 +158,10 @@ abstract class PcHubGateway {
   Future<Map<String, dynamic>> health();
 
   /// 用配对码换取通行证 token。
-  Future<String> pair(String pairingCode);
+  ///
+  /// 局域网发现结果带 [discoveryToken] 时可不填 6 位配对码，
+  /// 但仍需电脑端人工同意首次连接。
+  Future<String> pair(String pairingCode, {String? discoveryToken});
 
   Future<PcHubChanges> fetchChanges({DateTime? since});
 
@@ -144,9 +170,20 @@ abstract class PcHubGateway {
 
 /// 基于 dio 的 PC Hub 客户端：https 走系统证书校验，不额外放宽证书。
 class PcHubClient implements PcHubGateway {
-  PcHubClient({required Uri baseUri, String? token, Dio? dio})
-      : _baseUri = PcHubEndpoint.normalize(baseUri),
+  PcHubClient({
+    required Uri baseUri,
+    String? token,
+    String? deviceId,
+    this.deviceName = '我的手机',
+    this.platform = '',
+    this.appVersion = '',
+    this.deviceModel = '',
+    this.systemVersion = '',
+    this.batteryLevel,
+    Dio? dio,
+  })  : _baseUri = PcHubEndpoint.normalize(baseUri),
         _token = token,
+        _deviceId = deviceId ?? generateDeviceUuidV4(),
         _dio = dio ??
             Dio(
               BaseOptions(
@@ -159,12 +196,25 @@ class PcHubClient implements PcHubGateway {
 
   final Uri _baseUri;
   final Dio _dio;
+  final String _deviceId;
   String? _token;
+
+  String? serverDeviceId;
+  String? serverName;
+
+  final String deviceName;
+  final String platform;
+  final String appVersion;
+  final String deviceModel;
+  final String systemVersion;
+  final int? batteryLevel;
 
   @override
   Uri get baseUri => _baseUri;
 
   String? get token => _token;
+
+  String get deviceId => _deviceId;
 
   Uri _uri(String path, [Map<String, String>? query]) {
     return _baseUri.replace(
@@ -176,6 +226,7 @@ class PcHubClient implements PcHubGateway {
   Map<String, String> _authHeaders() => <String, String>{
         if (_token != null && _token!.isNotEmpty)
           'Authorization': 'Bearer $_token',
+        SyncProtocol.deviceIdHeader: _deviceId,
       };
 
   @override
@@ -192,11 +243,23 @@ class PcHubClient implements PcHubGateway {
   }
 
   @override
-  Future<String> pair(String pairingCode) async {
+  Future<String> pair(String pairingCode, {String? discoveryToken}) async {
     try {
+      final String code = pairingCode.trim();
+      final String hint = (discoveryToken ?? '').trim();
       final Response<dynamic> response = await _dio.postUri<dynamic>(
         _uri(SyncProtocol.pairPath),
-        data: <String, dynamic>{'pairingCode': pairingCode},
+        data: <String, dynamic>{
+          if (code.isNotEmpty) 'pairingCode': code,
+          if (hint.isNotEmpty) 'discoveryToken': hint,
+          'deviceId': _deviceId,
+          'deviceName': deviceName,
+          'platform': platform,
+          'appVersion': appVersion,
+          'deviceModel': deviceModel,
+          'systemVersion': systemVersion,
+          if (batteryLevel != null) 'batteryLevel': batteryLevel,
+        },
       );
       final Map<String, dynamic> body = _asMap(response.data);
       final String issued = '${body['token'] ?? ''}'.trim();
@@ -204,6 +267,8 @@ class PcHubClient implements PcHubGateway {
         throw const PcHubException('配对失败：服务器未返回通行证');
       }
       _token = issued;
+      serverDeviceId = '${body['serverId'] ?? ''}'.trim();
+      serverName = '${body['serverName'] ?? ''}'.trim();
       return issued;
     } on DioException catch (error) {
       throw _mapDioError(error);
@@ -284,6 +349,20 @@ class PcHubClient implements PcHubGateway {
 
   static PcHubException _mapDioError(DioException error) {
     final int? status = error.response?.statusCode;
+    final dynamic raw = error.response?.data;
+    final String code = raw is Map ? '${raw['error'] ?? ''}' : '';
+    if (code == 'device_blacklisted') {
+      return PcHubException('该电脑已在黑名单中被拒绝', statusCode: status);
+    }
+    if (code == 'device_rejected') {
+      return PcHubException('电脑端拒绝了本次连接', statusCode: status);
+    }
+    if (code == 'authorization_timeout') {
+      return PcHubException('等待电脑端授权超时，请重试', statusCode: status);
+    }
+    if (code == 'device_id_required') {
+      return PcHubException('设备身份缺失，请重启应用后重试', statusCode: status);
+    }
     switch (error.type) {
       case DioExceptionType.connectionTimeout:
       case DioExceptionType.sendTimeout:

@@ -4,8 +4,12 @@
 class SyncProtocol {
   SyncProtocol._();
 
-  static const int version = 1;
+  static const int version = 2;
   static const int defaultPort = 47832;
+  static const int discoveryPort = 47833;
+
+  /// UDP 广播发现探针（mDNS 被防火墙/路由器挡住时的兜底）。
+  static const String discoveryProbe = 'AUTOCALL_DISCOVER_V1';
 
   static const String serviceType = '_autocall._tcp';
   static const String healthPath = '/api/health';
@@ -13,6 +17,9 @@ class SyncProtocol {
   static const String changesPath = '/api/sync/changes';
   static const String pushPath = '/api/sync/push';
   static const String websocketPath = '/api/sync/ws';
+
+  /// 手机在 API / WebSocket 请求中携带的设备身份头。
+  static const String deviceIdHeader = 'X-Device-Id';
 
   // WebSocket 消息类型（PC ↔ 手机 联动）。下行 PC→手机，上行 手机→PC。
   /// 上行：手机登记设备信息。
@@ -38,4 +45,13 @@ class SyncProtocol {
 
   /// 上行：手机批次列表回传。
   static const String msgBatchList = 'batch_list';
+
+  /// 下行：PC 测量连接延迟。
+  static const String msgLatencyPing = 'latency_ping';
+
+  /// 上行：手机回传延迟。
+  static const String msgLatencyPong = 'latency_pong';
+
+  /// 上行：手机定期回传电量/系统版本等遥测。
+  static const String msgDeviceTelemetry = 'device_telemetry';
 }

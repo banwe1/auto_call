@@ -127,6 +127,33 @@ void main() {
       expect(second.single.name, 'PC (2)');
       expect(second.single.protocolVersion, '2');
     });
+
+    test('同一 serverId 的 mDNS/UDP 结果合并为一条', () {
+      final List<PcHubDiscoveredServer> first = PcHubDiscovery.merge(
+        const <PcHubDiscoveredServer>[],
+        const PcHubDiscoveredServer(
+          name: '办公室电脑',
+          host: 'pchub.local',
+          port: 47832,
+          protocolVersion: '2',
+          serverId: 'pc-1',
+        ),
+      );
+      final List<PcHubDiscoveredServer> second = PcHubDiscovery.merge(
+        first,
+        const PcHubDiscoveredServer(
+          name: '办公室电脑',
+          host: '192.168.2.54',
+          port: 47832,
+          protocolVersion: '2',
+          serverId: 'pc-1',
+          pairHint: 'hint',
+        ),
+      );
+      expect(second.length, 1);
+      expect(second.single.host, '192.168.2.54');
+      expect(second.single.pairHint, 'hint');
+    });
   });
 
   group('PcHubDiscovery.remove', () {
@@ -149,6 +176,23 @@ void main() {
           PcHubDiscoveredServer(name: 'X', host: '10.0.0.9', port: 9);
       const List<PcHubDiscoveredServer> list = <PcHubDiscoveredServer>[a];
       expect(identical(PcHubDiscovery.remove(list, other), list), isTrue);
+    });
+
+    test('同一 serverId 换地址后按 id 移除', () {
+      const PcHubDiscoveredServer a = PcHubDiscoveredServer(
+        name: 'A',
+        host: 'pchub.local',
+        port: 47832,
+        serverId: 'pc-1',
+      );
+      const PcHubDiscoveredServer sameIdOtherHost = PcHubDiscoveredServer(
+        name: 'A',
+        host: '10.0.0.9',
+        port: 47832,
+        serverId: 'pc-1',
+      );
+      const List<PcHubDiscoveredServer> list = <PcHubDiscoveredServer>[a];
+      expect(PcHubDiscovery.remove(list, sameIdOtherHost), isEmpty);
     });
   });
 

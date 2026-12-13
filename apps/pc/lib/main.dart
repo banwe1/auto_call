@@ -5,7 +5,12 @@ import 'dart:typed_data';
 import 'package:auto_call_contract/auto_call_contract.dart';
 import 'package:auto_call_pc/pc_hub/contact_dedupe.dart';
 import 'package:auto_call_pc/pc_hub/contact_grid_adapter.dart';
-import 'package:auto_call_pc/pc_hub/device/device_panel.dart';
+import 'package:auto_call_pc/pc_hub/device/device_authorization_dialog.dart';
+import 'package:auto_call_pc/pc_hub/device/pc_device_registry.dart';
+import 'package:auto_call_pc/pc_hub/device/pc_device_registry_storage.dart';
+import 'package:auto_call_pc/pc_hub/device/pc_device_token_store.dart';
+import 'package:auto_call_pc/pc_hub/device/device_management_dialog.dart';
+import 'package:auto_call_pc/pc_hub/device/pc_discovery_responder.dart';
 import 'package:auto_call_pc/pc_hub/pc_hub_credentials.dart';
 import 'package:auto_call_pc/pc_hub/pc_font_loader.dart';
 import 'package:auto_call_pc/pc_hub/pc_hub_mdns.dart';
@@ -175,6 +180,7 @@ class _PcHubHomePageState extends State<PcHubHomePage> {
   String _query = '';
   bool _filterRowVisible = false;
   PcHubMdnsBroadcaster? _mdns;
+  PcDiscoveryResponder? _discoveryResponder;
 
   final ContactTableController _tableController = ContactTableController();
   final Map<String, CustomerContact> _pendingEdits =
@@ -223,6 +229,10 @@ class _PcHubHomePageState extends State<PcHubHomePage> {
   Timer? _viewStateTimer;
   bool _viewStateDirty = false;
 
+  final List<_PendingAuthorization> _pendingAuthorizations =
+      <_PendingAuthorization>[];
+  bool _showingAuthorization = false;
+
   /// 快捷键说明（帮助对话框按两列渲染）。
   static const List<List<String>> _shortcutRows = <List<String>>[
     <String>['Ctrl + Z', '撤销最近一步：删除 / 恢复 / 查重合并'],
@@ -244,8 +254,14 @@ class _PcHubHomePageState extends State<PcHubHomePage> {
         widget.server ??
         PcHubServer(
           storage: FilePcHubStorage(store),
-          token: widget.credentials?.token,
           pairingCode: widget.credentials?.pairingCode,
+          deviceRegistry: PcHubDeviceRegistry(
+            storage: FilePcHubDeviceRegistryStorage(
+              File(_join(base, 'pc_hub_devices.json')),
+            ),
+            identityMirror: SecurePcHubIdentityMirror(),
+          ),
+          tokenStore: SecurePcHubDeviceTokenStore(),
         );
     _uiStorage = FilePcHubUiStateStorage.atPath(
       widget.uiStateFile ?? File(_join(base, 'pc_hub_ui_state.json')),
@@ -253,6 +269,7 @@ class _PcHubHomePageState extends State<PcHubHomePage> {
     _server.onDevicesChanged = () {
       if (mounted) setState(() {});
     };
+    _server.onAuthorizationRequest = _requestAuthorization;
     unawaited(_loadViewState());
     HardwareKeyboard.instance.addHandler(_handleGlobalKey);
     if (widget.autoStart) {
@@ -264,6 +281,10 @@ class _PcHubHomePageState extends State<PcHubHomePage> {
 
   @override
   void dispose() {
+    for (final _PendingAuthorization pending in _pendingAuthorizations) {
+      if (!pending.completer.isCompleted) pending.completer.complete(false);
+    }
+    _pendingAuthorizations.clear();
     _flushTimer?.cancel();
     _viewStateTimer?.cancel();
     _statusTimer?.cancel();
@@ -272,6 +293,8 @@ class _PcHubHomePageState extends State<PcHubHomePage> {
     if (_viewStateDirty) unawaited(_saveViewState());
     final PcHubMdnsBroadcaster? mdns = _mdns;
     if (mdns != null) unawaited(mdns.stop());
+    final PcDiscoveryResponder? responder = _discoveryResponder;
+    if (responder != null) unawaited(responder.stop());
     unawaited(_stopServer());
     super.dispose();
   }
@@ -282,10 +305,47 @@ class _PcHubHomePageState extends State<PcHubHomePage> {
     await _server.stop();
   }
 
+  Future<bool> _requestAuthorization(PcHubAuthorizationRequest request) {
+    final _PendingAuthorization pending = _PendingAuthorization(
+      request: request,
+      completer: Completer<bool>(),
+    );
+    _pendingAuthorizations.add(pending);
+    unawaited(_drainAuthorizationQueue());
+    return pending.completer.future;
+  }
+
+  Future<void> _drainAuthorizationQueue() async {
+    if (_showingAuthorization || !mounted) return;
+    _showingAuthorization = true;
+    try {
+      while (mounted && _pendingAuthorizations.isNotEmpty) {
+        final _PendingAuthorization pending = _pendingAuthorizations.removeAt(
+          0,
+        );
+        bool approved = false;
+        try {
+          approved = await showDeviceAuthorizationDialog(
+            context,
+            pending.request,
+          );
+        } catch (_) {
+          approved = false;
+        }
+        if (!pending.completer.isCompleted) {
+          pending.completer.complete(approved);
+        }
+      }
+    } finally {
+      _showingAuthorization = false;
+    }
+  }
+
   Future<void> _startServer() async {
     try {
       await _server.start();
       await _startMdns();
+      await _startUdpResponder();
       if (mounted) setState(() => _starting = false);
     } catch (error) {
       if (mounted) {
@@ -303,10 +363,35 @@ class _PcHubHomePageState extends State<PcHubHomePage> {
       attributes: <String, String>{
         'protocol': '${SyncProtocol.version}',
         'path': SyncProtocol.healthPath,
+        'serverId': _server.serverId,
+        'serverName': _server.serverName,
+        'pairHint': _server.discoveryToken,
       },
     );
     await mdns.start(SyncProtocol.serviceType);
     _mdns = mdns;
+  }
+
+  /// 本机改名后刷新 mDNS 广播与 UDP 响应，扫码/搜索立即看到新名称。
+  Future<void> _onLocalNameChanged() async {
+    if (!_server.running) return;
+    final PcHubMdnsBroadcaster? old = _mdns;
+    _mdns = null;
+    if (old != null) await old.stop();
+    await _startMdns();
+    _discoveryResponder?.updateServerName(_server.serverName);
+    if (mounted) setState(() {});
+  }
+
+  Future<void> _startUdpResponder() async {
+    final PcDiscoveryResponder responder = PcDiscoveryResponder(
+      httpPort: _server.port,
+      serverId: _server.serverId,
+      serverName: _server.serverName,
+      discoveryToken: _server.discoveryToken,
+    );
+    await responder.start();
+    _discoveryResponder = responder;
   }
 
   static String _defaultBaseDir() {
@@ -549,6 +634,7 @@ class _PcHubHomePageState extends State<PcHubHomePage> {
           startError: _error,
           uiState: _viewState,
           onUiStateChanged: _applyUiState,
+          onLocalNameChanged: _onLocalNameChanged,
         ),
       ),
     );
@@ -1459,10 +1545,7 @@ class _PcHubHomePageState extends State<PcHubHomePage> {
             child: Center(
               child: Text(
                 '当前页签：$activeTag',
-                style: const TextStyle(
-                  fontSize: 12,
-                  color: Color(0xFF667085),
-                ),
+                style: const TextStyle(fontSize: 12, color: Color(0xFF667085)),
               ),
             ),
           ),
@@ -1471,10 +1554,7 @@ class _PcHubHomePageState extends State<PcHubHomePage> {
             child: Center(
               child: Text(
                 '在线手机 ${_server.onlineDeviceCount}',
-                style: const TextStyle(
-                  fontSize: 12,
-                  color: Color(0xFF12B76A),
-                ),
+                style: const TextStyle(fontSize: 12, color: Color(0xFF12B76A)),
               ),
             ),
           ),
@@ -1768,10 +1848,7 @@ class _PcHubHomePageState extends State<PcHubHomePage> {
   void _openDevicePanel() {
     showDialog<void>(
       context: context,
-      builder: (BuildContext ctx) => DevicePanel(
-        devices: _server.devices.toList(growable: false),
-        onRequestBatches: _requestBatches,
-      ),
+      builder: (BuildContext ctx) => DeviceManagementDialog(server: _server),
     );
   }
 
@@ -2511,4 +2588,12 @@ class _RecordDraft {
 
   DateTime at;
   final TextEditingController controller;
+}
+
+/// 等待 UI 处理的首次连接授权请求。
+class _PendingAuthorization {
+  _PendingAuthorization({required this.request, required this.completer});
+
+  final PcHubAuthorizationRequest request;
+  final Completer<bool> completer;
 }

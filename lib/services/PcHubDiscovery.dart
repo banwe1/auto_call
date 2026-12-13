@@ -1,4 +1,6 @@
 import 'dart:async';
+import 'dart:convert';
+import 'dart:io';
 
 import 'package:auto_call_contract/auto_call_contract.dart';
 import 'package:bonsoir/bonsoir.dart';
@@ -15,9 +17,11 @@ class PcHubDiscoveredServer {
     required this.host,
     required this.port,
     this.protocolVersion,
+    this.serverId,
+    this.pairHint,
   });
 
-  /// 电脑端广播的服务名（可能已被系统加后缀去重）。
+  /// 电脑端广播的服务名（优先 TXT serverName，其次 Bonsoir 名称）。
   final String name;
 
   /// 可达主机：IPv4 字面量或 mDNS 主机名（`.local`）。
@@ -27,6 +31,12 @@ class PcHubDiscoveredServer {
 
   /// 广播附带的协议版本（TXT `protocol`），旧版本可能为空。
   final String? protocolVersion;
+
+  /// PC 本机 UUID（TXT `serverId`），用于按设备去重。
+  final String? serverId;
+
+  /// 发现路径的一次性配对提示（TXT `pairHint`）；首次连接仍需 PC 授权。
+  final String? pairHint;
 
   /// 局域网直连地址。私有地址与 `.local` 允许 http，见 [PcHubEndpoint]。
   Uri get uri => Uri(scheme: 'http', host: host, port: port);
@@ -39,11 +49,14 @@ class PcHubDiscoveredServer {
     final String? host = pickHost(service.hostAddresses, service.hostname);
     if (host == null) return null;
     final String trimmed = service.name.trim();
+    final String txtName = (service.attributes['serverName'] ?? '').trim();
     return PcHubDiscoveredServer(
-      name: trimmed.isEmpty ? host : trimmed,
+      name: txtName.isNotEmpty ? txtName : (trimmed.isEmpty ? host : trimmed),
       host: host,
       port: service.port,
       protocolVersion: service.attributes['protocol'],
+      serverId: service.attributes['serverId'],
+      pairHint: service.attributes['pairHint'],
     );
   }
 
@@ -110,6 +123,9 @@ class PcHubDiscovery {
 
   BonsoirDiscovery? _discovery;
   StreamSubscription<BonsoirDiscoveryEvent>? _subscription;
+  RawDatagramSocket? _udp;
+  StreamSubscription<RawSocketEvent>? _udpSubscription;
+  Timer? _udpTimer;
   Timer? _timer;
   bool _discovering = false;
   String? _error;
@@ -134,6 +150,7 @@ class PcHubDiscovery {
       await discovery.initialize();
       await discovery.start();
       _discovery = discovery;
+      await _startUdp();
       _timer = Timer(scanDuration, () => unawaited(stop()));
     } catch (error) {
       _error = '$error';
@@ -157,6 +174,13 @@ class PcHubDiscovery {
   }
 
   Future<void> _teardown() async {
+    _udpTimer?.cancel();
+    _udpTimer = null;
+    await _udpSubscription?.cancel();
+    _udpSubscription = null;
+    final RawDatagramSocket? udp = _udp;
+    _udp = null;
+    udp?.close();
     final StreamSubscription<BonsoirDiscoveryEvent>? subscription =
         _subscription;
     _subscription = null;
@@ -198,6 +222,75 @@ class PcHubDiscovery {
     }
   }
 
+  Future<void> _startUdp() async {
+    try {
+      final RawDatagramSocket socket = await RawDatagramSocket.bind(
+        InternetAddress.anyIPv4,
+        0,
+        reuseAddress: true,
+      );
+      socket.broadcastEnabled = true;
+      _udp = socket;
+      _udpSubscription = socket.listen((RawSocketEvent event) {
+        if (event != RawSocketEvent.read) return;
+        final Datagram? datagram = socket.receive();
+        if (datagram == null) return;
+        _onUdpDatagram(datagram);
+      });
+      _sendUdpProbe(socket);
+      _udpTimer = Timer.periodic(const Duration(seconds: 2), (_) {
+        if (_discovering) _sendUdpProbe(socket);
+      });
+    } catch (error) {
+      _error ??= 'UDP 发现不可用：$error';
+    }
+  }
+
+  void _sendUdpProbe(RawDatagramSocket socket) {
+    try {
+      socket.send(
+        utf8.encode(SyncProtocol.discoveryProbe),
+        InternetAddress('255.255.255.255'),
+        SyncProtocol.discoveryPort,
+      );
+    } catch (_) {
+      // 广播被系统拒绝时保留 mDNS 与手动输入路径。
+    }
+  }
+
+  void _onUdpDatagram(Datagram datagram) {
+    if (!_discovering) return;
+    Map<String, dynamic> body;
+    try {
+      final dynamic decoded = jsonDecode(utf8.decode(datagram.data));
+      if (decoded is! Map) return;
+      body = decoded.map(
+        (dynamic key, dynamic value) =>
+            MapEntry<String, dynamic>(key.toString(), value),
+      );
+    } catch (_) {
+      return;
+    }
+    if ('${body['service'] ?? ''}' != SyncProtocol.serviceType) return;
+    final int? port = int.tryParse('${body['port'] ?? ''}');
+    if (port == null || port <= 0 || port > 65535) return;
+    final String lanIp = '${body['lanIp'] ?? ''}'.trim();
+    final String host = lanIp.isNotEmpty ? lanIp : datagram.address.address;
+    final String name = '${body['serverName'] ?? ''}'.trim();
+    final PcHubDiscoveredServer server = PcHubDiscoveredServer(
+      name: name.isEmpty ? host : name,
+      host: host,
+      port: port,
+      protocolVersion: '${body['protocol'] ?? ''}',
+      serverId: '${body['serverId'] ?? ''}',
+      pairHint: '${body['pairHint'] ?? ''}',
+    );
+    final List<PcHubDiscoveredServer> next = merge(servers.value, server);
+    if (!identical(next, servers.value)) {
+      servers.value = next;
+    }
+  }
+
   void _upsert(BonsoirService service) {
     final PcHubDiscoveredServer? server =
         PcHubDiscoveredServer.fromService(service);
@@ -218,7 +311,10 @@ class PcHubDiscovery {
     }
   }
 
-  /// 合并一条发现结果：`host:port` 去重、按名称排序。
+  /// 合并一条发现结果：同一 serverId 或 `host:port` 去重、按名称排序。
+  ///
+  /// mDNS 可能返回主机名、UDP 返回局域网 IP；同一台电脑的两个结果
+  /// 必须按 `serverId` 合并，避免配对页出现重复设备。
   ///
   /// 内容未变化时原样返回入参，调用方可用 `identical` 跳过通知。
   static List<PcHubDiscoveredServer> merge(
@@ -228,12 +324,16 @@ class PcHubDiscovery {
     final List<PcHubDiscoveredServer> next =
         List<PcHubDiscoveredServer>.of(current);
     final int index = next.indexWhere(
-      (PcHubDiscoveredServer item) => item == server,
+      (PcHubDiscoveredServer item) => _sameServer(item, server),
     );
     if (index >= 0) {
       final PcHubDiscoveredServer existing = next[index];
       if (existing.name == server.name &&
-          existing.protocolVersion == server.protocolVersion) {
+          existing.host == server.host &&
+          existing.port == server.port &&
+          existing.protocolVersion == server.protocolVersion &&
+          existing.serverId == server.serverId &&
+          existing.pairHint == server.pairHint) {
         return current;
       }
       next[index] = server;
@@ -250,12 +350,22 @@ class PcHubDiscovery {
     List<PcHubDiscoveredServer> current,
     PcHubDiscoveredServer server,
   ) {
-    final List<PcHubDiscoveredServer> next =
-        current.where((PcHubDiscoveredServer item) => item != server).toList(
-              growable: false,
-            );
+    final List<PcHubDiscoveredServer> next = current
+        .where((PcHubDiscoveredServer item) => !_sameServer(item, server))
+        .toList(growable: false);
     return next.length == current.length
         ? current
         : List<PcHubDiscoveredServer>.unmodifiable(next);
+  }
+
+  /// 优先按 serverId 判断同一台电脑，其次按 `host:port`。
+  static bool _sameServer(
+    PcHubDiscoveredServer a,
+    PcHubDiscoveredServer b,
+  ) {
+    final String idA = (a.serverId ?? '').trim();
+    final String idB = (b.serverId ?? '').trim();
+    if (idA.isNotEmpty && idB.isNotEmpty) return idA == idB;
+    return a == b;
   }
 }

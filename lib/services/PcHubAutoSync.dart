@@ -37,6 +37,8 @@ class PcHubAutoSync {
     required Future<PcHubSettings> Function() loadSettings,
     required Future<PcHubSyncOutcome> Function(PcHubClient client) runSync,
     required Future<Iterable<String>> Function() pendingUids,
+    Future<PcHubDeviceIdentity> Function()? loadIdentity,
+    Future<int?> Function()? batteryLevelLoader,
     PcHubOutbox? outbox,
     PcHubLiveSync Function(Future<Uri> Function() endpoint)? liveSyncBuilder,
     this.interval = const Duration(minutes: 5),
@@ -47,12 +49,16 @@ class PcHubAutoSync {
   })  : _loadSettings = loadSettings,
         _runSync = runSync,
         _pendingUids = pendingUids,
+        _loadIdentity = loadIdentity,
+        _batteryLevelLoader = batteryLevelLoader,
         _outbox = outbox ?? PcHubOutbox(),
         _createLive = liveSyncBuilder;
 
   final Future<PcHubSettings> Function() _loadSettings;
   final Future<PcHubSyncOutcome> Function(PcHubClient client) _runSync;
   final Future<Iterable<String>> Function() _pendingUids;
+  final Future<PcHubDeviceIdentity> Function()? _loadIdentity;
+  final Future<int?> Function()? _batteryLevelLoader;
   final PcHubOutbox _outbox;
   final PcHubLiveSync Function(Future<Uri> Function() endpoint)? _createLive;
 
@@ -87,6 +93,7 @@ class PcHubAutoSync {
   bool _started = false;
   bool _syncing = false;
   bool _queued = false;
+  bool _disposed = false;
   int _failures = 0;
 
   /// 待推送条数（转发自 outbox）。
@@ -96,7 +103,7 @@ class PcHubAutoSync {
 
   /// 启动自动同步；重复调用幂等。
   Future<void> start() async {
-    if (_started) return;
+    if (_started || _disposed) return;
     _started = true;
     await _outbox.load();
     await reconfigure();
@@ -106,11 +113,14 @@ class PcHubAutoSync {
   ///
   /// 配对成功、解除配对时都要调用。
   Future<void> reconfigure() async {
+    if (_disposed) return;
     await _stopLive();
+    if (_disposed) return;
     _timer?.cancel();
     _timer = null;
 
     final PcHubSettings settings = await _loadSettings();
+    if (_disposed) return;
     if (!settings.paired) {
       phase.value = PcHubAutoSyncPhase.unpaired;
       return;
@@ -149,11 +159,13 @@ class PcHubAutoSync {
 
   /// 立即同步一次（设置页按钮也复用此入口）。
   Future<void> syncNow() async {
+    if (_disposed) return;
     if (_syncing) {
       _queued = true;
       return;
     }
     final PcHubSettings settings = await _loadSettings();
+    if (_disposed) return;
     if (!settings.paired) {
       phase.value = PcHubAutoSyncPhase.unpaired;
       return;
@@ -167,14 +179,25 @@ class PcHubAutoSync {
     _syncing = true;
     phase.value = PcHubAutoSyncPhase.syncing;
     try {
-      final PcHubClient client = PcHubClient(baseUri: base, token: token);
+      final PcHubDeviceIdentity? identity = await _loadIdentity?.call();
+      final int? battery = await _batteryLevelLoader?.call();
+      if (_disposed) return;
+      final PcHubClient client = PcHubClient(
+        baseUri: base,
+        token: token,
+        deviceId: identity?.deviceId,
+        deviceName: identity?.name ?? '我的手机',
+        batteryLevel: battery,
+      );
       await _runSync(client);
+      if (_disposed) return;
       _failures = 0;
       lastError.value = null;
       lastSyncedAt.value = DateTime.now();
       phase.value = PcHubAutoSyncPhase.ready;
       _scheduleNext(interval);
     } catch (error) {
+      if (_disposed) return;
       _failures++;
       lastError.value = '$error';
       phase.value = PcHubAutoSyncPhase.retrying;
@@ -183,12 +206,13 @@ class PcHubAutoSync {
       } catch (_) {
         // 记录队列失败不影响重试安排。
       }
+      if (_disposed) return;
       _scheduleNext(_backoff());
     } finally {
       _syncing = false;
       if (_queued) {
         _queued = false;
-        unawaited(syncNow());
+        if (!_disposed) unawaited(syncNow());
       }
     }
   }
@@ -217,6 +241,7 @@ class PcHubAutoSync {
 
   /// 停止自动同步并释放资源（进程退出 / 测试清理）。
   Future<void> stop() async {
+    if (_disposed) return;
     _started = false;
     _timer?.cancel();
     _timer = null;
@@ -225,7 +250,9 @@ class PcHubAutoSync {
   }
 
   Future<void> dispose() async {
+    if (_disposed) return;
     await stop();
+    _disposed = true;
     phase.dispose();
     liveStatus.dispose();
     lastError.dispose();

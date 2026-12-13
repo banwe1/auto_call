@@ -6,6 +6,7 @@ import '../stores/StorageService.dart';
 import '../viewmodels/Customer.dart';
 import '../viewmodels/CustomerProvider.dart';
 import 'CustomerSyncService.dart';
+import 'DeviceTelemetry.dart';
 import 'NumberMeta.dart';
 import 'PcHubAutoSync.dart';
 import 'PcHubClient.dart';
@@ -32,9 +33,14 @@ final pcHubAutoSyncProvider = Provider<PcHubAutoSync>((ref) {
   late final PcHubAutoSync coordinator;
   coordinator = PcHubAutoSync(
     loadSettings: store.load,
+    loadIdentity: store.loadIdentity,
+    batteryLevelLoader: DeviceTelemetry.batteryLevel,
     outbox: outbox,
     liveSyncBuilder: (Future<Uri> Function() endpoint) => PcHubLiveSync(
       endpoint: endpoint,
+      deviceIdLoader: () async => (await store.loadIdentity()).deviceId,
+      deviceNameLoader: () async => (await store.loadIdentity()).name,
+      telemetryLoader: DeviceTelemetry.snapshot,
       onRecords: (List<CustomerSyncRecord> _) async {
         coordinator.notifyRemoteChanged();
       },

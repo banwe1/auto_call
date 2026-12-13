@@ -5,8 +5,7 @@ import 'package:auto_call_contract/auto_call_contract.dart';
 import 'package:auto_call_pc/pc_hub/pc_hub_server.dart';
 import 'package:flutter_test/flutter_test.dart';
 
-/// 本地回环测试用的固定占位 token（非真实凭证，仅用于鉴权路径断言）。
-const String _testToken = 'test-token'; // security-ignore
+const String _pairingCode = '123456';
 
 Future<(int, String)> _send(
   HttpClient client,
@@ -31,6 +30,43 @@ Future<(int, String)> _send(
   return (response.statusCode, text);
 }
 
+PcHubServer _newServer() => PcHubServer(
+  port: 0,
+  pairingCode: _pairingCode,
+  autoApprovePairing: true,
+);
+
+Future<String> _pairDevice(
+  HttpClient client,
+  String base, {
+  String? deviceId,
+  String deviceName = '测试手机',
+  String code = _pairingCode,
+}) async {
+  final String id = deviceId ?? generateDeviceUuidV4();
+  final (int status, String body) = await _send(
+    client,
+    'POST',
+    '$base${SyncProtocol.pairPath}',
+    body: <String, dynamic>{
+      'pairingCode': code,
+      'deviceId': id,
+      'deviceName': deviceName,
+      'platform': 'android',
+      'appVersion': '0.2.0',
+      'systemVersion': 'Android 14',
+      'batteryLevel': 80,
+    },
+  );
+  expect(status, HttpStatus.ok, reason: body);
+  final Map<String, dynamic> paired =
+      jsonDecode(body) as Map<String, dynamic>;
+  expect(paired['deviceId'], id);
+  final String token = '${paired['token'] ?? ''}'; // security-ignore 测试读取服务端随机令牌，非硬编码凭据
+  expect(token, isNotEmpty);
+  return token;
+}
+
 CustomerContact _contact({
   String uid = 'u1',
   String name = '张三',
@@ -51,12 +87,8 @@ CustomerContact _contact({
 }
 
 void main() {
-  test('health 公开，changes 需要 token', () async {
-    final PcHubServer server = PcHubServer(
-      port: 0,
-      token: _testToken,
-      pairingCode: '1234',
-    );
+  test('health 公开且返回 serverId/name，changes 需要设备 token', () async {
+    final PcHubServer server = _newServer();
     await server.start();
     addTearDown(() async => server.stop());
     final HttpClient client = HttpClient();
@@ -73,6 +105,8 @@ void main() {
         jsonDecode(healthBody) as Map<String, dynamic>;
     expect(health['protocol'], SyncProtocol.version);
     expect(health['status'], 'ok');
+    expect(health['serverId'], server.serverId);
+    expect(health['serverName'], isNotEmpty);
 
     final (int noAuthStatus, String _) = await _send(
       client,
@@ -82,35 +116,55 @@ void main() {
     expect(noAuthStatus, HttpStatus.unauthorized);
   });
 
-  test('配对码换 token，推送后可按 since 拉取', () async {
-    final PcHubServer server = PcHubServer(
-      port: 0,
-      token: _testToken,
-      pairingCode: '1234',
-    );
+  test('配对需要 deviceId；成功后拿 per-device token；重新配对作废旧 token', () async {
+    final PcHubServer server = _newServer();
     await server.start();
     addTearDown(() async => server.stop());
     final HttpClient client = HttpClient();
     addTearDown(client.close);
     final String base = 'http://127.0.0.1:${server.port}';
+    final String deviceId = generateDeviceUuidV4();
 
-    final (int pairStatus, String pairBody) = await _send(
+    final (int missingIdStatus, String missingIdBody) = await _send(
       client,
       'POST',
       '$base${SyncProtocol.pairPath}',
-      body: <String, dynamic>{'pairingCode': '1234'},
+      body: <String, dynamic>{'pairingCode': _pairingCode},
     );
-    expect(pairStatus, HttpStatus.ok);
-    final Map<String, dynamic> paired =
-        jsonDecode(pairBody) as Map<String, dynamic>;
-    expect(paired['token'], _testToken);
+    expect(missingIdStatus, HttpStatus.badRequest);
+    expect(
+      (jsonDecode(missingIdBody) as Map<String, dynamic>)['error'],
+      'device_id_required',
+    );
+
+    final String firstToken = await _pairDevice(
+      client,
+      base,
+      deviceId: deviceId,
+    );
+    expect(firstToken, matches(RegExp(r'^[0-9a-f]{64}$')));
+
+    final String secondToken = await _pairDevice(
+      client,
+      base,
+      deviceId: deviceId,
+    );
+    expect(secondToken, isNot(firstToken));
+
+    final (int oldTokenStatus, String _) = await _send(
+      client,
+      'GET',
+      '$base${SyncProtocol.changesPath}',
+      token: firstToken,
+    );
+    expect(oldTokenStatus, HttpStatus.unauthorized);
 
     final CustomerContact contact = _contact();
     final (int pushStatus, String pushBody) = await _send(
       client,
       'POST',
       '$base${SyncProtocol.pushPath}',
-      token: _testToken,
+      token: secondToken,
       body: <String, dynamic>{
         'records': <Map<String, dynamic>>[contact.toJson()],
       },
@@ -124,7 +178,7 @@ void main() {
       client,
       'GET',
       '$base${SyncProtocol.changesPath}?since=2026-12-09T09:00:00.000Z',
-      token: _testToken,
+      token: secondToken,
     );
     expect(changesStatus, HttpStatus.ok);
     final Map<String, dynamic> changes =
@@ -132,17 +186,22 @@ void main() {
     expect((changes['records'] as List<dynamic>).length, 1);
   });
 
-  test('WebSocket 鉴权连接并响应 ping', () async {
-    final PcHubServer server = PcHubServer(
-      port: 0,
-      token: _testToken,
-      pairingCode: '1234',
-    );
+  test('WebSocket 鉴权连接并响应 ping；hello deviceId 不匹配关闭 4003', () async {
+    final PcHubServer server = _newServer();
     await server.start();
     addTearDown(() async => server.stop());
+    final HttpClient client = HttpClient();
+    addTearDown(client.close);
+    final String base = 'http://127.0.0.1:${server.port}';
+    final String deviceId = generateDeviceUuidV4();
+    final String token = await _pairDevice(
+      client,
+      base,
+      deviceId: deviceId,
+    );
 
     final WebSocket socket = await WebSocket.connect(
-      'ws://127.0.0.1:${server.port}${SyncProtocol.websocketPath}?token=$_testToken',
+      'ws://127.0.0.1:${server.port}${SyncProtocol.websocketPath}?token=$token',
     );
     addTearDown(() async => socket.close());
     socket.add(jsonEncode(<String, dynamic>{'type': 'ping'}));
@@ -153,14 +212,118 @@ void main() {
     final Map<String, dynamic> message =
         jsonDecode(reply as String) as Map<String, dynamic>;
     expect(message['type'], 'pong');
+
+    final WebSocket mismatch = await WebSocket.connect(
+      'ws://127.0.0.1:${server.port}${SyncProtocol.websocketPath}?token=$token',
+    );
+    addTearDown(() async => mismatch.close());
+    mismatch.add(
+      jsonEncode(<String, dynamic>{
+        'type': SyncProtocol.msgHello,
+        'deviceId': generateDeviceUuidV4(),
+        'deviceName': '另一台手机',
+      }),
+    );
+    await mismatch.drain<void>().timeout(const Duration(seconds: 2));
+    expect(mismatch.closeCode, 4003);
+  });
+
+  test('首次连接授权：同意后信任，拒绝返回 403', () async {
+    final PcHubServer approvedServer = PcHubServer(
+      port: 0,
+      pairingCode: _pairingCode,
+    );
+    approvedServer.onAuthorizationRequest =
+        (PcHubAuthorizationRequest request) async {
+      expect(request.deviceName, '待授权手机');
+      return true;
+    };
+    await approvedServer.start();
+    addTearDown(() async => approvedServer.stop());
+    final HttpClient approvedClient = HttpClient();
+    addTearDown(approvedClient.close);
+    final String approvedBase =
+        'http://127.0.0.1:${approvedServer.port}';
+    final String approvedId = generateDeviceUuidV4();
+    await _pairDevice(
+      approvedClient,
+      approvedBase,
+      deviceId: approvedId,
+      deviceName: '待授权手机',
+    );
+    expect(approvedServer.deviceRegistry.isTrusted(approvedId), isTrue);
+
+    final PcHubServer rejectedServer = PcHubServer(
+      port: 0,
+      pairingCode: _pairingCode,
+    );
+    rejectedServer.onAuthorizationRequest = (_) async => false;
+    await rejectedServer.start();
+    addTearDown(() async => rejectedServer.stop());
+    final HttpClient rejectedClient = HttpClient();
+    addTearDown(rejectedClient.close);
+    final String rejectedBase =
+        'http://127.0.0.1:${rejectedServer.port}';
+    final (int status, String body) = await _send(
+      rejectedClient,
+      'POST',
+      '$rejectedBase${SyncProtocol.pairPath}',
+      body: <String, dynamic>{
+        'pairingCode': _pairingCode,
+        'deviceId': generateDeviceUuidV4(),
+        'deviceName': '拒绝手机',
+      },
+    );
+    expect(status, HttpStatus.forbidden);
+    expect(
+      (jsonDecode(body) as Map<String, dynamic>)['error'],
+      'device_rejected',
+    );
+  });
+
+  test('拉黑后：pair 403、旧 token 立即失效', () async {
+    final PcHubServer server = _newServer();
+    await server.start();
+    addTearDown(() async => server.stop());
+    final HttpClient client = HttpClient();
+    addTearDown(client.close);
+    final String base = 'http://127.0.0.1:${server.port}';
+    final String deviceId = generateDeviceUuidV4();
+    final String token = await _pairDevice(
+      client,
+      base,
+      deviceId: deviceId,
+    );
+
+    await server.addToBlacklist(deviceId);
+
+    final (int pairStatus, String pairBody) = await _send(
+      client,
+      'POST',
+      '$base${SyncProtocol.pairPath}',
+      body: <String, dynamic>{
+        'pairingCode': _pairingCode,
+        'deviceId': deviceId,
+        'deviceName': '测试手机',
+      },
+    );
+    expect(pairStatus, HttpStatus.forbidden);
+    expect(
+      (jsonDecode(pairBody) as Map<String, dynamic>)['error'],
+      'device_blacklisted',
+    );
+
+    final (int changesStatus, String _) = await _send(
+      client,
+      'GET',
+      '$base${SyncProtocol.changesPath}',
+      token: token,
+    );
+    expect(changesStatus, HttpStatus.unauthorized);
   });
 
   test('删除后进回收站，恢复清删除标记并提升版本', () async {
-    final PcHubServer server = PcHubServer(
-      port: 0,
-      token: _testToken,
-      pairingCode: '1234',
-    );
+    final PcHubServer server = _newServer();
     addTearDown(server.stop);
 
     await server.upsertMany(<CustomerContact>[
@@ -188,11 +351,7 @@ void main() {
   });
 
   test('恢复未删除或不存在的记录不改变版本', () async {
-    final PcHubServer server = PcHubServer(
-      port: 0,
-      token: _testToken,
-      pairingCode: '1234',
-    );
+    final PcHubServer server = _newServer();
     addTearDown(server.stop);
 
     await server.upsertMany(<CustomerContact>[_contact(uid: 'u1')]);
@@ -204,16 +363,13 @@ void main() {
   });
 
   test('GET /changes 不下发 PC 专属 phone3 / records3', () async {
-    final PcHubServer server = PcHubServer(
-      port: 0,
-      token: _testToken,
-      pairingCode: '1234',
-    );
+    final PcHubServer server = _newServer();
     await server.start();
     addTearDown(() async => server.stop());
     final HttpClient client = HttpClient();
     addTearDown(client.close);
     final String base = 'http://127.0.0.1:${server.port}';
+    final String token = await _pairDevice(client, base);
 
     await server.upsertMany(<CustomerContact>[
       _contact(uid: 'u_pc').copyWith(
@@ -232,7 +388,7 @@ void main() {
       client,
       'GET',
       '$base${SyncProtocol.changesPath}',
-      token: _testToken,
+      token: token,
     );
     expect(status, HttpStatus.ok);
     expect(body.contains('phone3'), isFalse);
@@ -240,16 +396,13 @@ void main() {
   });
 
   test('手机推送同 uid 不清空 PC 专属 phone3 / records3', () async {
-    final PcHubServer server = PcHubServer(
-      port: 0,
-      token: _testToken,
-      pairingCode: '1234',
-    );
+    final PcHubServer server = _newServer();
     await server.start();
     addTearDown(() async => server.stop());
     final HttpClient client = HttpClient();
     addTearDown(client.close);
     final String base = 'http://127.0.0.1:${server.port}';
+    final String token = await _pairDevice(client, base);
 
     await server.upsertMany(<CustomerContact>[
       _contact(uid: 'u_pc').copyWith(
@@ -278,7 +431,7 @@ void main() {
       client,
       'POST',
       '$base${SyncProtocol.pushPath}',
-      token: _testToken,
+      token: token,
       body: <String, dynamic>{
         'records': <Map<String, dynamic>>[fromPhone.toJson()],
       },

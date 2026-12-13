@@ -69,13 +69,26 @@ class PcHubLiveSync {
     this.reconnectBase = const Duration(seconds: 5),
     this.reconnectMax = const Duration(seconds: 60),
     this.onCommand,
+    Future<String> Function()? deviceIdLoader,
+    Future<String> Function()? deviceNameLoader,
+    Future<Map<String, dynamic>> Function()? telemetryLoader,
+    this.telemetryInterval = const Duration(minutes: 5),
   })  : _endpoint = endpoint,
         _onRecords = onRecords,
-        _connect = connect ?? IOPcHubLiveSocket.connect;
+        _connect = connect ?? IOPcHubLiveSocket.connect,
+        _deviceIdLoader = deviceIdLoader,
+        _deviceNameLoader = deviceNameLoader,
+        _telemetryLoader = telemetryLoader;
 
   final Future<Uri> Function() _endpoint;
   final Future<void> Function(List<CustomerSyncRecord> records) _onRecords;
   final Future<PcHubLiveSocket> Function(Uri uri) _connect;
+  final Future<String> Function()? _deviceIdLoader;
+  final Future<String> Function()? _deviceNameLoader;
+  final Future<Map<String, dynamic>> Function()? _telemetryLoader;
+
+  /// 设备信息（电量 / 系统版本等）上报间隔。
+  final Duration telemetryInterval;
 
   /// ping 间隔。
   final Duration heartbeat;
@@ -99,6 +112,7 @@ class PcHubLiveSync {
   Timer? _heartbeatTimer;
   Timer? _pongTimer;
   Timer? _reconnectTimer;
+  Timer? _telemetryTimer;
   int _failures = 0;
   bool _stopped = true;
 
@@ -134,6 +148,8 @@ class PcHubLiveSync {
     _pongTimer = null;
     _heartbeatTimer?.cancel();
     _heartbeatTimer = null;
+    _telemetryTimer?.cancel();
+    _telemetryTimer = null;
     await _subscription?.cancel();
     _subscription = null;
     final PcHubLiveSocket? socket = _socket;
@@ -163,6 +179,11 @@ class PcHubLiveSync {
         await socket.close();
         return;
       }
+      final String deviceId = await _deviceIdLoader?.call() ??
+          'mobile_${DateTime.now().millisecondsSinceEpoch}';
+      final String deviceName = await _deviceNameLoader?.call() ?? '手机端';
+      final Map<String, dynamic> telemetry =
+          await _telemetryLoader?.call() ?? const <String, dynamic>{};
       _socket = socket;
       _subscription = socket.messages.listen(
         _onMessage,
@@ -175,14 +196,26 @@ class PcHubLiveSync {
       socket.send(
         jsonEncode(<String, dynamic>{
           'type': SyncProtocol.msgHello,
-          'deviceId': 'mobile_${DateTime.now().millisecondsSinceEpoch}',
-          'deviceName': '手机端',
+          'deviceId': deviceId,
+          'deviceName': deviceName,
           'platform': Platform.operatingSystem,
           'appVersion': '',
+          'deviceModel': '${telemetry['deviceModel'] ?? ''}',
+          'systemVersion': '${telemetry['systemVersion'] ?? ''}',
+          if (telemetry['batteryLevel'] is num)
+            'batteryLevel': (telemetry['batteryLevel'] as num).toInt(),
         }),
       );
       _heartbeatTimer?.cancel();
       _heartbeatTimer = Timer.periodic(heartbeat, (_) => _sendPing());
+      _telemetryTimer?.cancel();
+      unawaited(_sendTelemetry());
+      if (_telemetryLoader != null) {
+        _telemetryTimer = Timer.periodic(
+          telemetryInterval,
+          (_) => unawaited(_sendTelemetry()),
+        );
+      }
       _sendPing();
     } catch (_) {
       _scheduleReconnect();
@@ -206,6 +239,8 @@ class PcHubLiveSync {
     _heartbeatTimer = null;
     _pongTimer?.cancel();
     _pongTimer = null;
+    _telemetryTimer?.cancel();
+    _telemetryTimer = null;
     _subscription = null;
     final PcHubLiveSocket? socket = _socket;
     _socket = null;
@@ -218,6 +253,25 @@ class PcHubLiveSync {
     final PcHubLiveSocket? socket = _socket;
     if (socket == null) return;
     socket.send(jsonEncode(message));
+  }
+
+  /// 上报一次设备遥测（电量 / 型号 / 系统版本）。
+  Future<void> _sendTelemetry() async {
+    final PcHubLiveSocket? socket = _socket;
+    final Future<Map<String, dynamic>> Function()? loader = _telemetryLoader;
+    if (socket == null || loader == null) return;
+    try {
+      final Map<String, dynamic> telemetry = await loader();
+      if (_socket != socket) return;
+      socket.send(
+        jsonEncode(<String, dynamic>{
+          'type': SyncProtocol.msgDeviceTelemetry,
+          ...telemetry,
+        }),
+      );
+    } catch (_) {
+      // 遥测失败不影响同步与心跳。
+    }
   }
 
   void _sendPing() {
@@ -247,6 +301,13 @@ class PcHubLiveSync {
     if (type == 'pong') {
       _pongTimer?.cancel();
       _pongTimer = null;
+      return;
+    }
+    if (type == SyncProtocol.msgLatencyPing) {
+      sendMessage(<String, dynamic>{
+        'type': SyncProtocol.msgLatencyPong,
+        if (body['ts'] != null) 'ts': body['ts'],
+      });
       return;
     }
     if (type == SyncProtocol.msgHelloAck) return;

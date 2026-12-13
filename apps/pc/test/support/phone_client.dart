@@ -8,10 +8,14 @@ import 'package:auto_call_contract/auto_call_contract.dart';
 /// 供端到端测试与联调脚本复用；不依赖手机端业务代码，只依赖共享契约。
 class PhoneClient {
   /// [baseUrl] 形如 `http://127.0.0.1:<port>`（PC Hub 本机回环例外，允许明文）。
-  PhoneClient({required this.baseUrl});
+  PhoneClient({required this.baseUrl, String? deviceId})
+    : deviceId = deviceId ?? generateDeviceUuidV4();
 
   /// PC Hub 的根地址，末尾不带斜杠。
   final String baseUrl;
+
+  /// 持久化设备 UUID 的测试替身；同一 deviceId 重新配对仍识别为同一设备。
+  final String deviceId;
 
   final HttpClient _client = HttpClient();
 
@@ -33,6 +37,7 @@ class PhoneClient {
         HttpHeaders.authorizationHeader,
         'Bearer $token',
       );
+      request.headers.set(SyncProtocol.deviceIdHeader, deviceId);
     }
     if (body != null) {
       request.headers.contentType = ContentType.json;
@@ -55,7 +60,15 @@ class PhoneClient {
     final (int status, Map<String, dynamic> body) = await _send(
       'POST',
       SyncProtocol.pairPath,
-      body: <String, dynamic>{'pairingCode': code},
+      body: <String, dynamic>{
+        'pairingCode': code,
+        'deviceId': deviceId,
+        'deviceName': '测试手机',
+        'platform': 'test',
+        'appVersion': '0.2.0',
+        'systemVersion': 'test',
+        'batteryLevel': 80,
+      },
       authorized: false,
     );
     if (status == HttpStatus.ok) {

@@ -39,6 +39,8 @@ dependencies:
   bonsoir: ^7.1.6
   # PC 端凭据（token / 配对码）持久化：Windows 走 DPAPI，不明文落盘
   flutter_secure_storage: ^11.2.0
+  # 配对二维码（手机扫码填入地址与 6 位配对码）
+  qr_flutter: ^4.1.0
   # 导入/导出改为系统文件对话框（打开 / 另存为），不再写死路径
   file_selector: ^1.1.0
 

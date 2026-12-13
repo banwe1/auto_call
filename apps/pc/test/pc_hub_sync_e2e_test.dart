@@ -28,14 +28,18 @@ CustomerContact _contact({
   );
 }
 
-const String pairingCode = '2468';
+const String pairingCode = '246824';
 
 void main() {
   late PcHubServer server;
   late PhoneClient phone;
 
   setUp(() async {
-    server = PcHubServer(port: 0, pairingCode: pairingCode);
+    server = PcHubServer(
+      port: 0,
+      pairingCode: pairingCode,
+      autoApprovePairing: true,
+    );
     await server.start();
     phone = PhoneClient(baseUrl: 'http://127.0.0.1:${server.port}');
   });
@@ -58,7 +62,7 @@ void main() {
     expect(deniedStatus, HttpStatus.unauthorized);
 
     final (int wrongStatus, Map<String, dynamic> wrong) =
-        await phone.pair('0000');
+        await phone.pair('000000');
     expect(wrongStatus, HttpStatus.unauthorized);
     expect(wrong['error'], 'invalid_pairing_code');
     expect(phone.token, isNull);
