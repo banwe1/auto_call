@@ -221,6 +221,10 @@ class _PcHubHomePageState extends State<PcHubHomePage> {
   String? _statusMessage;
   Timer? _statusTimer;
 
+  /// 右下角“收到手机数据”轻提示。
+  OverlayEntry? _recordsToastEntry;
+  Timer? _recordsToastTimer;
+
   /// 回收站对话框的刷新句柄；关闭后置 null，撤销恢复时用它同步列表。
   StateSetter? _trashDialogRefresh;
 
@@ -269,6 +273,8 @@ class _PcHubHomePageState extends State<PcHubHomePage> {
     _server.onDevicesChanged = () {
       if (mounted) setState(() {});
     };
+    _server.onRecordsReceived = _handleRecordsReceived;
+    _server.onSyncRequestAck = _handleSyncRequestAck;
     _server.onAuthorizationRequest = _requestAuthorization;
     unawaited(_loadViewState());
     HardwareKeyboard.instance.addHandler(_handleGlobalKey);
@@ -288,6 +294,9 @@ class _PcHubHomePageState extends State<PcHubHomePage> {
     _flushTimer?.cancel();
     _viewStateTimer?.cancel();
     _statusTimer?.cancel();
+    _recordsToastTimer?.cancel();
+    _recordsToastEntry?.remove();
+    _recordsToastEntry = null;
     _tableController.dispose();
     HardwareKeyboard.instance.removeHandler(_handleGlobalKey);
     if (_viewStateDirty) unawaited(_saveViewState());
@@ -650,6 +659,90 @@ class _PcHubHomePageState extends State<PcHubHomePage> {
         setState(() => _statusMessage = null);
       }
     });
+  }
+
+  void _handleRecordsReceived(PcRecordsReceived event) {
+    if (!mounted) return;
+    setState(() {});
+    _showRecordsToast(
+      '📱 收到来自「${event.deviceLabel}」的 ${event.totalChanged} 条新记录',
+    );
+  }
+
+  void _handleSyncRequestAck(String deviceId, bool ok, int pushed, int pulled) {
+    if (!mounted) return;
+    final String label =
+        _server.deviceRegistry.byDeviceId(deviceId)?.displayAlias ?? deviceId;
+    _toast(ok ? '「$label」同步完成：上传 $pushed 条，获取 $pulled 条' : '「$label」同步失败，请重试');
+  }
+
+  void _showRecordsToast(String text) {
+    _recordsToastTimer?.cancel();
+    _recordsToastEntry?.remove();
+    final OverlayState? overlay = Overlay.maybeOf(context);
+    if (overlay == null) return;
+    final OverlayEntry entry = OverlayEntry(
+      builder: (BuildContext ctx) => Positioned(
+        right: 20,
+        bottom: 96,
+        child: Material(
+          elevation: 8,
+          color: const Color(0xFF101828),
+          borderRadius: BorderRadius.circular(10),
+          child: Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
+            child: Text(
+              text,
+              style: const TextStyle(color: Colors.white, fontSize: 13),
+            ),
+          ),
+        ),
+      ),
+    );
+    _recordsToastEntry = entry;
+    overlay.insert(entry);
+    _recordsToastTimer = Timer(const Duration(seconds: 4), () {
+      entry.remove();
+      if (_recordsToastEntry == entry) _recordsToastEntry = null;
+    });
+  }
+
+  String _relativeTime(DateTime? value) {
+    if (value == null) return '暂无';
+    final Duration diff = DateTime.now().difference(value);
+    if (diff.inSeconds < 60) return '刚刚';
+    if (diff.inMinutes < 60) return '${diff.inMinutes}分钟前';
+    if (diff.inHours < 24) return '${diff.inHours}小时前';
+    final String hh = value.hour.toString().padLeft(2, '0');
+    final String mm = value.minute.toString().padLeft(2, '0');
+    return '${value.month}-${value.day} $hh:$mm';
+  }
+
+  Widget _buildSyncStatusLine() {
+    final bool running = _server.running;
+    final int online = _server.onlineDeviceCount;
+    final String text;
+    if (!running) {
+      text = '服务未启动';
+    } else if (online == 0) {
+      text = 'Hub 运行中 · 等待手机连接';
+    } else {
+      text = '自动同步运行中 · 上次接收数据：${_relativeTime(_server.lastRecordsReceivedAt)}';
+    }
+    final Color color = running
+        ? const Color(0xFF12B76A)
+        : const Color(0xFFB42318);
+    return Padding(
+      padding: const EdgeInsets.only(top: 4, bottom: 2),
+      child: Row(
+        mainAxisAlignment: MainAxisAlignment.end,
+        children: <Widget>[
+          Icon(running ? Icons.sync : Icons.cloud_off, size: 14, color: color),
+          const SizedBox(width: 6),
+          Text(text, style: TextStyle(fontSize: 12, color: color)),
+        ],
+      ),
+    );
   }
 
   Future<void> _flushPendingEdits() async {
@@ -1614,6 +1707,7 @@ class _PcHubHomePageState extends State<PcHubHomePage> {
                   ),
                 ),
               ),
+            _buildSyncStatusLine(),
             _buildBottomBar(tags, activeTag, visible.length, pages),
           ],
         ),

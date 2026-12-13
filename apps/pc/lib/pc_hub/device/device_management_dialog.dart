@@ -93,6 +93,27 @@ class _DeviceManagementDialogState extends State<DeviceManagementDialog> {
     if (ok == true) await _server.addToBlacklist(record.deviceId);
   }
 
+  Future<void> _forceSync(PcDeviceSession session) async {
+    final bool sent = _server.requestDeviceSync(session.deviceId);
+    if (!sent) {
+      ScaffoldMessenger.of(context)
+          .showSnackBar(const SnackBar(content: Text('设备未响应，请确认手机仍在同步页')));
+      return;
+    }
+    ScaffoldMessenger.of(context)
+        .showSnackBar(const SnackBar(content: Text('已请求手机立即同步')));
+    unawaited(
+      Future<void>.delayed(const Duration(seconds: 8), () {
+        if (!mounted) return;
+        if (_server.isSyncRequestPending(session.deviceId)) {
+          _server.clearSyncRequest(session.deviceId);
+          ScaffoldMessenger.of(context)
+              .showSnackBar(const SnackBar(content: Text('设备未响应，同步请求已超时')));
+        }
+      }),
+    );
+  }
+
   Future<void> _reconnect(PcDeviceRecord record) async {
     final bool online = await _server.refreshDeviceSession(record.deviceId);
     if (!mounted) return;
@@ -282,6 +303,7 @@ class _DeviceManagementDialogState extends State<DeviceManagementDialog> {
         final String latency = session.latencyMs == null
             ? '—'
             : '${session.latencyMs}ms';
+        final bool syncing = _server.isSyncRequestPending(session.deviceId);
         final List<String> details = <String>[
           if (session.lastIp.trim().isNotEmpty) 'IP ${session.lastIp.trim()}',
           '系统 $system',
@@ -310,6 +332,19 @@ class _DeviceManagementDialogState extends State<DeviceManagementDialog> {
             trailing: Wrap(
               spacing: 4,
               children: <Widget>[
+                TextButton.icon(
+                  onPressed: syncing
+                      ? null
+                      : () => unawaited(_forceSync(session)),
+                  icon: syncing
+                      ? const SizedBox(
+                          width: 12,
+                          height: 12,
+                          child: CircularProgressIndicator(strokeWidth: 2),
+                        )
+                      : const Icon(Icons.sync, size: 16),
+                  label: Text(syncing ? '同步中' : '强制同步'),
+                ),
                 TextButton(
                   onPressed: record == null
                       ? null

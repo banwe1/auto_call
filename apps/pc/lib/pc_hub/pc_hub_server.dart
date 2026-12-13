@@ -919,6 +919,12 @@ class PcHubServer {
     return sent;
   }
 
+  /// 清除某台设备的强制同步等待状态（超时或用户取消）。
+  void clearSyncRequest(String deviceId) {
+    _pendingSyncRequests.remove(deviceId);
+    _notifyDevices();
+  }
+
   /// 在线时刷新会话（重发 hello_ack）；离线返回 false，由 UI 展示重新邀请。
   Future<bool> refreshDeviceSession(String deviceId) async {
     bool found = false;
