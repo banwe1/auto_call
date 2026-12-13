@@ -147,4 +147,39 @@ void main() {
     expect(xml, contains('2026/12/08：电话1记录'));
     expect(xml, contains('2026/12/08：电话2记录'));
   });
+  test('兼容 WPS 写入 41–44 号本地内置数字格式', () {
+    final Uint8List original = PcXlsxFixedTemplate.build(
+      contacts: <CustomerContact>[_contact()],
+      now: DateTime(2026, 12, 9),
+    );
+    final Archive source = ZipDecoder().decodeBytes(original);
+    final Archive rebuilt = Archive();
+    for (final ArchiveFile file in source.files) {
+      if (file.name != 'xl/styles.xml') {
+        rebuilt.addFile(ArchiveFile(file.name, file.size, file.content));
+        continue;
+      }
+      final String xml = utf8.decode(file.content as List<int>);
+      final String patched = xml.replaceFirst(
+        RegExp(r'<numFmts count="1">[\s\S]*?</numFmts>'),
+        '<numFmts count="3">'
+        '<numFmt numFmtId="41" formatCode="_ * #,##0_ ;_ * \\-#,##0_ ;_ * &quot;-&quot;_ ;_ @_ "/>'
+        '<numFmt numFmtId="165" formatCode="yyyy/m/d"/>'
+        '<numFmt numFmtId="176" formatCode="yyyy\\.mm\\.dd"/>'
+        '</numFmts>',
+      );
+      expect(patched, contains('numFmtId="41"'));
+      final List<int> bytes = utf8.encode(patched);
+      rebuilt.addFile(ArchiveFile(file.name, bytes.length, bytes));
+    }
+    final Uint8List patchedBytes = Uint8List.fromList(
+      ZipEncoder().encode(rebuilt)!,
+    );
+    final List<CustomerContact> parsed = PcXlsxFixedTemplate.parse(
+      patchedBytes,
+    );
+    expect(parsed, hasLength(1));
+    expect(parsed.single.phone, '13800138000');
+    expect(parsed.single.name, '金地801张三88');
+  });
 }

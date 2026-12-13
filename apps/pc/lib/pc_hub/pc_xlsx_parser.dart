@@ -1,5 +1,7 @@
+import 'dart:convert';
 import 'dart:typed_data';
 
+import 'package:archive/archive.dart';
 import 'package:auto_call_contract/auto_call_contract.dart';
 import 'package:excel/excel.dart';
 
@@ -15,7 +17,7 @@ class PcXlsxParser {
   static List<CustomerContact> parse(Uint8List bytes, {String? sheetName}) {
     final Excel excel;
     try {
-      excel = Excel.decodeBytes(bytes);
+      excel = Excel.decodeBytes(_normalizeStyles(bytes));
     } catch (_) {
       throw const FormatException('不是有效的 xlsx 文件');
     }
@@ -32,6 +34,59 @@ class PcXlsxParser {
       result.addAll(_parseSheet(entry.value, entry.key));
     }
     return result;
+  }
+
+  /// WPS / 部分 Excel 版本会把 41–44 等本地化内置数字格式写进
+  /// `<numFmts>`；`excel` 4.0.6 要求自定义格式编号必须 ≥164，否则直接抛异常。
+  /// 这里仅在内存中把这类编号重排到 164 以上，不改变用户文件。
+  static Uint8List _normalizeStyles(Uint8List bytes) {
+    try {
+      final Archive archive = ZipDecoder().decodeBytes(bytes);
+      final ArchiveFile? styles = archive.findFile('xl/styles.xml');
+      if (styles == null) return bytes;
+      String xml = utf8.decode(styles.content as List<int>);
+      final RegExp numFmtsBlock = RegExp(
+        r'<numFmts\b[^>]*>([\s\S]*?)</numFmts>',
+      );
+      final RegExpMatch? numFmts = numFmtsBlock.firstMatch(xml);
+      if (numFmts == null) return bytes;
+      final RegExp definition = RegExp(
+        r'<numFmt\b[^>]*\bnumFmtId="(\d+)"[^>]*>',
+      );
+      final RegExp idAttribute = RegExp(r'numFmtId="(\d+)"');
+      final Set<int> used = <int>{
+        for (final Match match in idAttribute.allMatches(xml))
+          int.parse(match.group(1)!),
+      };
+      int next = 164;
+      final Map<int, int> remap = <int, int>{};
+      for (final Match match in definition.allMatches(numFmts.group(1)!)) {
+        final int id = int.parse(match.group(1)!);
+        if (id >= 164 || remap.containsKey(id)) continue;
+        while (used.contains(next)) {
+          next++;
+        }
+        remap[id] = next;
+        used.add(next);
+      }
+      if (remap.isEmpty) return bytes;
+      xml = xml.replaceAllMapped(idAttribute, (Match match) {
+        final int? target = remap[int.parse(match.group(1)!)];
+        return 'numFmtId="${target ?? match.group(1)}"';
+      });
+      final Archive out = Archive();
+      for (final ArchiveFile file in archive.files) {
+        if (file.name == 'xl/styles.xml') continue;
+        out.addFile(ArchiveFile(file.name, file.size, file.content));
+      }
+      final List<int> encoded = utf8.encode(xml);
+      out.addFile(ArchiveFile('xl/styles.xml', encoded.length, encoded));
+      final List<int>? zipped = ZipEncoder().encode(out);
+      return zipped == null ? bytes : Uint8List.fromList(zipped);
+    } catch (_) {
+      // 兼容处理失败时退回原始字节，由 decodeBytes 决定是否视为非法文件。
+      return bytes;
+    }
   }
 
   static List<CustomerContact> _parseSheet(Sheet sheet, String name) {
