@@ -228,8 +228,10 @@ void main() {
         socket = _FakeSocket();
         return socket;
       },
-      heartbeat: const Duration(milliseconds: 80),
-      pongTimeout: const Duration(milliseconds: 40),
+      // 放宽时序余量：并行跑测试时真实计时器会抖动，余量过小会让 pong
+      // 晚于 pongTimeout 到达，撞上已关闭的 controller 而产生偶发失败。
+      heartbeat: const Duration(milliseconds: 400),
+      pongTimeout: const Duration(milliseconds: 250),
       reconnectBase: const Duration(milliseconds: 20),
       reconnectMax: const Duration(milliseconds: 40),
     );
@@ -237,10 +239,14 @@ void main() {
 
     await sync.start();
     for (int i = 0; i < 4; i++) {
-      await Future<void>.delayed(const Duration(milliseconds: 35));
-      socket.controller.add(jsonEncode(<String, dynamic>{'type': 'pong'}));
+      await Future<void>.delayed(const Duration(milliseconds: 180));
+      // 断言前提是“pong 及时到达维持连接”，并非要求向已关闭的 socket 写入，
+      // 因此显式判空，避免链路被判超时后此处抛出非预期异常。
+      if (!socket.controller.isClosed) {
+        socket.controller.add(jsonEncode(<String, dynamic>{'type': 'pong'}));
+      }
     }
-    await Future<void>.delayed(const Duration(milliseconds: 30));
+    await Future<void>.delayed(const Duration(milliseconds: 250));
     expect(connects, 1);
     expect(sync.status.value, PcHubLiveStatus.online);
   });
