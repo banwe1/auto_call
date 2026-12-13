@@ -80,6 +80,44 @@ class PcDeviceSession {
   DateTime? latencySentAt;
 }
 
+/// 手机推送被 PC 成功处理后的事件，供桌面 UI 显示接收提示。
+class PcRecordsReceived {
+  const PcRecordsReceived({
+    required this.deviceId,
+    required this.deviceAlias,
+    required this.inserted,
+    required this.updated,
+    required this.receivedAt,
+  });
+
+  final String deviceId;
+  final String deviceAlias;
+  final int inserted;
+  final int updated;
+  final DateTime receivedAt;
+
+  int get totalChanged => inserted + updated;
+
+  String get deviceLabel =>
+      deviceAlias.trim().isEmpty ? deviceId : deviceAlias.trim();
+}
+
+class _PcMergeOutcome {
+  const _PcMergeOutcome({
+    required this.result,
+    required this.inserted,
+    required this.updated,
+    required this.unchanged,
+    required this.ackedIds,
+  });
+
+  final CustomerMergeResult result;
+  final int inserted;
+  final int updated;
+  final int unchanged;
+  final List<String> ackedIds;
+}
+
 /// PC Hub 的最小可运行服务端。
 class PcHubServer {
   PcHubServer({
@@ -120,11 +158,22 @@ class PcHubServer {
   final Map<WebSocket, PcHubAuthContext> _socketAuth =
       <WebSocket, PcHubAuthContext>{};
   final Map<WebSocket, String> _socketIps = <WebSocket, String>{};
+  final Map<String, DateTime> _serverChangedAt = <String, DateTime>{};
+  final Map<String, String> _pendingSyncRequests = <String, String>{};
 
   int _authorizationSeq = 0;
 
   /// 设备上下线 / 进度变化时通知 UI 刷新。
   void Function()? onDevicesChanged;
+
+  /// 手机推送成功写入/更新后通知 UI（用于右下角接收提示）。
+  void Function(PcRecordsReceived event)? onRecordsReceived;
+
+  /// 手机完成强制同步后回执。
+  void Function(String deviceId, bool ok, int pushed, int pulled)?
+  onSyncRequestAck;
+
+  DateTime? _lastRecordsReceivedAt;
 
   /// 首次连接时请求 UI 授权；返回 true 表示同意并信任。
   PcHubAuthorizationHandler? onAuthorizationRequest;
@@ -172,6 +221,13 @@ class PcHubServer {
   /// 最近一次落盘失败信息；正常时为 null。
   String? get persistenceError => _persistenceError;
 
+  /// 最近一次从手机接收到有效变更的时间。
+  DateTime? get lastRecordsReceivedAt => _lastRecordsReceivedAt;
+
+  /// 某台设备是否有未回执的强制同步请求。
+  bool isSyncRequestPending(String deviceId) =>
+      _pendingSyncRequests.containsKey(deviceId);
+
   /// 按 UID 取存储里的原始记录（含墓碑）；不存在返回 null。
   ///
   /// 界面做「操作前快照 / 撤销回退」时需要拿到当前真实版本号，
@@ -197,8 +253,10 @@ class PcHubServer {
   Future<void> _loadPersisted() async {
     try {
       final List<CustomerContact> loaded = await _storage.load();
+      final DateTime loadedAt = DateTime.now().toUtc();
       for (final CustomerContact contact in loaded) {
         _store[contact.uid] = contact;
+        _serverChangedAt[contact.uid] = loadedAt;
       }
       _persistenceError = null;
     } catch (error) {
@@ -305,7 +363,7 @@ class PcHubServer {
       }
 
       if (path == SyncProtocol.pushPath && request.method == 'POST') {
-        await _push(request);
+        await _push(request, auth);
         return;
       }
 
@@ -447,35 +505,99 @@ class PcHubServer {
     }
   }
 
-  Future<void> _push(HttpRequest request) async {
+  Future<void> _push(HttpRequest request, PcHubAuthContext auth) async {
     final Map<String, dynamic> body = await _readJson(request);
     final List<CustomerContact> incoming = _contactsOf(body['records']);
-    final CustomerMergeResult result = _mergeIncoming(incoming);
-    await _json(request.response, HttpStatus.ok, <String, dynamic>{
-      'saved': _toWireList(result.toSave),
-      'toPush': _toWireList(result.toPush),
-      'remoteNewer': result.remoteNewer,
-      'localNewer': result.localNewer,
-    });
+    final _PcMergeOutcome outcome = _applyIncoming(
+      incoming,
+      deviceId: auth.deviceId,
+    );
+    final SyncAck ack = SyncAck(
+      acked: <String, List<String>>{
+        SyncProtocol.entityContact: outcome.ackedIds,
+      },
+      toAdopt: outcome.result.toPush,
+      serverTime: DateTime.now().toUtc(),
+      inserted: outcome.inserted,
+      updated: outcome.updated,
+      unchanged: outcome.unchanged,
+    );
+    final Map<String, dynamic> payload = ack.toJson()
+      ..['saved'] = _toWireList(outcome.result.toSave)
+      ..['toPush'] = _toWireList(outcome.result.toPush)
+      ..['remoteNewer'] = outcome.result.remoteNewer
+      ..['localNewer'] = outcome.result.localNewer;
+    await _json(request.response, HttpStatus.ok, payload);
   }
 
-  CustomerMergeResult _mergeIncoming(List<CustomerContact> incoming) {
+  _PcMergeOutcome _applyIncoming(
+    List<CustomerContact> incoming, {
+    String deviceId = '',
+  }) {
+    final List<String> ackedIds = <String>[];
+    final Set<String> seen = <String>{};
+    for (final CustomerContact contact in incoming) {
+      final String id = contact.recordId.trim();
+      if (id.isEmpty || !seen.add(id)) continue;
+      ackedIds.add(id);
+    }
+
     final CustomerMergeResult result = CustomerSyncEngine.merge(
       local: _store.values.toList(growable: false),
       remote: incoming,
     );
+    int inserted = 0;
+    int updated = 0;
+    int unchanged = 0;
     for (final CustomerContact contact in result.toSave) {
-      _store[contact.uid] = _withPcExtras(contact);
+      final CustomerContact? existing = _store[contact.uid];
+      if (existing == null) {
+        inserted++;
+      } else if (_sameRevision(existing, contact)) {
+        unchanged++;
+      } else {
+        updated++;
+      }
+      _store[contact.uid] = _withPcExtras(contact, fallbackSourceId: deviceId);
+      _serverChangedAt[contact.uid] = DateTime.now().toUtc();
     }
     if (result.toSave.isNotEmpty) {
       unawaited(_persist());
       _broadcast(<String, dynamic>{
-        'type': 'changes',
+        'type': SyncProtocol.msgChanges,
         'records': _toWireList(result.toSave),
       });
     }
-    return result;
+    if (deviceId.isNotEmpty && inserted + updated > 0) {
+      _lastRecordsReceivedAt = DateTime.now();
+      final String alias =
+          deviceRegistry.byDeviceId(deviceId)?.displayAlias ?? '';
+      onRecordsReceived?.call(
+        PcRecordsReceived(
+          deviceId: deviceId,
+          deviceAlias: alias,
+          inserted: inserted,
+          updated: updated,
+          receivedAt: _lastRecordsReceivedAt!,
+        ),
+      );
+    }
+    return _PcMergeOutcome(
+      result: result,
+      inserted: inserted,
+      updated: updated,
+      unchanged: unchanged,
+      ackedIds: ackedIds,
+    );
   }
+
+  CustomerMergeResult _mergeIncoming(List<CustomerContact> incoming) =>
+      _applyIncoming(incoming).result;
+
+  static bool _sameRevision(CustomerContact a, CustomerContact b) =>
+      a.updatedAt == b.updatedAt &&
+      a.version == b.version &&
+      a.deletedAt == b.deletedAt;
 
   /// 供桌面 UI 直接新增/更新联系人：落库、广播给已连接客户端并持久化。
   Future<CustomerContact> upsert(CustomerContact contact) async {
@@ -487,11 +609,13 @@ class PcHubServer {
   Future<void> upsertMany(Iterable<CustomerContact> contacts) async {
     final List<CustomerContact> list = contacts.toList(growable: false);
     if (list.isEmpty) return;
+    final DateTime changedAt = DateTime.now().toUtc();
     for (final CustomerContact contact in list) {
       _store[contact.uid] = contact;
+      _serverChangedAt[contact.uid] = changedAt;
     }
     _broadcast(<String, dynamic>{
-      'type': 'changes',
+      'type': SyncProtocol.msgChanges,
       'records': _toWireList(list),
     });
     await _persist();
@@ -517,8 +641,9 @@ class PcHubServer {
       deletedAt: now,
     );
     _store[uid] = tombstone;
+    _serverChangedAt[uid] = now.toUtc();
     _broadcast(<String, dynamic>{
-      'type': 'changes',
+      'type': SyncProtocol.msgChanges,
       'records': _toWireList(<CustomerContact>[tombstone]),
     });
     await _persist();
@@ -542,10 +667,12 @@ class PcHubServer {
       note: existing.note,
       version: existing.version + 1,
       updatedAt: now,
+      sourceDeviceId: existing.sourceDeviceId,
     );
     _store[uid] = restored;
+    _serverChangedAt[uid] = now.toUtc();
     _broadcast(<String, dynamic>{
-      'type': 'changes',
+      'type': SyncProtocol.msgChanges,
       'records': _toWireList(<CustomerContact>[restored]),
     });
     await _persist();
@@ -585,17 +712,44 @@ class PcHubServer {
       );
       return;
     }
-    if (type == 'push') {
-      final CustomerMergeResult result = _mergeIncoming(
+    if (type == SyncProtocol.msgPush) {
+      final _PcMergeOutcome outcome = _applyIncoming(
         _contactsOf(body['records']),
+        deviceId: auth.deviceId,
+      );
+      final SyncAck ack = SyncAck(
+        acked: <String, List<String>>{
+          SyncProtocol.entityContact: outcome.ackedIds,
+        },
+        toAdopt: outcome.result.toPush,
+        serverTime: DateTime.now().toUtc(),
+        inserted: outcome.inserted,
+        updated: outcome.updated,
+        unchanged: outcome.unchanged,
       );
       socket.add(
         jsonEncode(<String, dynamic>{
-          'type': 'push_ack',
-          'saved': result.toSave.length,
-          'toPush': _toWireList(result.toPush),
+          'type': SyncProtocol.msgPushAck,
+          ...ack.toJson(),
+          'savedCount': outcome.result.toSave.length,
+          'toPush': _toWireList(outcome.result.toPush),
         }),
       );
+      return;
+    }
+    if (type == SyncProtocol.msgSyncRequestAck) {
+      final PcDeviceSession? session = _sessions[socket];
+      final String deviceId = session?.deviceId ?? auth.deviceId;
+      final String requestId = '${body['requestId'] ?? ''}'.trim();
+      final String? pending = _pendingSyncRequests[deviceId];
+      if (pending != null && (requestId.isEmpty || requestId == pending)) {
+        _pendingSyncRequests.remove(deviceId);
+      }
+      final bool ok = body['ok'] as bool? ?? false;
+      final int pushed = (body['pushed'] as num?)?.toInt() ?? 0;
+      final int pulled = (body['pulled'] as num?)?.toInt() ?? 0;
+      onSyncRequestAck?.call(deviceId, ok, pushed, pulled);
+      _notifyDevices();
       return;
     }
     if (type == SyncProtocol.msgHello) {
@@ -743,6 +897,28 @@ class PcHubServer {
     return removed;
   }
 
+  /// 请求某台在线手机立即执行 Push + Pull；离线返回 false。
+  bool requestDeviceSync(String deviceId, {String reason = 'manual'}) {
+    final String requestId = 'sync-${DateTime.now().microsecondsSinceEpoch}';
+    bool sent = false;
+    for (final PcDeviceSession session in _sessions.values) {
+      if (session.deviceId != deviceId) continue;
+      final WebSocket socket = session.socket;
+      if (socket.readyState != WebSocket.open) continue;
+      socket.add(
+        jsonEncode(<String, dynamic>{
+          'type': SyncProtocol.msgSyncRequest,
+          'requestId': requestId,
+          'reason': reason,
+        }),
+      );
+      _pendingSyncRequests[deviceId] = requestId;
+      sent = true;
+    }
+    if (sent) _notifyDevices();
+    return sent;
+  }
+
   /// 在线时刷新会话（重发 hello_ack）；离线返回 false，由 UI 展示重新邀请。
   Future<bool> refreshDeviceSession(String deviceId) async {
     bool found = false;
@@ -832,10 +1008,14 @@ class PcHubServer {
   }
 
   void _removeSocket(WebSocket socket) {
+    final PcDeviceSession? session = _sessions[socket];
     _sockets.remove(socket);
     _sessions.remove(socket);
     _socketAuth.remove(socket);
     _socketIps.remove(socket);
+    if (session != null && !isDeviceOnline(session.deviceId)) {
+      _pendingSyncRequests.remove(session.deviceId);
+    }
     _notifyDevices();
   }
 
@@ -875,33 +1055,33 @@ class PcHubServer {
   List<Map<String, dynamic>> _toWireList(Iterable<CustomerContact> contacts) =>
       contacts.map(_toWire).toList(growable: false);
 
-  /// 单条记录序列化：去掉 note 里 PC 专属的 phone3 / records3，手机端不感知。
-  Map<String, dynamic> _toWire(CustomerContact contact) {
-    final Map<String, dynamic> json = contact.toJson();
-    final Object? rawNote = json['note'];
-    if (rawNote is Map) {
-      final Map<String, dynamic> note = Map<String, dynamic>.from(rawNote);
-      note.remove('phone3');
-      note.remove('records3');
-      json['note'] = note;
-    }
-    return json;
-  }
+  /// 单条记录序列化：电话3/跟进3 与 callLog 都属于同步契约，不再剔除。
+  Map<String, dynamic> _toWire(CustomerContact contact) => contact.toJson();
 
-  /// 手机推送的 note 不含 PC 专属字段；写入前把本地已有的补回，避免被清空。
-  CustomerContact _withPcExtras(CustomerContact incoming) {
+  /// 手机推送的旧版 note 可能缺少 phone3/records3；写入前把本地已有的补回。
+  CustomerContact _withPcExtras(
+    CustomerContact incoming, {
+    String fallbackSourceId = '',
+  }) {
     final CustomerContact? local = _store[incoming.uid];
-    if (local == null) return incoming;
     final Map<String, dynamic> note = Map<String, dynamic>.from(incoming.note);
     bool changed = false;
-    for (final String key in <String>['phone3', 'records3']) {
-      if (note.containsKey(key)) continue;
-      final Object? value = local.note[key];
-      if (value == null) continue;
-      note[key] = value;
-      changed = true;
+    if (local != null) {
+      for (final String key in <String>['phone3', 'records3']) {
+        if (note.containsKey(key)) continue;
+        final Object? value = local.note[key];
+        if (value == null) continue;
+        note[key] = value;
+        changed = true;
+      }
     }
-    if (!changed) return incoming;
+    final String? sourceDeviceId =
+        (incoming.sourceDeviceId != null && incoming.sourceDeviceId!.isNotEmpty)
+        ? incoming.sourceDeviceId
+        : (fallbackSourceId.isNotEmpty
+              ? fallbackSourceId
+              : local?.sourceDeviceId);
+    if (!changed && sourceDeviceId == incoming.sourceDeviceId) return incoming;
     return CustomerContact(
       uid: incoming.uid,
       name: incoming.name,
@@ -914,6 +1094,7 @@ class PcHubServer {
       version: incoming.version,
       updatedAt: incoming.updatedAt,
       deletedAt: incoming.deletedAt,
+      sourceDeviceId: sourceDeviceId,
     );
   }
 
@@ -968,10 +1149,12 @@ class PcHubServer {
       request.uri.queryParameters['since'] ?? '',
     );
     final List<CustomerContact> records = _store.values
-        .where(
-          (CustomerContact contact) =>
-              since == null || contact.updatedAt.isAfter(since),
-        )
+        .where((CustomerContact contact) {
+          if (since == null) return true;
+          final DateTime? changedAt = _serverChangedAt[contact.uid];
+          if (changedAt == null) return true;
+          return !changedAt.isBefore(since);
+        })
         .toList(growable: false);
     await _json(request.response, HttpStatus.ok, <String, dynamic>{
       'protocol': SyncProtocol.version,

@@ -30,11 +30,8 @@ Future<(int, String)> _send(
   return (response.statusCode, text);
 }
 
-PcHubServer _newServer() => PcHubServer(
-  port: 0,
-  pairingCode: _pairingCode,
-  autoApprovePairing: true,
-);
+PcHubServer _newServer() =>
+    PcHubServer(port: 0, pairingCode: _pairingCode, autoApprovePairing: true);
 
 Future<String> _pairDevice(
   HttpClient client,
@@ -59,10 +56,10 @@ Future<String> _pairDevice(
     },
   );
   expect(status, HttpStatus.ok, reason: body);
-  final Map<String, dynamic> paired =
-      jsonDecode(body) as Map<String, dynamic>;
+  final Map<String, dynamic> paired = jsonDecode(body) as Map<String, dynamic>;
   expect(paired['deviceId'], id);
-  final String token = '${paired['token'] ?? ''}'; // security-ignore 测试读取服务端随机令牌，非硬编码凭据
+  final String token =
+      '${paired['token'] ?? ''}'; // security-ignore 测试读取服务端随机令牌，非硬编码凭据
   expect(token, isNotEmpty);
   return token;
 }
@@ -194,11 +191,7 @@ void main() {
     addTearDown(client.close);
     final String base = 'http://127.0.0.1:${server.port}';
     final String deviceId = generateDeviceUuidV4();
-    final String token = await _pairDevice(
-      client,
-      base,
-      deviceId: deviceId,
-    );
+    final String token = await _pairDevice(client, base, deviceId: deviceId);
 
     final WebSocket socket = await WebSocket.connect(
       'ws://127.0.0.1:${server.port}${SyncProtocol.websocketPath}?token=$token',
@@ -235,15 +228,14 @@ void main() {
     );
     approvedServer.onAuthorizationRequest =
         (PcHubAuthorizationRequest request) async {
-      expect(request.deviceName, '待授权手机');
-      return true;
-    };
+          expect(request.deviceName, '待授权手机');
+          return true;
+        };
     await approvedServer.start();
     addTearDown(() async => approvedServer.stop());
     final HttpClient approvedClient = HttpClient();
     addTearDown(approvedClient.close);
-    final String approvedBase =
-        'http://127.0.0.1:${approvedServer.port}';
+    final String approvedBase = 'http://127.0.0.1:${approvedServer.port}';
     final String approvedId = generateDeviceUuidV4();
     await _pairDevice(
       approvedClient,
@@ -262,8 +254,7 @@ void main() {
     addTearDown(() async => rejectedServer.stop());
     final HttpClient rejectedClient = HttpClient();
     addTearDown(rejectedClient.close);
-    final String rejectedBase =
-        'http://127.0.0.1:${rejectedServer.port}';
+    final String rejectedBase = 'http://127.0.0.1:${rejectedServer.port}';
     final (int status, String body) = await _send(
       rejectedClient,
       'POST',
@@ -289,11 +280,7 @@ void main() {
     addTearDown(client.close);
     final String base = 'http://127.0.0.1:${server.port}';
     final String deviceId = generateDeviceUuidV4();
-    final String token = await _pairDevice(
-      client,
-      base,
-      deviceId: deviceId,
-    );
+    final String token = await _pairDevice(client, base, deviceId: deviceId);
 
     await server.addToBlacklist(deviceId);
 
@@ -362,7 +349,7 @@ void main() {
     expect(server.recordCount, 1);
   });
 
-  test('GET /changes 不下发 PC 专属 phone3 / records3', () async {
+  test('GET /changes 下发 phone3 / records3（同步契约完整）', () async {
     final PcHubServer server = _newServer();
     await server.start();
     addTearDown(() async => server.stop());
@@ -391,11 +378,11 @@ void main() {
       token: token,
     );
     expect(status, HttpStatus.ok);
-    expect(body.contains('phone3'), isFalse);
-    expect(body.contains('records3'), isFalse);
+    expect(body.contains('phone3'), isTrue);
+    expect(body.contains('records3'), isTrue);
   });
 
-  test('手机推送同 uid 不清空 PC 专属 phone3 / records3', () async {
+  test('手机推送同 uid 不清空 PC 专属 phone3 / records3，并返回 ACK', () async {
     final PcHubServer server = _newServer();
     await server.start();
     addTearDown(() async => server.stop());
@@ -427,7 +414,7 @@ void main() {
       version: 5,
       updatedAt: DateTime.utc(2026, 12, 10, 10),
     );
-    final (int status, String _) = await _send(
+    final (int status, String responseBody) = await _send(
       client,
       'POST',
       '$base${SyncProtocol.pushPath}',
@@ -437,10 +424,16 @@ void main() {
       },
     );
     expect(status, HttpStatus.ok);
+    final SyncAck ack = SyncAck.fromJson(
+      jsonDecode(responseBody) as Map<String, dynamic>,
+    );
+    expect(ack.isAcked(SyncProtocol.entityContact, 'u_pc'), isTrue);
+    expect(ack.updated, 1);
 
     final CustomerContact stored = server.recordOf('u_pc')!;
     expect(stored.version, 5);
     expect(stored.note['phone3'], '13700000000');
     expect(stored.note['records3'], isNotNull);
+    expect(stored.sourceDeviceId, isNotNull);
   });
 }

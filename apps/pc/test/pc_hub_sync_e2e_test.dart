@@ -50,8 +50,8 @@ void main() {
   });
 
   test('health 公开，未配对与错配对码被拒，配对后拿到 token', () async {
-    final (int healthStatus, Map<String, dynamic> health) =
-        await phone.health();
+    final (int healthStatus, Map<String, dynamic> health) = await phone
+        .health();
     expect(healthStatus, HttpStatus.ok);
     expect(health['status'], 'ok');
     expect(health['pairingRequired'], isTrue);
@@ -61,14 +61,16 @@ void main() {
     final (int deniedStatus, _) = await phone.pull();
     expect(deniedStatus, HttpStatus.unauthorized);
 
-    final (int wrongStatus, Map<String, dynamic> wrong) =
-        await phone.pair('000000');
+    final (int wrongStatus, Map<String, dynamic> wrong) = await phone.pair(
+      '000000',
+    );
     expect(wrongStatus, HttpStatus.unauthorized);
     expect(wrong['error'], 'invalid_pairing_code');
     expect(phone.token, isNull);
 
-    final (int pairStatus, Map<String, dynamic> paired) =
-        await phone.pair(pairingCode);
+    final (int pairStatus, Map<String, dynamic> paired) = await phone.pair(
+      pairingCode,
+    );
     expect(pairStatus, HttpStatus.ok);
     expect(phone.token, isNotNull);
     expect(phone.token, paired['token']);
@@ -140,7 +142,10 @@ void main() {
     expect(pushStatus, HttpStatus.ok);
     expect(recordsOf(accepted, 'saved').single.name, '手机改名');
     expect(accepted['toPush'], isEmpty);
-    expect(server.records.firstWhere((CustomerContact c) => c.uid == 'u1').version, 3);
+    expect(
+      server.records.firstWhere((CustomerContact c) => c.uid == 'u1').version,
+      3,
+    );
 
     // 手机推来时间更旧但版本更高的记录 -> PC 判本地胜，返回 toPush 让手机回写
     await server.upsertMany(<CustomerContact>[
@@ -163,8 +168,9 @@ void main() {
     );
     expect(recordsOf(rejected, 'saved'), isEmpty);
     final List<CustomerContact> handedBack = recordsOf(rejected, 'toPush');
-    final CustomerContact keptByPc =
-        handedBack.firstWhere((CustomerContact c) => c.uid == 'u2');
+    final CustomerContact keptByPc = handedBack.firstWhere(
+      (CustomerContact c) => c.uid == 'u2',
+    );
     expect(keptByPc.name, '李四');
     expect(keptByPc.version, 1);
     expect(rejected['localNewer'], greaterThanOrEqualTo(1));
@@ -173,6 +179,102 @@ void main() {
     expect(
       server.records.firstWhere((CustomerContact c) => c.uid == 'u2').name,
       '李四',
+    );
+  });
+
+  test('重复 push 幂等：记录数不增长，返回 ACK 供手机清队列', () async {
+    await phone.pair(pairingCode);
+    final CustomerContact repeated = _contact(
+      uid: 'dup',
+      name: '重复推送',
+      version: 1,
+      updatedAt: DateTime.utc(2026, 4, 1),
+    );
+
+    final (int firstStatus, Map<String, dynamic> first) = await phone.push(
+      <CustomerContact>[repeated],
+    );
+    expect(firstStatus, HttpStatus.ok);
+    final SyncAck firstAck = SyncAck.fromJson(first);
+    expect(firstAck.inserted, 1);
+    expect(firstAck.isAcked(SyncProtocol.entityContact, 'dup'), isTrue);
+    expect(server.recordCount, 1);
+
+    final (int secondStatus, Map<String, dynamic> second) = await phone.push(
+      <CustomerContact>[repeated],
+    );
+    expect(secondStatus, HttpStatus.ok);
+    final SyncAck secondAck = SyncAck.fromJson(second);
+    expect(secondAck.inserted, 0);
+    expect(secondAck.updated, 0);
+    expect(secondAck.unchanged, 1);
+    expect(secondAck.isAcked(SyncProtocol.entityContact, 'dup'), isTrue);
+    expect(server.recordCount, 1);
+  });
+
+  test('同一请求内重复 recordId 只落一条，保留 updatedAt 最新', () async {
+    await phone.pair(pairingCode);
+
+    final (_, Map<String, dynamic> response) = await phone.push(
+      <CustomerContact>[
+        _contact(
+          uid: 'dup2',
+          name: '旧版本',
+          version: 1,
+          updatedAt: DateTime.utc(2026, 4, 1),
+        ),
+        _contact(
+          uid: 'dup2',
+          name: '新版本',
+          version: 2,
+          updatedAt: DateTime.utc(2026, 4, 3),
+        ),
+        _contact(
+          uid: 'dup2',
+          name: '更旧版本',
+          version: 1,
+          updatedAt: DateTime.utc(2026, 3, 30),
+        ),
+      ],
+    );
+
+    final SyncAck ack = SyncAck.fromJson(response);
+    expect(ack.ackedCount, 1);
+    expect(server.recordCount, 1);
+    expect(server.records.single.name, '新版本');
+    expect(server.records.single.version, 2);
+  });
+
+  test('拉取游标使用 PC serverTime，不依赖手机时钟', () async {
+    await phone.pair(pairingCode);
+    await server.upsertMany(<CustomerContact>[
+      _contact(
+        uid: 'cursor',
+        name: '第一版',
+        version: 1,
+        updatedAt: DateTime.utc(2026, 5, 1),
+      ),
+    ]);
+    final (_, Map<String, dynamic> firstPull) = await phone.pull();
+    final String cursor = firstPull['serverTime'] as String;
+    expect(DateTime.tryParse(cursor), isNotNull);
+
+    await server.upsertMany(<CustomerContact>[
+      _contact(
+        uid: 'cursor',
+        name: '第二版',
+        version: 2,
+        updatedAt: DateTime.utc(2026, 5, 2),
+      ),
+    ]);
+    final (_, Map<String, dynamic> incremental) = await phone.pull(
+      since: DateTime.parse(cursor),
+    );
+    expect(
+      recordsOf(incremental)
+          .firstWhere((CustomerContact contact) => contact.uid == 'cursor')
+          .name,
+      '第二版',
     );
   });
 
