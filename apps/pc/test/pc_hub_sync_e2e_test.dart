@@ -341,4 +341,112 @@ void main() {
     expect(recordsOf(fullPull).single.deleted, isFalse);
     expect(server.records.single.uid, 'u3');
   });
+
+  test('强制同步：PC 发 sync_request，手机回执后清除等待并回调', () async {
+    await phone.pair(pairingCode);
+
+    final List<PcRecordsReceived> received = <PcRecordsReceived>[];
+    server.onRecordsReceived = received.add;
+    final List<(String, bool, int, int)> acks = <(String, bool, int, int)>[];
+    server.onSyncRequestAck =
+        (String deviceId, bool ok, int pushed, int pulled) =>
+            acks.add((deviceId, ok, pushed, pulled));
+
+    final WebSocket socket = await phone.openSocket();
+    final StreamIterator<dynamic> messages = StreamIterator<dynamic>(socket);
+    addTearDown(() async {
+      await messages.cancel();
+      await socket.close();
+    });
+
+    Future<Map<String, dynamic>> nextMessage({
+      Duration timeout = const Duration(seconds: 5),
+    }) async {
+      final bool hasNext = await messages.moveNext().timeout(timeout);
+      expect(hasNext, isTrue, reason: '等待 WebSocket 消息超时');
+      return jsonDecode(messages.current as String) as Map<String, dynamic>;
+    }
+
+    Future<Map<String, dynamic>> nextOfType(String type) async {
+      final Map<String, dynamic> message = await nextMessage();
+      expect(message['type'], type);
+      return message;
+    }
+
+    // 先用 ping/pong 确认服务端已登记该连接。
+    socket.add(jsonEncode(<String, dynamic>{'type': 'ping'}));
+    await nextOfType('pong');
+
+    socket.add(
+      jsonEncode(<String, dynamic>{
+        'type': SyncProtocol.msgHello,
+        'deviceId': phone.deviceId,
+        'deviceName': '测试手机',
+        'platform': 'test',
+      }),
+    );
+    final Map<String, dynamic> hello = await nextMessage();
+    expect(hello['type'], SyncProtocol.msgHelloAck);
+    expect(hello['trusted'], isTrue);
+    expect(hello['serverId'], server.serverId);
+
+    expect(server.isDeviceOnline(phone.deviceId), isTrue);
+    expect(server.requestDeviceSync(phone.deviceId), isTrue);
+    expect(server.isSyncRequestPending(phone.deviceId), isTrue);
+
+    final Map<String, dynamic> request = await nextOfType(
+      SyncProtocol.msgSyncRequest,
+    );
+    final String requestId = '${request['requestId']}';
+    expect(requestId, isNotEmpty);
+    expect(request['reason'], 'manual');
+
+    // 手机按请求执行一次 Push，然后回执实际条数。
+    final (int pushStatus, _) = await phone.push(<CustomerContact>[
+      _contact(
+        uid: 'forced',
+        name: '强制同步',
+        version: 1,
+        updatedAt: DateTime.utc(2026, 6, 1),
+      ),
+    ]);
+    expect(pushStatus, HttpStatus.ok);
+    expect(server.recordCount, 1);
+    expect(received.single.totalChanged, 1);
+    expect(received.single.deviceId, phone.deviceId);
+    expect(server.lastRecordsReceivedAt, isNotNull);
+
+    socket.add(
+      jsonEncode(<String, dynamic>{
+        'type': SyncProtocol.msgSyncRequestAck,
+        'requestId': requestId,
+        'ok': true,
+        'pushed': 1,
+        'pulled': 0,
+      }),
+    );
+
+    final DateTime deadline = DateTime.now().add(const Duration(seconds: 5));
+    while (server.isSyncRequestPending(phone.deviceId) &&
+        DateTime.now().isBefore(deadline)) {
+      await Future<void>.delayed(const Duration(milliseconds: 20));
+    }
+    expect(server.isSyncRequestPending(phone.deviceId), isFalse);
+    expect(acks.single.$1, phone.deviceId);
+    expect(acks.single.$2, isTrue);
+    expect(acks.single.$3, 1);
+    expect(acks.single.$4, 0);
+
+    // 重复推送同一条不产生新记录，也不再触发接收提示。
+    await phone.push(<CustomerContact>[
+      _contact(
+        uid: 'forced',
+        name: '强制同步',
+        version: 1,
+        updatedAt: DateTime.utc(2026, 6, 1),
+      ),
+    ]);
+    expect(server.recordCount, 1);
+    expect(received.length, 1);
+  });
 }
