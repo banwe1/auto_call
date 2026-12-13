@@ -348,9 +348,12 @@ void main() {
     final List<PcRecordsReceived> received = <PcRecordsReceived>[];
     server.onRecordsReceived = received.add;
     final List<(String, bool, int, int)> acks = <(String, bool, int, int)>[];
-    server.onSyncRequestAck =
-        (String deviceId, bool ok, int pushed, int pulled) =>
-            acks.add((deviceId, ok, pushed, pulled));
+    server.onSyncRequestAck = (
+      String deviceId,
+      bool ok,
+      int pushed,
+      int pulled,
+    ) => acks.add((deviceId, ok, pushed, pulled));
 
     final WebSocket socket = await phone.openSocket();
     final StreamIterator<dynamic> messages = StreamIterator<dynamic>(socket);

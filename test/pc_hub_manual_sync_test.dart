@@ -25,7 +25,8 @@ Map<String, dynamic> _recordJson({
     };
 
 class _FakeGateway implements PcHubGateway {
-  _FakeGateway({this.remote = const <CustomerSyncRecord>[], PcHubPushResult? push})
+  _FakeGateway(
+      {this.remote = const <CustomerSyncRecord>[], PcHubPushResult? push})
       : pushResult = push ??
             const PcHubPushResult(
               adopt: <CustomerSyncRecord>[],
