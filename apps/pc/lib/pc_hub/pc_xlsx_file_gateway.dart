@@ -16,7 +16,12 @@ abstract class PcXlsxFileGateway {
 class FileSelectorPcXlsxFileGateway implements PcXlsxFileGateway {
   const FileSelectorPcXlsxFileGateway();
 
-  static const XTypeGroup _xlsxTypeGroup = XTypeGroup(
+  static const XTypeGroup _openTypeGroup = XTypeGroup(
+    label: 'Excel / CSV',
+    extensions: <String>['xlsx', 'xlsm', 'csv'],
+  );
+
+  static const XTypeGroup _saveTypeGroup = XTypeGroup(
     label: 'Excel 工作簿',
     extensions: <String>['xlsx'],
   );
@@ -24,7 +29,7 @@ class FileSelectorPcXlsxFileGateway implements PcXlsxFileGateway {
   @override
   Future<String?> pickOpenXlsxPath() async {
     final XFile? file = await openFile(
-      acceptedTypeGroups: const <XTypeGroup>[_xlsxTypeGroup],
+      acceptedTypeGroups: const <XTypeGroup>[_openTypeGroup],
     );
     final String path = file?.path.trim() ?? '';
     return path.isEmpty ? null : path;
@@ -33,7 +38,7 @@ class FileSelectorPcXlsxFileGateway implements PcXlsxFileGateway {
   @override
   Future<String?> pickSaveXlsxPath(String suggestedName) async {
     final FileSaveLocation? location = await getSaveLocation(
-      acceptedTypeGroups: const <XTypeGroup>[_xlsxTypeGroup],
+      acceptedTypeGroups: const <XTypeGroup>[_saveTypeGroup],
       suggestedName: suggestedName,
     );
     final String path = location?.path.trim() ?? '';

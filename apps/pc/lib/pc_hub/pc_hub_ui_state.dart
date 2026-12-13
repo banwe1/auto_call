@@ -12,6 +12,7 @@ class PcHubUiState {
     this.showFilterRow = false,
     this.searchExpanded = false,
     this.activeTag = '客户',
+    this.tagOrder = const <String>[],
     this.pageSize = 20,
     this.hiddenColumns = const <String>[],
     this.reminderFilter = 'all',
@@ -38,6 +39,9 @@ class PcHubUiState {
 
   /// 当前选中的标签页（Excel 工作表页签）。
   final String activeTag;
+
+  /// 工作表页签的自定义顺序（拖动排序后保存）；未列出的标签接在末尾。
+  final List<String> tagOrder;
 
   /// 每页行数；0 表示「全部」。
   final int pageSize;
@@ -70,6 +74,7 @@ class PcHubUiState {
     bool? showFilterRow,
     bool? searchExpanded,
     String? activeTag,
+    List<String>? tagOrder,
     int? pageSize,
     List<String>? hiddenColumns,
     String? reminderFilter,
@@ -85,6 +90,7 @@ class PcHubUiState {
       showFilterRow: showFilterRow ?? this.showFilterRow,
       searchExpanded: searchExpanded ?? this.searchExpanded,
       activeTag: activeTag ?? this.activeTag,
+      tagOrder: tagOrder ?? this.tagOrder,
       pageSize: pageSize ?? this.pageSize,
       hiddenColumns: hiddenColumns ?? this.hiddenColumns,
       reminderFilter: reminderFilter ?? this.reminderFilter,
@@ -97,13 +103,14 @@ class PcHubUiState {
 
   Map<String, dynamic> toJson() {
     return <String, dynamic>{
-      'version': 3,
+      'version': 4,
       'columnWidths': columnWidths,
       'columnOrder': columnOrder,
       'sortKeys': sortKeys,
       'showFilterRow': showFilterRow,
       'searchExpanded': searchExpanded,
       'activeTag': activeTag,
+      'tagOrder': tagOrder,
       'pageSize': pageSize,
       'hiddenColumns': hiddenColumns,
       'reminderFilter': reminderFilter,
@@ -131,6 +138,16 @@ class PcHubUiState {
       for (final Object? item in rawOrder) {
         if (item is String && item.isNotEmpty && !order.contains(item)) {
           order.add(item);
+        }
+      }
+    }
+
+    final List<String> tagOrder = <String>[];
+    final Object? rawTagOrder = json['tagOrder'];
+    if (rawTagOrder is List) {
+      for (final Object? item in rawTagOrder) {
+        if (item is String && item.isNotEmpty && !tagOrder.contains(item)) {
+          tagOrder.add(item);
         }
       }
     }
@@ -203,6 +220,7 @@ class PcHubUiState {
               (json['activeTag'] as String).trim().isNotEmpty
           ? (json['activeTag'] as String).trim()
           : '客户',
+      tagOrder: tagOrder,
       pageSize: pageSize,
       hiddenColumns: hidden,
       reminderFilter: reminderFilter,
@@ -220,6 +238,7 @@ class PcHubUiState {
     return showFilterRow == other.showFilterRow &&
         searchExpanded == other.searchExpanded &&
         activeTag == other.activeTag &&
+        _listEquals(tagOrder, other.tagOrder) &&
         pageSize == other.pageSize &&
         reminderFilter == other.reminderFilter &&
         dataFontFamily == other.dataFontFamily &&
@@ -237,6 +256,7 @@ class PcHubUiState {
     showFilterRow,
     searchExpanded,
     activeTag,
+    Object.hashAll(tagOrder),
     pageSize,
     reminderFilter,
     dataFontFamily,

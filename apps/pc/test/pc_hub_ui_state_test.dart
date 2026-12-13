@@ -27,6 +27,21 @@ void main() {
       expect(restored.pageSize, 50);
     });
 
+    test('工作表页签顺序 tagOrder 往返保留且可去重', () {
+      const PcHubUiState state = PcHubUiState(
+        activeTag: '微信',
+        tagOrder: <String>['已签', '微信', '外地'],
+      );
+      final PcHubUiState restored = PcHubUiState.fromJson(state.toJson());
+      expect(restored, state);
+      expect(restored.tagOrder, <String>['已签', '微信', '外地']);
+
+      final PcHubUiState deduped = PcHubUiState.fromJson(<String, dynamic>{
+        'tagOrder': <dynamic>['A', 'A', '', 5, 'B'],
+      });
+      expect(deduped.tagOrder, <String>['A', 'B']);
+    });
+
     test('新版界面偏好 JSON 往返并校验非法值', () {
       const PcHubUiState state = PcHubUiState(
         hiddenColumns: <String>['remark', 'records'],

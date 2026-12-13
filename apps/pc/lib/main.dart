@@ -22,13 +22,14 @@ import 'package:auto_call_pc/pc_hub/pc_hub_settings_page.dart';
 import 'package:auto_call_pc/pc_hub/pc_hub_storage.dart';
 import 'package:auto_call_pc/pc_hub/pc_hub_ui_state.dart';
 import 'package:auto_call_pc/pc_hub/table/contact_table.dart';
-import 'package:auto_call_pc/pc_hub/table/contact_records_editor.dart';
 import 'package:auto_call_pc/pc_hub/table/contact_table_columns.dart';
 import 'package:auto_call_pc/pc_hub/table/contact_table_controller.dart';
 import 'package:auto_call_pc/pc_hub/pc_xlsx_file_gateway.dart';
 import 'package:auto_call_pc/pc_hub/pc_xlsx_fixed_template.dart';
-import 'package:auto_call_pc/pc_hub/pc_xlsx_parser.dart';
+import 'package:auto_call_pc/pc_hub/import/pc_contact_importer.dart';
+import 'package:auto_call_pc/pc_hub/import/pc_import_models.dart';
 import 'package:auto_call_pc/pc_hub/tsv_paste.dart';
+import 'package:flutter/gestures.dart' show PointerDeviceKind;
 import 'package:flutter/services.dart'
     show
         Clipboard,
@@ -206,6 +207,15 @@ class _PcHubHomePageState extends State<PcHubHomePage> {
   bool _searchExpanded = false;
   String _activeTag = '客户';
   final Set<String> _extraTags = <String>{};
+
+  /// 工作表页签拖动后的自定义顺序（与 [PcHubUiState.tagOrder] 同步）。
+  List<String> _tagOrder = <String>[];
+
+  /// 底部页签横向滚动控制器（WPS 式导航按钮驱动）。
+  final ScrollController _tagScroll = ScrollController();
+  bool _tagCanLeft = false;
+  bool _tagCanRight = false;
+
   String? _sortKey;
   bool _sortAscending = true;
   final Map<String, String> _filters = <String, String>{};
@@ -284,6 +294,7 @@ class _PcHubHomePageState extends State<PcHubHomePage> {
     _server.onSyncRequestAck = _handleSyncRequestAck;
     _server.onDialAck = _handleDialAck;
     _server.onAuthorizationRequest = _requestAuthorization;
+    _tagScroll.addListener(_updateTagScrollState);
     unawaited(_loadViewState());
     HardwareKeyboard.instance.addHandler(_handleGlobalKey);
     if (widget.autoStart) {
@@ -306,6 +317,7 @@ class _PcHubHomePageState extends State<PcHubHomePage> {
     _recordsToastEntry?.remove();
     _recordsToastEntry = null;
     _tableController.dispose();
+    _tagScroll.dispose();
     HardwareKeyboard.instance.removeHandler(_handleGlobalKey);
     if (_viewStateDirty) unawaited(_saveViewState());
     final PcHubMdnsBroadcaster? mdns = _mdns;
@@ -558,19 +570,48 @@ class _PcHubHomePageState extends State<PcHubHomePage> {
     return result;
   }
 
-  /// 所有标签页：数据里出现的标签 + 空白页签；「客户」固定第一。
+  /// 所有标签页：数据里出现的标签 + 空白页签；「客户」固定第一，
+  /// 其余按用户拖动后的 [_tagOrder] 排序，未记录的新标签按名称追加在末尾。
   List<String> _allTags() {
     final Set<String> tags = <String>{'客户', ..._extraTags};
     for (final CustomerContact contact in _server.records) {
       tags.add(contactTagOf(contact));
     }
-    final List<String> sorted = tags.toList()
-      ..sort((String a, String b) {
-        if (a == '客户') return -1;
-        if (b == '客户') return 1;
-        return a.compareTo(b);
-      });
-    return sorted;
+    final List<String> result = <String>['客户'];
+    for (final String tag in _tagOrder) {
+      if (tag != '客户' && tags.contains(tag) && !result.contains(tag)) {
+        result.add(tag);
+      }
+    }
+    final List<String> rest =
+        tags.where((String tag) => !result.contains(tag)).toList()..sort();
+    result.addAll(rest);
+    return result;
+  }
+
+  /// 把当前标签顺序写回界面状态（300ms 防抖持久化）。
+  void _persistTagOrder() {
+    _viewState = _viewState.copyWith(tagOrder: List<String>.of(_tagOrder));
+    _markViewStateDirty();
+  }
+
+  /// 拖动排序：把 [from] 移动到 [to] 的位置（「客户」固定第一，不参与）。
+  void _reorderTag(String from, String to) {
+    if (from == to || from == '客户' || to == '客户') return;
+    final List<String> all = _allTags();
+    for (final String tag in all) {
+      if (tag != '客户' && !_tagOrder.contains(tag)) _tagOrder.add(tag);
+    }
+    _tagOrder.removeWhere(
+      (String tag) => tag != '客户' && !all.contains(tag),
+    );
+    final int fromIndex = _tagOrder.indexOf(from);
+    final int toIndex = _tagOrder.indexOf(to);
+    if (fromIndex < 0 || toIndex < 0) return;
+    final String moved = _tagOrder.removeAt(fromIndex);
+    _tagOrder.insert(toIndex, moved);
+    setState(() {});
+    _persistTagOrder();
   }
 
   int _pagesFor(int total) {
@@ -833,42 +874,64 @@ class _PcHubHomePageState extends State<PcHubHomePage> {
     setState(() {});
   }
 
-  /// 跟进记录编辑：整条重建，`note[groupKey]` 存 `[{at, text}]`（清空则删键）。
-  Future<void> _applyRecordsEdit(
+  /// 追加一条跟进记录：在现有记录末尾追加 `{at: now, text}`，防抖落库。
+  void _appendRecord(
     CustomerContact contact,
     String groupKey,
-  ) async {
+    String text,
+  ) {
+    final String value = text.trim();
+    if (value.isEmpty) return;
     final CustomerContact current = _inlineDrafts[contact.uid] ?? contact;
-    String title = '电话1跟进记录';
-    if (groupKey == 'records2') title = '电话2跟进记录';
-    if (groupKey == 'records3') title = '电话3跟进记录';
-    await showContactRecordsEditor(
-      context: context,
-      title: title,
-      initial: ContactGridAdapter.recordItems(current.note[groupKey]),
-      onSave: (List<Map<String, dynamic>> items) {
-        final Map<String, dynamic> note = <String, dynamic>{...current.note};
-        if (items.isEmpty) {
-          note.remove(groupKey);
-        } else {
-          note[groupKey] = items;
-        }
-        final CustomerContact updated = CustomerContact(
-          uid: current.uid,
-          name: current.name,
-          phone: current.phone,
-          phone2: current.phone2,
-          tag: current.tag,
-          rating: current.rating,
-          createdAt: current.createdAt,
-          note: note,
-          version: current.version + 1,
-          updatedAt: DateTime.now(),
-          deletedAt: current.deletedAt,
-        );
-        _queueContactUpdate(updated);
-      },
+    final List<Map<String, dynamic>> items =
+        ContactGridAdapter.recordItems(current.note[groupKey]).toList();
+    items.add(<String, dynamic>{
+      'at': DateTime.now().toIso8601String(),
+      'text': value,
+    });
+    _writeRecords(current, groupKey, items);
+  }
+
+  /// 移除第 index 条跟进记录（清空则删键），防抖落库。
+  void _deleteRecord(
+    CustomerContact contact,
+    String groupKey,
+    int index,
+  ) {
+    final CustomerContact current = _inlineDrafts[contact.uid] ?? contact;
+    final List<Map<String, dynamic>> items =
+        ContactGridAdapter.recordItems(current.note[groupKey]).toList();
+    if (index < 0 || index >= items.length) return;
+    items.removeAt(index);
+    _writeRecords(current, groupKey, items);
+  }
+
+  /// 写回某组跟进记录：`note[groupKey]` 存 `[{at, text}]`（空则删键）。
+  void _writeRecords(
+    CustomerContact current,
+    String groupKey,
+    List<Map<String, dynamic>> items,
+  ) {
+    final Map<String, dynamic> note = <String, dynamic>{...current.note};
+    if (items.isEmpty) {
+      note.remove(groupKey);
+    } else {
+      note[groupKey] = items;
+    }
+    final CustomerContact updated = CustomerContact(
+      uid: current.uid,
+      name: current.name,
+      phone: current.phone,
+      phone2: current.phone2,
+      tag: current.tag,
+      rating: current.rating,
+      createdAt: current.createdAt,
+      note: note,
+      version: current.version + 1,
+      updatedAt: DateTime.now(),
+      deletedAt: current.deletedAt,
     );
+    _queueContactUpdate(updated);
   }
 
   /// 读取表格外观状态；读失败按默认值继续，不影响联系人数据。
@@ -880,6 +943,7 @@ class _PcHubHomePageState extends State<PcHubHomePage> {
       _filterRowVisible = state.showFilterRow;
       _searchExpanded = state.searchExpanded;
       _activeTag = state.activeTag;
+      _tagOrder = List<String>.of(state.tagOrder);
       _pageSize = state.pageSize;
       if (!<int>[0, 20, 50, 100].contains(_pageSize)) _pageSize = 20;
       if (state.sortKeys.isNotEmpty) {
@@ -1491,7 +1555,10 @@ class _PcHubHomePageState extends State<PcHubHomePage> {
     if (mounted) setState(() {});
   }
 
-  /// 用系统「打开文件」对话框选 xlsx，解析后走合并引擎落库。
+  /// 用系统「打开文件」对话框选 Excel/CSV，解析后走合并引擎落库。
+  ///
+  /// 解析走 `PcContactImporter`（§16.4.3）：行级容错、电话号码清洗、
+  /// X/Y/Z 通话记录、失败行汇总，导入完成时把跳过/补年份等计入提示。
   Future<void> _importTemplate() async {
     final PcXlsxFileGateway gateway =
         widget.fileGateway ?? const FileSelectorPcXlsxFileGateway();
@@ -1500,15 +1567,31 @@ class _PcHubHomePageState extends State<PcHubHomePage> {
       if (path == null) return; // 用户取消
       await _flushPendingEdits();
       final Uint8List bytes = await File(path).readAsBytes();
-      final List<CustomerContact> contacts = PcXlsxParser.parse(bytes);
-      if (contacts.isEmpty) {
-        _toast('未从所选文件解析到联系人');
+      final PcContactImportResult imported = PcContactImporter.importBytes(
+        bytes,
+        fileName: path,
+      );
+      if (imported.contacts.isEmpty) {
+        final String skippedNote = imported.skippedCount > 0
+            ? '（跳过 ${imported.skippedCount} 行）'
+            : '';
+        _toast('未从所选文件解析到联系人$skippedNote');
         return;
       }
-      final CustomerMergeResult result = await _server.importContacts(contacts);
+      final CustomerMergeResult result =
+          await _server.importContacts(imported.contacts);
       if (mounted) setState(() {});
+      final List<String> extras = <String>[
+        if (imported.skippedCount > 0) '跳过 ${imported.skippedCount} 行',
+        if (imported.autoFilledYearCount > 0)
+          '补年份 ${imported.autoFilledYearCount} 条',
+        if (imported.invalidCallLogCount > 0)
+          '异常通话 ${imported.invalidCallLogCount} 行',
+      ];
+      final String extraText = extras.isEmpty ? '' : '；${extras.join('、')}';
       _toast(
-        '导入完成：保存 ${result.toSave.length} 条，本地待推送 ${result.toPush.length} 条',
+        '导入完成：保存 ${result.toSave.length} 条，'
+        '本地待推送 ${result.toPush.length} 条$extraText',
       );
     } catch (error) {
       _toast('导入失败：$error');
@@ -1679,7 +1762,8 @@ class _PcHubHomePageState extends State<PcHubHomePage> {
                       rows: pageRows,
                       controller: _tableController,
                       onCellCommit: _applyInlineEdit,
-                      onRecordsEdit: _applyRecordsEdit,
+                      onRecordAppend: _appendRecord,
+                      onRecordDelete: _deleteRecord,
                       autoEditUid: _autoEditUid,
                       onEditRequested: (CustomerContact contact) =>
                           _openEditor(existing: contact),
@@ -2239,6 +2323,10 @@ class _PcHubHomePageState extends State<PcHubHomePage> {
     int pages,
   ) {
     final int safePages = pages < 1 ? 1 : pages;
+    // 标签数量/宽度变化后，下一帧重算左右可用性。
+    WidgetsBinding.instance.addPostFrameCallback(
+      (_) => _updateTagScrollState(),
+    );
     return Container(
       height: 42,
       decoration: const BoxDecoration(
@@ -2246,23 +2334,65 @@ class _PcHubHomePageState extends State<PcHubHomePage> {
       ),
       child: Row(
         children: <Widget>[
+          // 左侧 WPS 式四向滚动按钮（未溢出/到头尾时自动置灰）。
+          _tagNavButton(
+            Icons.first_page,
+            _tagCanLeft,
+            () => _scrollTagsToEdge(true),
+          ),
+          _tagNavButton(
+            Icons.chevron_left,
+            _tagCanLeft,
+            () => _scrollTagsBy(-200),
+          ),
+          _tagNavButton(
+            Icons.chevron_right,
+            _tagCanRight,
+            () => _scrollTagsBy(200),
+          ),
+          _tagNavButton(
+            Icons.last_page,
+            _tagCanRight,
+            () => _scrollTagsToEdge(false),
+          ),
+          const SizedBox(width: 4),
+          // 中间：横向滚动标签区（隐藏原生滚动条，长按拖动可重排）。
           Expanded(
-            child: SingleChildScrollView(
-              scrollDirection: Axis.horizontal,
-              child: Row(
-                crossAxisAlignment: CrossAxisAlignment.end,
-                children: <Widget>[
-                  for (final String tag in tags)
-                    _buildTagTab(tag, tag == activeTag),
-                  IconButton(
-                    tooltip: '新建标签页',
-                    visualDensity: VisualDensity.compact,
-                    icon: const Icon(Icons.add, size: 18),
-                    onPressed: _createTag,
-                  ),
-                ],
+            child: ScrollConfiguration(
+              behavior: ScrollConfiguration.of(context).copyWith(
+                scrollbars: false,
+                dragDevices: const <PointerDeviceKind>{
+                  PointerDeviceKind.touch,
+                  PointerDeviceKind.mouse,
+                  PointerDeviceKind.trackpad,
+                  PointerDeviceKind.stylus,
+                },
+              ),
+              child: SingleChildScrollView(
+                controller: _tagScroll,
+                scrollDirection: Axis.horizontal,
+                child: Row(
+                  crossAxisAlignment: CrossAxisAlignment.end,
+                  children: <Widget>[
+                    for (final String tag in tags)
+                      _buildDraggableTab(tag, tag == activeTag),
+                    IconButton(
+                      tooltip: '新建标签页',
+                      visualDensity: VisualDensity.compact,
+                      icon: const Icon(Icons.add, size: 18),
+                      onPressed: _createTag,
+                    ),
+                  ],
+                ),
               ),
             ),
+          ),
+          // 右侧：工作表导航浮层入口。
+          IconButton(
+            tooltip: '工作表导航',
+            visualDensity: VisualDensity.compact,
+            icon: const Icon(Icons.list, size: 18, color: Color(0xFF667085)),
+            onPressed: _showSheetNavPanel,
           ),
           Text(
             '共 $total 条',
@@ -2331,63 +2461,272 @@ class _PcHubHomePageState extends State<PcHubHomePage> {
         .where((CustomerContact contact) => contactTagOf(contact) == tag)
         .length;
     final bool closable = tag != '客户' && count == 0;
-    return InkWell(
-      onTap: () => _setActiveTag(tag),
-      onLongPress: () => _renameTag(tag),
-      onSecondaryTap: () => _renameTag(tag),
-      child: Container(
-        margin: const EdgeInsets.only(right: 4),
-        padding: const EdgeInsets.symmetric(horizontal: 14),
-        height: 36,
-        decoration: BoxDecoration(
-          border: Border(
-            bottom: BorderSide(
-              color: active ? const Color(0xFF175CD3) : Colors.transparent,
-              width: active ? 2 : 0,
+    return GestureDetector(
+      onSecondaryTapDown: (TapDownDetails d) =>
+          _showTabContextMenu(tag, d.globalPosition),
+      child: InkWell(
+        onTap: () => _setActiveTag(tag),
+        hoverColor: const Color(0xFFF2F4F7),
+        borderRadius: BorderRadius.circular(6),
+        child: Container(
+          margin: const EdgeInsets.only(right: 4),
+          padding: const EdgeInsets.symmetric(horizontal: 14),
+          height: 36,
+          decoration: BoxDecoration(
+            border: Border(
+              bottom: BorderSide(
+                color: active ? const Color(0xFF175CD3) : Colors.transparent,
+                width: active ? 2 : 0,
+              ),
             ),
           ),
-        ),
-        child: Row(
-          mainAxisSize: MainAxisSize.min,
-          children: <Widget>[
-            Text(
-              tag,
-              style: TextStyle(
-                fontSize: 13,
-                fontWeight: active ? FontWeight.w700 : FontWeight.w400,
-                color: active
-                    ? const Color(0xFF175CD3)
-                    : const Color(0xFF667085),
+          child: Row(
+            mainAxisSize: MainAxisSize.min,
+            children: <Widget>[
+              Text(
+                tag,
+                style: TextStyle(
+                  fontSize: 13,
+                  fontWeight: active ? FontWeight.w700 : FontWeight.w400,
+                  color: active
+                      ? const Color(0xFF175CD3)
+                      : const Color(0xFF667085),
+                ),
               ),
-            ),
-            if (count > 0)
-              Padding(
-                padding: const EdgeInsets.only(left: 4),
-                child: Text(
-                  '$count',
-                  style: const TextStyle(
-                    fontSize: 11,
-                    color: Color(0xFF98A2B3),
+              if (count > 0)
+                Padding(
+                  padding: const EdgeInsets.only(left: 4),
+                  child: Text(
+                    '$count',
+                    style: const TextStyle(
+                      fontSize: 11,
+                      color: Color(0xFF98A2B3),
+                    ),
                   ),
                 ),
-              ),
-            if (closable)
-              InkWell(
-                onTap: () => _closeTag(tag),
-                child: const Padding(
-                  padding: EdgeInsets.only(left: 4),
-                  child: Icon(Icons.close, size: 13, color: Color(0xFF98A2B3)),
+              if (closable)
+                InkWell(
+                  onTap: () => _closeTag(tag),
+                  child: const Padding(
+                    padding: EdgeInsets.only(left: 4),
+                    child: Icon(Icons.close, size: 13, color: Color(0xFF98A2B3)),
+                  ),
                 ),
-              ),
-          ],
+            ],
+          ),
         ),
       ),
+    );
+  }
+
+  /// 每个页签包一层拖动/接收，实现 WPS 式拖动排序（「客户」固定第一不可拖）。
+  Widget _buildDraggableTab(String tag, bool active) {
+    final Widget tab = _buildTagTab(tag, active);
+    if (tag == '客户') return tab;
+    return LongPressDraggable<String>(
+      data: tag,
+      axis: Axis.horizontal,
+      feedback: Material(
+        color: Colors.transparent,
+        child: Container(
+          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+          decoration: BoxDecoration(
+            color: Colors.white,
+            borderRadius: BorderRadius.circular(6),
+            boxShadow: const <BoxShadow>[
+              BoxShadow(color: Color(0x22000000), blurRadius: 8),
+            ],
+          ),
+          child: Text(
+            tag,
+            style: const TextStyle(fontSize: 13, color: Color(0xFF175CD3)),
+          ),
+        ),
+      ),
+      childWhenDragging: Opacity(opacity: 0.4, child: tab),
+      child: DragTarget<String>(
+        onWillAcceptWithDetails: (DragTargetDetails<String> d) => d.data != tag,
+        onAcceptWithDetails: (DragTargetDetails<String> d) =>
+            _reorderTag(d.data, tag),
+        builder:
+            (BuildContext ctx, List<String?> candidates, List<dynamic> rejected) =>
+                tab,
+      ),
+    );
+  }
+
+  /// 左侧四向导航小按钮。
+  Widget _tagNavButton(IconData icon, bool enabled, VoidCallback onTap) {
+    return InkWell(
+      onTap: enabled ? onTap : null,
+      child: SizedBox(
+        width: 26,
+        height: 36,
+        child: Icon(
+          icon,
+          size: 18,
+          color: enabled ? const Color(0xFF667085) : const Color(0xFFC0C4CC),
+        ),
+      ),
+    );
+  }
+
+  /// 根据当前滚动偏移更新左右按钮可用性。
+  void _updateTagScrollState() {
+    if (!mounted) return;
+    bool canLeft = false;
+    bool canRight = false;
+    if (_tagScroll.hasClients) {
+      canLeft = _tagScroll.offset > 0.5;
+      canRight = _tagScroll.offset < _tagScroll.position.maxScrollExtent - 0.5;
+    }
+    if (canLeft != _tagCanLeft || canRight != _tagCanRight) {
+      setState(() {
+        _tagCanLeft = canLeft;
+        _tagCanRight = canRight;
+      });
+    }
+  }
+
+  void _scrollTagsBy(double dx) {
+    if (!_tagScroll.hasClients) return;
+    final double target = (_tagScroll.offset + dx).clamp(
+      0.0,
+      _tagScroll.position.maxScrollExtent,
+    );
+    _tagScroll.animateTo(
+      target,
+      duration: const Duration(milliseconds: 200),
+      curve: Curves.easeOut,
+    );
+  }
+
+  void _scrollTagsToEdge(bool isStart) {
+    if (!_tagScroll.hasClients) return;
+    final double target = isStart ? 0.0 : _tagScroll.position.maxScrollExtent;
+    _tagScroll.animateTo(
+      target,
+      duration: const Duration(milliseconds: 240),
+      curve: Curves.easeOut,
     );
   }
 
   void _persistActiveTag() {
     _viewState = _viewState.copyWith(activeTag: _activeTag);
     _markViewStateDirty();
+  }
+
+  /// 页签右键菜单：重命名 / 删除工作表 / 定位到该表。
+  Future<void> _showTabContextMenu(String tag, Offset globalPosition) async {
+    final bool canDelete =
+        tag != '客户' &&
+        _server.records
+            .where((CustomerContact contact) => contactTagOf(contact) == tag)
+            .isEmpty;
+    final RelativeRect position = RelativeRect.fromLTRB(
+      globalPosition.dx,
+      globalPosition.dy,
+      globalPosition.dx,
+      globalPosition.dy,
+    );
+    final String? action = await showMenu<String>(
+      context: context,
+      position: position,
+      items: <PopupMenuEntry<String>>[
+        const PopupMenuItem<String>(value: 'rename', child: Text('重命名')),
+        PopupMenuItem<String>(
+          value: 'delete',
+          enabled: canDelete,
+          child: Text(
+            canDelete ? '删除工作表' : '删除工作表（默认/非空不可删）',
+            style: TextStyle(
+              color: canDelete ? null : const Color(0xFFB8C0CC),
+            ),
+          ),
+        ),
+        const PopupMenuItem<String>(value: 'locate', child: Text('定位到该表')),
+      ],
+    );
+    if (action == null || !mounted) return;
+    switch (action) {
+      case 'rename':
+        await _renameTag(tag);
+      case 'delete':
+        if (canDelete) _closeTag(tag);
+      case 'locate':
+        _setActiveTag(tag);
+    }
+  }
+
+  /// 工作表导航浮层：竖排滚动列表，高亮当前，点击切换并关闭。
+  Future<void> _showSheetNavPanel() async {
+    final List<String> tags = _allTags();
+    final String? picked = await showDialog<String>(
+      context: context,
+      builder: (BuildContext ctx) {
+        return Dialog(
+          alignment: Alignment.bottomLeft,
+          insetPadding: const EdgeInsets.only(left: 16, right: 16, bottom: 56),
+          child: ConstrainedBox(
+            constraints: const BoxConstraints(maxWidth: 280, maxHeight: 360),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: <Widget>[
+                const Padding(
+                  padding: EdgeInsets.all(12),
+                  child: Text(
+                    '工作表导航',
+                    style: TextStyle(fontWeight: FontWeight.w600),
+                  ),
+                ),
+                Flexible(
+                  child: ListView(
+                    shrinkWrap: true,
+                    children: <Widget>[
+                      for (final String tag in tags)
+                        ListTile(
+                          dense: true,
+                          selected: tag == _activeTag,
+                          selectedTileColor: const Color(0xFFEEF3FA),
+                          leading: Icon(
+                            tag == _activeTag
+                                ? Icons.check_circle
+                                : Icons.article_outlined,
+                            size: 18,
+                            color: tag == _activeTag
+                                ? const Color(0xFF175CD3)
+                                : const Color(0xFF667085),
+                          ),
+                          title: Text(
+                            tag,
+                            style: TextStyle(
+                              fontWeight: tag == _activeTag
+                                  ? FontWeight.w700
+                                  : FontWeight.w400,
+                              color: tag == _activeTag
+                                  ? const Color(0xFF175CD3)
+                                  : const Color(0xFF344054),
+                            ),
+                          ),
+                          trailing: Text(
+                            '${_server.records.where((CustomerContact c) => contactTagOf(c) == tag).length}',
+                            style: const TextStyle(
+                              fontSize: 12,
+                              color: Color(0xFF98A2B3),
+                            ),
+                          ),
+                          onTap: () => Navigator.of(ctx).pop(tag),
+                        ),
+                    ],
+                  ),
+                ),
+              ],
+            ),
+          ),
+        );
+      },
+    );
+    if (picked != null && mounted) _setActiveTag(picked);
   }
 
   Future<void> _createTag() async {
@@ -2401,10 +2740,12 @@ class _PcHubHomePageState extends State<PcHubHomePage> {
     }
     setState(() {
       _extraTags.add(name);
+      if (!_tagOrder.contains(name)) _tagOrder.add(name);
       _activeTag = name;
       _page = 0;
     });
     _persistActiveTag();
+    _persistTagOrder();
   }
 
   Future<void> _renameTag(String oldTag) async {
@@ -2436,10 +2777,17 @@ class _PcHubHomePageState extends State<PcHubHomePage> {
     setState(() {
       _extraTags.remove(oldTag);
       if (affected.isEmpty) _extraTags.add(name);
+      final int oi = _tagOrder.indexOf(oldTag);
+      if (oi >= 0) {
+        _tagOrder[oi] = name;
+      } else if (!_tagOrder.contains(name)) {
+        _tagOrder.add(name);
+      }
       _activeTag = name;
       _page = 0;
     });
     _persistActiveTag();
+    _persistTagOrder();
     _toast('已重命名标签页：$oldTag → $name');
   }
 
@@ -2447,10 +2795,12 @@ class _PcHubHomePageState extends State<PcHubHomePage> {
     if (tag == '客户') return;
     setState(() {
       _extraTags.remove(tag);
+      _tagOrder.remove(tag);
       if (_activeTag == tag) _activeTag = '客户';
       _page = 0;
     });
     _persistActiveTag();
+    _persistTagOrder();
   }
 
   Future<String?> _promptTagName(String title, String initial) async {

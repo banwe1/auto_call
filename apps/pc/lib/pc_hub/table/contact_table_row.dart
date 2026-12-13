@@ -1,4 +1,6 @@
 import 'package:auto_call_contract/auto_call_contract.dart';
+import 'package:auto_call_pc/pc_hub/contact_grid_adapter.dart';
+import 'package:auto_call_pc/pc_hub/table/contact_records_cell.dart';
 import 'package:auto_call_pc/pc_hub/table/contact_table_cell.dart';
 import 'package:auto_call_pc/pc_hub/table/contact_table_columns.dart';
 import 'package:material_ui/material_ui.dart';
@@ -14,7 +16,8 @@ class ContactTableRow extends StatefulWidget {
     required this.columns,
     required this.widths,
     this.onCellCommit,
-    this.onRecordsEdit,
+    this.onRecordAppend,
+    this.onRecordDelete,
     this.autoEditKey,
     this.today,
     this.dataFontFamily = '',
@@ -40,8 +43,13 @@ class ContactTableRow extends StatefulWidget {
   )?
   onCellCommit;
 
-  /// 跟进记录编辑回调（contact, groupKey）。
-  final void Function(CustomerContact contact, String groupKey)? onRecordsEdit;
+  /// 追加一条跟进记录（contact, groupKey, 内容）。
+  final void Function(CustomerContact contact, String groupKey, String text)?
+  onRecordAppend;
+
+  /// 移除第 index 条跟进记录（contact, groupKey, index）。
+  final void Function(CustomerContact contact, String groupKey, int index)?
+  onRecordDelete;
 
   /// 需要自动进入编辑的列 key（新增草稿行自动聚焦姓名）。
   final String? autoEditKey;
@@ -64,7 +72,6 @@ class _ContactTableRowState extends State<ContactTableRow> {
   static const Color _text = Color(0xFF1F2937);
   static const Color _hover = Color(0xFFF7FAFF);
   static const Color _zebra = Color(0xFFF7F9FC);
-  static const Color _muted = Color(0xFF98A2B3);
 
   @override
   Widget build(BuildContext context) {
@@ -115,42 +122,26 @@ class _ContactTableRowState extends State<ContactTableRow> {
       today: widget.today,
     );
 
-    // 跟进记录列：点击打开记录编辑卡片（不进入行内编辑）。
+    // 跟进记录列：逐条展示，点按就地追加（无二级弹窗），Hover 显示移除图标。
     if (column.key == 'records' ||
         column.key == 'records2' ||
         column.key == 'records3') {
-      final String text = contactCellText(column, widget.contact);
-      final bool empty = text.isEmpty;
+      final List<Map<String, dynamic>> items = ContactGridAdapter.recordItems(
+        widget.contact.note[column.key],
+      );
       return SizedBox(
         width: width,
-        child: MouseRegion(
-          cursor: SystemMouseCursors.click,
-          child: GestureDetector(
-            behavior: HitTestBehavior.opaque,
-            onTap: () =>
-                widget.onRecordsEdit?.call(widget.contact, column.key),
-            child: Container(
-              padding: const EdgeInsets.symmetric(
-                horizontal: kCellHorizontalPadding,
-                vertical: kCellVerticalPadding,
-              ),
-              alignment: _alignmentOf(column),
-              child: Text(
-                empty ? '点击添加记录' : text,
-                maxLines: null,
-                overflow: TextOverflow.clip,
-                softWrap: true,
-                style: TextStyle(
-                  fontSize: widget.dataFontSize,
-                  height: 1.35,
-                  fontFamily: widget.dataFontFamily.isEmpty
-                      ? null
-                      : widget.dataFontFamily,
-                  color: empty ? _muted : (rowForeground ?? _text),
-                ),
-              ),
-            ),
-          ),
+        child: RecordsCell(
+          groupKey: column.key,
+          items: items,
+          width: width,
+          fontFamily: widget.dataFontFamily,
+          fontSize: widget.dataFontSize,
+          foreground: rowForeground,
+          onAppend: (String text) =>
+              widget.onRecordAppend?.call(widget.contact, column.key, text),
+          onDelete: (int index) =>
+              widget.onRecordDelete?.call(widget.contact, column.key, index),
         ),
       );
     }

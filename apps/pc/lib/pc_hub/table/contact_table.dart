@@ -18,7 +18,8 @@ class ContactTable extends StatefulWidget {
     required this.controller,
     required this.onEditRequested,
     this.onCellCommit,
-    this.onRecordsEdit,
+    this.onRecordAppend,
+    this.onRecordDelete,
     this.autoEditUid,
     this.sortKey,
     this.sortAscending = true,
@@ -50,8 +51,13 @@ class ContactTable extends StatefulWidget {
   )?
   onCellCommit;
 
-  /// 跟进记录编辑回调（contact, groupKey）。
-  final void Function(CustomerContact contact, String groupKey)? onRecordsEdit;
+  /// 追加一条跟进记录（contact, groupKey, 内容）。
+  final void Function(CustomerContact contact, String groupKey, String text)?
+  onRecordAppend;
+
+  /// 移除第 index 条跟进记录（contact, groupKey, index）。
+  final void Function(CustomerContact contact, String groupKey, int index)?
+  onRecordDelete;
 
   /// 需要自动进入编辑的行 UID（新增草稿行）。
   final String? autoEditUid;
@@ -285,6 +291,11 @@ class _ContactTableState extends State<ContactTable> {
     final Map<String, double> widths = <String, double>{
       for (final ContactTableColumn c in columns) c.key: _widthOf(c),
     };
+    // 记录列底部常驻“添加记录”一行，需额外预留高度，避免渲染溢出。
+    final bool hasRecordsColumn = columns.any(
+      (ContactTableColumn c) =>
+          c.key == 'records' || c.key == 'records2' || c.key == 'records3',
+    );
     final List<double> heights = widget.rows
         .map(
           (CustomerContact contact) =>
@@ -294,7 +305,8 @@ class _ContactTableState extends State<ContactTable> {
                 widths: widths,
                 fontSize: widget.dataFontSize,
                 fontFamily: widget.dataFontFamily,
-              ),
+              ) +
+              (hasRecordsColumn ? 18 : 0),
         )
         .toList(growable: false);
     final double headerHeight = 36 + (widget.showFilterRow ? 36 : 0);
@@ -342,7 +354,8 @@ class _ContactTableState extends State<ContactTable> {
                                         today: widget.today,
                                         onEdit: widget.onEditRequested,
                                         onCellCommit: widget.onCellCommit,
-                                        onRecordsEdit: widget.onRecordsEdit,
+                                        onRecordAppend: widget.onRecordAppend,
+                                        onRecordDelete: widget.onRecordDelete,
                                         autoEditKey:
                                             widget.autoEditUid == contact.uid
                                             ? 'name'
