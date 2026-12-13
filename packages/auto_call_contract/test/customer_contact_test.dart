@@ -15,6 +15,7 @@ CustomerContact buildContact({
   int version = 1,
   DateTime? updatedAt,
   DateTime? deletedAt,
+  String? sourceDeviceId,
 }) {
   return CustomerContact(
     uid: uid,
@@ -28,6 +29,7 @@ CustomerContact buildContact({
     version: version,
     updatedAt: updatedAt ?? DateTime.utc(2026, 1, 2, 10),
     deletedAt: deletedAt,
+    sourceDeviceId: sourceDeviceId,
   );
 }
 
@@ -79,6 +81,36 @@ void main() {
       // updatedAt 缺失时回退到 createdAt，避免排序把空值当"最新"。
       expect(decoded.updatedAt, decoded.createdAt);
       expect(decoded.deleted, isFalse);
+    });
+
+    test('recordId 与 uid 同值，sourceDeviceId 可往返', () {
+      final CustomerContact original = buildContact(
+        sourceDeviceId: 'phone-device-1',
+      );
+      final Map<String, dynamic> json = original.toJson();
+
+      expect(original.recordId, 'u1');
+      expect(json['recordId'], 'u1');
+      expect(json['sourceDeviceId'], 'phone-device-1');
+
+      final CustomerContact decoded = CustomerContact.fromJson(json);
+      expect(decoded.uid, 'u1');
+      expect(decoded.recordId, 'u1');
+      expect(decoded.sourceDeviceId, 'phone-device-1');
+    });
+
+    test('旧载体只有 recordId 时回退为 uid', () {
+      final CustomerContact decoded = CustomerContact.fromJson(
+        <String, dynamic>{'recordId': 'rid-9', 'phone': '13800138000'},
+      );
+      expect(decoded.uid, 'rid-9');
+      expect(decoded.recordId, 'rid-9');
+      expect(decoded.sourceDeviceId, isNull);
+    });
+
+    test('sourceDeviceId 为空时不写入 JSON', () {
+      final Map<String, dynamic> json = buildContact().toJson();
+      expect(json.containsKey('sourceDeviceId'), isFalse);
     });
 
     test('空 phone2 与未删除时不写入 JSON', () {

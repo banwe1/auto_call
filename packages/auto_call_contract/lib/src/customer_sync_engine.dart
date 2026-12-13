@@ -33,14 +33,14 @@ class CustomerSyncEngine {
     int localNewer = 0;
 
     final Map<String, CustomerContact> localByUid = <String, CustomerContact>{};
-    for (final CustomerContact contact in local) {
+    for (final CustomerContact contact in _dedupeLatest(local)) {
       if (contact.uid.isEmpty) continue;
       localByUid[contact.uid] = contact;
     }
 
     final Map<String, CustomerContact> remoteByUid =
         <String, CustomerContact>{};
-    for (final CustomerContact contact in remote) {
+    for (final CustomerContact contact in _dedupeLatest(remote)) {
       if (contact.uid.isEmpty) continue;
       remoteByUid[contact.uid] = contact;
     }
@@ -75,6 +75,22 @@ class CustomerSyncEngine {
       remoteNewer: remoteNewer,
       localNewer: localNewer,
     );
+  }
+
+  /// 同一批次内重复的 recordId 先取更新时间最新的一条，避免输入顺序决定结果。
+  static List<CustomerContact> _dedupeLatest(Iterable<CustomerContact> items) {
+    final Map<String, CustomerContact> byUid = <String, CustomerContact>{};
+    for (final CustomerContact item in items) {
+      if (item.uid.isEmpty) {
+        byUid[item.uid] = item;
+        continue;
+      }
+      final CustomerContact? existing = byUid[item.uid];
+      if (existing == null || _remoteWins(item, existing)) {
+        byUid[item.uid] = item;
+      }
+    }
+    return byUid.values.toList(growable: false);
   }
 
   static bool _remoteWins(

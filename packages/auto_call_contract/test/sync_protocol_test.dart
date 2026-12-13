@@ -17,16 +17,28 @@ void main() {
       expect(SyncProtocol.deviceIdHeader, 'X-Device-Id');
     });
 
-    test('延迟/遥测消息类型有值且互不重复', () {
+    test('延迟/遥测/同步消息类型有值且互不重复', () {
       final List<String> messages = <String>[
         SyncProtocol.msgLatencyPing,
         SyncProtocol.msgLatencyPong,
         SyncProtocol.msgDeviceTelemetry,
+        SyncProtocol.msgPush,
+        SyncProtocol.msgPushAck,
+        SyncProtocol.msgChanges,
+        SyncProtocol.msgSyncRequest,
+        SyncProtocol.msgSyncRequestAck,
       ];
       for (final String message in messages) {
         expect(message, isNotEmpty);
       }
       expect(messages.toSet().length, messages.length);
+    });
+
+    test('同步实体类型稳定且唯一', () {
+      expect(SyncProtocol.entityTypes, hasLength(4));
+      expect(SyncProtocol.entityTypes.toSet(), hasLength(4));
+      expect(SyncProtocol.entityTypes, contains(SyncProtocol.entityContact));
+      expect(SyncProtocol.entityTypes, contains(SyncProtocol.entityCallBatch));
     });
 
     test('mDNS 服务类型格式正确', () {

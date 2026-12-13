@@ -14,6 +14,7 @@ class CustomerContact {
     required this.version,
     required this.updatedAt,
     this.deletedAt,
+    this.sourceDeviceId,
   }) : note = Map<String, dynamic>.unmodifiable(note);
 
   final String uid;
@@ -28,6 +29,14 @@ class CustomerContact {
   final DateTime updatedAt;
   final DateTime? deletedAt;
 
+  /// 首次创建该记录的设备 ID；PC 新建时为 PC serverId。
+  ///
+  /// 该字段只用于来源追溯，不参与冲突裁决；普通编辑必须保留原值。
+  final String? sourceDeviceId;
+
+  /// 同步协议中的统一主键别名；当前与 [uid] 同值。
+  String get recordId => uid;
+
   bool get deleted => deletedAt != null;
 
   /// 从 JSON 恢复联系人；字段缺失时回退默认值。
@@ -36,7 +45,7 @@ class CustomerContact {
         _parseDate(json['createdAt']) ?? DateTime.fromMillisecondsSinceEpoch(0);
     final DateTime updatedAt = _parseDate(json['updatedAt']) ?? createdAt;
     return CustomerContact(
-      uid: '${json['uid'] ?? ''}'.trim(),
+      uid: _firstNonEmpty(json['uid'], json['recordId']),
       name: '${json['name'] ?? ''}',
       phone: '${json['phone'] ?? ''}',
       phone2: _emptyToNull(json['phone2']),
@@ -47,11 +56,13 @@ class CustomerContact {
       version: (json['version'] as num?)?.toInt() ?? 0,
       updatedAt: updatedAt,
       deletedAt: _parseDate(json['deletedAt']),
+      sourceDeviceId: _emptyToNull(json['sourceDeviceId']),
     );
   }
 
   Map<String, dynamic> toJson() => <String, dynamic>{
         'uid': uid,
+        'recordId': recordId,
         'name': name,
         'phone': phone,
         if (phone2 != null && phone2!.isNotEmpty) 'phone2': phone2,
@@ -62,6 +73,8 @@ class CustomerContact {
         'version': version,
         'updatedAt': updatedAt.toIso8601String(),
         if (deletedAt != null) 'deletedAt': deletedAt!.toIso8601String(),
+        if (sourceDeviceId != null && sourceDeviceId!.isNotEmpty)
+          'sourceDeviceId': sourceDeviceId,
       };
 
   CustomerContact copyWith({
@@ -76,6 +89,7 @@ class CustomerContact {
     int? version,
     DateTime? updatedAt,
     DateTime? deletedAt,
+    String? sourceDeviceId,
   }) {
     return CustomerContact(
       uid: uid ?? this.uid,
@@ -89,7 +103,14 @@ class CustomerContact {
       version: version ?? this.version,
       updatedAt: updatedAt ?? this.updatedAt,
       deletedAt: deletedAt ?? this.deletedAt,
+      sourceDeviceId: sourceDeviceId ?? this.sourceDeviceId,
     );
+  }
+
+  static String _firstNonEmpty(dynamic primary, dynamic fallback) {
+    final String first = '${primary ?? ''}'.trim();
+    if (first.isNotEmpty) return first;
+    return '${fallback ?? ''}'.trim();
   }
 
   static DateTime? _parseDate(dynamic value) {

@@ -128,6 +128,27 @@ void main() {
   });
 
   group('CustomerSyncEngine.merge 边界', () {
+    test('同一请求内重复 uid 只取 updatedAt 最新的一条', () {
+      final CustomerMergeResult result = CustomerSyncEngine.merge(
+        local: <CustomerContact>[],
+        remote: <CustomerContact>[
+          contact(uid: 'dup', name: '旧', updatedAt: base),
+          contact(
+            uid: 'dup',
+            name: '新',
+            updatedAt: base.add(const Duration(minutes: 3)),
+          ),
+          contact(
+              uid: 'dup',
+              name: '更旧',
+              updatedAt: base.subtract(const Duration(minutes: 1))),
+        ],
+      );
+
+      expect(result.toSave.single.name, '新');
+      expect(result.remoteNewer, 1);
+    });
+
     test('uid 为空的记录被忽略', () {
       final CustomerMergeResult result = CustomerSyncEngine.merge(
         local: <CustomerContact>[
@@ -179,7 +200,8 @@ void main() {
     });
 
     test('内容完全一致时以远端为准回传（幂等写回，不反向推送）', () {
-      final CustomerContact same = contact(uid: 'u1', name: '同名', updatedAt: base);
+      final CustomerContact same =
+          contact(uid: 'u1', name: '同名', updatedAt: base);
       final CustomerMergeResult result = CustomerSyncEngine.merge(
         local: <CustomerContact>[same],
         remote: <CustomerContact>[same],

@@ -54,4 +54,35 @@ class SyncProtocol {
 
   /// 上行：手机定期回传电量/系统版本等遥测。
   static const String msgDeviceTelemetry = 'device_telemetry';
+
+  /// 上行：HTTP/WS 推送实体数据。
+  static const String msgPush = 'push';
+
+  /// 下行：推送结果的 ACK（含 acked / toAdopt / serverTime）。
+  static const String msgPushAck = 'push_ack';
+
+  /// 下行：PC 通知手机有增量变化。
+  static const String msgChanges = 'changes';
+
+  /// 下行：PC 请求某台手机立即执行 Push + Pull。
+  static const String msgSyncRequest = 'sync_request';
+
+  /// 上行：手机完成强制同步后的回执。
+  static const String msgSyncRequestAck = 'sync_request_ack';
+
+  static const String msgPing = 'ping';
+  static const String msgPong = 'pong';
+
+  /// 同步实体类型。PC 按 `(entityType, recordId)` 做幂等 Upsert。
+  static const String entityContact = 'contact';
+  static const String entityFollowUp = 'followUp';
+  static const String entityCallLog = 'callLog';
+  static const String entityCallBatch = 'callBatch';
+
+  static const List<String> entityTypes = <String>[
+    entityContact,
+    entityFollowUp,
+    entityCallLog,
+    entityCallBatch,
+  ];
 }
