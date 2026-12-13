@@ -1,4 +1,8 @@
+import 'package:auto_call_contract/auto_call_contract.dart';
+
 import '../viewmodels/Customer.dart';
+import 'BatchService.dart';
+import 'CallBatchSyncService.dart';
 import 'CustomerSyncService.dart';
 import 'NumberMeta.dart';
 import 'PcHubClient.dart';
@@ -9,10 +13,16 @@ class PcHubManualSyncResult {
   const PcHubManualSyncResult({
     required this.pushed,
     required this.pulled,
+    this.batchesPushed = 0,
+    this.batchesPulled = 0,
   });
 
   final int pushed;
   final int pulled;
+
+  /// 拨号批次（独立通道）推送 / 拉取条数。
+  final int batchesPushed;
+  final int batchesPulled;
 }
 
 /// 手机端「上传数据 / 获取最新汇总」两个手动按钮的编排。
@@ -25,19 +35,25 @@ class PcHubManualSync {
     required Future<void> Function(List<Customer>) saveAll,
     Future<DateTime?> Function()? lastSyncedAt,
     Future<void> Function()? onChanged,
+    Future<List<DialBatch>> Function()? loadBatches,
+    Future<void> Function(List<DialBatch>)? mergeBatches,
   })  : _clientBuilder = clientBuilder,
         _loadAll = loadAll,
         _saveAll = saveAll,
         _lastSyncedAt = lastSyncedAt,
-        _onChanged = onChanged;
+        _onChanged = onChanged,
+        _loadBatches = loadBatches,
+        _mergeBatches = mergeBatches;
 
   final Future<PcHubGateway?> Function() _clientBuilder;
   final Future<List<Customer>> Function() _loadAll;
   final Future<void> Function(List<Customer>) _saveAll;
   final Future<DateTime?> Function()? _lastSyncedAt;
   final Future<void> Function()? _onChanged;
+  final Future<List<DialBatch>> Function()? _loadBatches;
+  final Future<void> Function(List<DialBatch>)? _mergeBatches;
 
-  /// 待上传条数：更新时间晚于上次同步时间的本地记录。
+  /// 待上传条数：更新时间晚于上次同步时间的本地记录（客户 + 批次）。
   Future<int> pendingUploadCount() async {
     final DateTime? since = await _lastSyncedAt?.call();
     final List<Customer> all = await _loadAll();
@@ -48,6 +64,10 @@ class PcHubManualSync {
       if (since == null || updatedAt == null || updatedAt.isAfter(since)) {
         count++;
       }
+    }
+    final List<DialBatch>? batches = await _loadBatches?.call();
+    if (batches != null) {
+      count += CallBatchSyncService.dirty(batches, since: since).length;
     }
     return count;
   }
@@ -72,8 +92,13 @@ class PcHubManualSync {
       records: records,
       saveAll: _saveAll,
     );
+    final int batchesPushed = await _pushBatches(gateway, since);
     await _onChanged?.call();
-    return PcHubManualSyncResult(pushed: records.length, pulled: pulled);
+    return PcHubManualSyncResult(
+      pushed: records.length,
+      pulled: pulled,
+      batchesPushed: batchesPushed,
+    );
   }
 
   /// 拉取：按上次同步时间取增量，写回本地较新记录。
@@ -85,17 +110,58 @@ class PcHubManualSync {
     final DateTime? since = await _lastSyncedAt?.call();
     final List<Customer> all = await _loadAll();
     final PcHubChanges changes = await gateway.fetchChanges(since: since);
-    if (changes.records.isEmpty) {
-      return const PcHubManualSyncResult(pushed: 0, pulled: 0);
+    int pulled = 0;
+    if (changes.records.isNotEmpty) {
+      final SyncMergeResult merged = CustomerSyncService.mergeLocalWithRemote(
+        all,
+        remote: changes.records,
+      );
+      if (merged.toSave.isNotEmpty) {
+        await _saveAll(merged.toSave);
+      }
+      pulled = merged.toSave.length;
     }
-    final SyncMergeResult merged = CustomerSyncService.mergeLocalWithRemote(
-      all,
-      remote: changes.records,
-    );
-    if (merged.toSave.isNotEmpty) {
-      await _saveAll(merged.toSave);
-    }
+    final int batchesPulled = await _pullBatches(gateway, since);
     await _onChanged?.call();
-    return PcHubManualSyncResult(pushed: 0, pulled: merged.toSave.length);
+    return PcHubManualSyncResult(
+      pushed: 0,
+      pulled: pulled,
+      batchesPulled: batchesPulled,
+    );
+  }
+
+  Future<int> _pushBatches(PcHubGateway gateway, DateTime? since) async {
+    final Future<List<DialBatch>> Function()? loader = _loadBatches;
+    if (loader == null || gateway is! PcHubBatchGateway) return 0;
+    final PcHubBatchGateway batchGateway = gateway as PcHubBatchGateway;
+    final List<CallBatch> dirty = CallBatchSyncService.dirty(
+      await loader(),
+      since: since,
+    );
+    if (dirty.isEmpty) return 0;
+    final PcHubBatchPushResult result = await batchGateway.pushBatches(dirty);
+    if (result.adopt.isNotEmpty) {
+      await _mergeBatches?.call(
+        result.adopt.map(CallBatchSyncService.fromRecord).toList(
+              growable: false,
+            ),
+      );
+    }
+    return dirty.length;
+  }
+
+  Future<int> _pullBatches(PcHubGateway gateway, DateTime? since) async {
+    final Future<void> Function(List<DialBatch>)? merge = _mergeBatches;
+    if (merge == null || gateway is! PcHubBatchGateway) return 0;
+    final PcHubBatchGateway batchGateway = gateway as PcHubBatchGateway;
+    final PcHubBatchChanges changes = await batchGateway.fetchBatchChanges(
+      since: since,
+    );
+    if (changes.batches.isEmpty) return 0;
+    final List<DialBatch> incoming = changes.batches
+        .map(CallBatchSyncService.fromRecord)
+        .toList(growable: false);
+    await merge(incoming);
+    return incoming.length;
   }
 }

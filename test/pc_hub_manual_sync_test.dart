@@ -1,9 +1,11 @@
 import 'dart:convert';
 
+import 'package:auto_call/services/BatchService.dart';
 import 'package:auto_call/services/CustomerSyncService.dart';
 import 'package:auto_call/services/PcHubClient.dart';
 import 'package:auto_call/services/PcHubManualSync.dart';
 import 'package:auto_call/viewmodels/Customer.dart';
+import 'package:auto_call_contract/auto_call_contract.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 Map<String, dynamic> _recordJson({
@@ -191,4 +193,133 @@ void main() {
     expect(manual.upload, throwsA(isA<PcHubException>()));
     expect(manual.pull, throwsA(isA<PcHubException>()));
   });
+
+  group('批次独立通道', () {
+    DialBatch batch(String id, {int version = 1, DateTime? updatedAt}) =>
+        DialBatch(
+          id: id,
+          name: '批次$id',
+          createdAt: DateTime.utc(2026, 10, 1),
+          total: 3,
+          version: version,
+          updatedAt: updatedAt ?? DateTime.utc(2026, 10, 2),
+        );
+
+    test('待上传计数包含批次增量', () async {
+      final PcHubManualSync manual = PcHubManualSync(
+        clientBuilder: () async => null,
+        loadAll: () async => <Customer>[],
+        saveAll: (List<Customer> _) async {},
+        lastSyncedAt: () async => DateTime.utc(2026, 10, 5),
+        loadBatches: () async => <DialBatch>[
+          batch('old', updatedAt: DateTime.utc(2026, 10, 1)),
+          batch('new', updatedAt: DateTime.utc(2026, 10, 9)),
+        ],
+      );
+
+      expect(await manual.pendingUploadCount(), 1);
+    });
+
+    test('上传把较新批次推给 PC 并合并回填', () async {
+      final _FakeBatchGateway gateway = _FakeBatchGateway(
+        adoptBatches: <CallBatch>[
+          CallBatch(
+            recordId: 'b1',
+            name: 'PC 版本',
+            createdAt: DateTime.utc(2026, 10, 1),
+            updatedAt: DateTime.utc(2026, 10, 9),
+            version: 4,
+          ),
+        ],
+      );
+      final List<DialBatch> merged = <DialBatch>[];
+      final PcHubManualSync manual = PcHubManualSync(
+        clientBuilder: () async => gateway,
+        loadAll: () async => <Customer>[],
+        saveAll: (List<Customer> _) async {},
+        lastSyncedAt: () async => DateTime.utc(2026, 10, 5),
+        loadBatches: () async => <DialBatch>[
+          batch('b1', updatedAt: DateTime.utc(2026, 10, 8)),
+        ],
+        mergeBatches: (List<DialBatch> list) async => merged.addAll(list),
+      );
+
+      final PcHubManualSyncResult result = await manual.upload();
+
+      expect(result.batchesPushed, 1);
+      expect(gateway.pushedBatches.single.single.recordId, 'b1');
+      expect(merged.single.name, 'PC 版本');
+    });
+
+    test('拉取合并远端批次', () async {
+      final _FakeBatchGateway gateway = _FakeBatchGateway(
+        remoteBatches: <CallBatch>[
+          CallBatch(
+            recordId: 'b2',
+            name: '远端批次',
+            createdAt: DateTime.utc(2026, 10, 1),
+            updatedAt: DateTime.utc(2026, 10, 7),
+            version: 2,
+          ),
+        ],
+      );
+      final List<DialBatch> merged = <DialBatch>[];
+      final PcHubManualSync manual = PcHubManualSync(
+        clientBuilder: () async => gateway,
+        loadAll: () async => <Customer>[],
+        saveAll: (List<Customer> _) async {},
+        lastSyncedAt: () async => DateTime.utc(2026, 10, 5),
+        loadBatches: () async => <DialBatch>[],
+        mergeBatches: (List<DialBatch> list) async => merged.addAll(list),
+      );
+
+      final PcHubManualSyncResult result = await manual.pull();
+
+      expect(result.batchesPulled, 1);
+      expect(merged.single.id, 'b2');
+    });
+  });
+}
+
+class _FakeBatchGateway implements PcHubGateway, PcHubBatchGateway {
+  _FakeBatchGateway({
+    this.remoteBatches = const <CallBatch>[],
+    this.adoptBatches = const <CallBatch>[],
+  });
+
+  final List<CallBatch> remoteBatches;
+  final List<CallBatch> adoptBatches;
+  final List<List<CallBatch>> pushedBatches = <List<CallBatch>>[];
+
+  @override
+  Uri get baseUri => Uri.parse('https://pchub.example.com');
+
+  @override
+  Future<Map<String, dynamic>> health() async => <String, dynamic>{};
+
+  @override
+  Future<String> pair(String pairingCode, {String? discoveryToken}) async =>
+      'token';
+
+  @override
+  Future<PcHubChanges> fetchChanges({DateTime? since}) async =>
+      const PcHubChanges(records: <CustomerSyncRecord>[]);
+
+  @override
+  Future<PcHubPushResult> push(List<CustomerSyncRecord> records) async =>
+      const PcHubPushResult(adopt: <CustomerSyncRecord>[], savedCount: 0);
+
+  @override
+  Future<PcHubBatchPushResult> pushBatches(List<CallBatch> batches) async {
+    pushedBatches.add(batches);
+    return PcHubBatchPushResult(
+      savedCount: batches.length,
+      ackedIds: batches.map((CallBatch b) => b.recordId).toSet(),
+      adopt: adoptBatches,
+    );
+  }
+
+  @override
+  Future<PcHubBatchChanges> fetchBatchChanges({DateTime? since}) async =>
+      PcHubBatchChanges(batches: remoteBatches);
 }

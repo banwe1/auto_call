@@ -77,4 +77,45 @@ void main() {
     expect(server.recordCount, 2);
     expect(server.records.length, 2);
   });
+
+  test('文件存储批次落盘并读回（含 tombstone）', () async {
+    final Directory dir = await Directory.systemTemp.createTemp(
+      'pc_hub_batch_store_',
+    );
+    addTearDown(() => dir.delete(recursive: true));
+    final FilePcHubStorage storage = FilePcHubStorage(
+      File('${dir.path}/s.json'),
+    );
+
+    final DateTime t = DateTime.utc(2026, 10, 8);
+    await storage.saveBatches(<CallBatch>[
+      CallBatch(
+        recordId: 'b1',
+        name: '批次一',
+        total: 10,
+        createdAt: DateTime.utc(2026, 10, 1),
+        updatedAt: DateTime.utc(2026, 10, 1),
+      ),
+      CallBatch(
+        recordId: 'b2',
+        name: '已删',
+        createdAt: t,
+        updatedAt: t,
+        version: 2,
+        deletedAt: t,
+      ),
+    ]);
+
+    final Map<String, CallBatch> byId = <String, CallBatch>{
+      for (final CallBatch b in await storage.loadBatches()) b.recordId: b,
+    };
+    expect(byId['b1']!.name, '批次一');
+    expect(byId['b2']!.deleted, isTrue);
+
+    final PcHubServer server = PcHubServer(port: 0, storage: storage);
+    await server.start();
+    addTearDown(server.stop);
+    expect(server.batchCount, 2);
+    expect(server.batches.single.recordId, 'b1');
+  });
 }

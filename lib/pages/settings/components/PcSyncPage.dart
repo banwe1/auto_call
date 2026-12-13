@@ -147,10 +147,12 @@ class _PcSyncPageState extends ConsumerState<PcSyncPage> {
       if (!mounted) return;
       final String summary =
           result.pushed == 0 ? '已全部同步' : '成功上传 ${result.pushed} 条数据';
+      final String batchPart =
+          result.batchesPushed > 0 ? '、${result.batchesPushed} 个批次' : '';
       final String extra =
           result.pulled > 0 ? '，并回填 ${result.pulled} 条电脑较新记录' : '';
-      setState(() => _info = '$summary$extra');
-      CommonToast.success(summary, context: context);
+      setState(() => _info = '$summary$batchPart$extra');
+      CommonToast.success('$summary$batchPart', context: context);
     } on PcHubException catch (error) {
       _fail(error.message);
     } catch (error) {
@@ -174,8 +176,10 @@ class _PcSyncPageState extends ConsumerState<PcSyncPage> {
       if (!mounted) return;
       final String summary =
           result.pulled == 0 ? '已是最新数据' : '发现 ${result.pulled} 条新数据，已更新本地';
-      setState(() => _info = summary);
-      CommonToast.success(summary, context: context);
+      final String batchPart =
+          result.batchesPulled > 0 ? '，另更新 ${result.batchesPulled} 个批次' : '';
+      setState(() => _info = '$summary$batchPart');
+      CommonToast.success('$summary$batchPart', context: context);
     } on PcHubException catch (error) {
       _fail(error.message);
     } catch (error) {

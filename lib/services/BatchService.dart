@@ -3,6 +3,9 @@ import 'dart:convert';
 import 'package:shared_preferences/shared_preferences.dart';
 
 /// 拨号批次（对应 base 的「集合」）
+///
+/// 同步元数据与客户实体一致：`id` 即 `recordId`；`updatedAt/version` 决定
+/// 冲突胜负，删除写入 `deletedAt` 墓碑，列表默认只展示未删除批次。
 class DialBatch {
   DialBatch({
     required this.id,
@@ -13,7 +16,11 @@ class DialBatch {
     this.connected = 0,
     this.customer = 0,
     this.pinned = false,
-  });
+    this.sourceDeviceId = '',
+    DateTime? updatedAt,
+    this.version = 1,
+    this.deletedAt,
+  }) : updatedAt = updatedAt ?? createdAt;
 
   final String id;
   String name;
@@ -24,9 +31,31 @@ class DialBatch {
   int customer;
   bool pinned;
 
+  /// 首次创建该批次的设备 ID（PC 新建时为空）。
+  String sourceDeviceId;
+
+  /// 最后修改时间；任何一次编辑都会推进。
+  DateTime updatedAt;
+
+  /// 乐观并发版本。
+  int version;
+
+  /// 软删除墓碑；非空表示已删除。
+  DateTime? deletedAt;
+
+  bool get deleted => deletedAt != null;
+
   int get remaining {
     final int value = total - dialed;
     return value < 0 ? 0 : value;
+  }
+
+  /// 本地编辑后推进版本与时间，保证同步时判定为较新。
+  void touch({String? deviceId}) {
+    updatedAt = DateTime.now();
+    version += 1;
+    final String source = (deviceId ?? '').trim();
+    if (source.isNotEmpty && sourceDeviceId.isEmpty) sourceDeviceId = source;
   }
 
   Map<String, dynamic> toJson() => <String, dynamic>{
@@ -38,6 +67,10 @@ class DialBatch {
         'connected': connected,
         'customer': customer,
         'pinned': pinned,
+        'sourceDeviceId': sourceDeviceId,
+        'updatedAt': updatedAt.toIso8601String(),
+        'version': version,
+        if (deletedAt != null) 'deletedAt': deletedAt!.toIso8601String(),
       };
 
   factory DialBatch.fromJson(Map<String, dynamic> json) {
@@ -51,6 +84,10 @@ class DialBatch {
       connected: (json['connected'] as num?)?.toInt() ?? 0,
       customer: (json['customer'] as num?)?.toInt() ?? 0,
       pinned: (json['pinned'] as bool?) ?? false,
+      sourceDeviceId: '${json['sourceDeviceId'] ?? ''}',
+      updatedAt: DateTime.tryParse('${json['updatedAt'] ?? ''}'),
+      version: (json['version'] as num?)?.toInt() ?? 1,
+      deletedAt: DateTime.tryParse('${json['deletedAt'] ?? ''}'),
     );
   }
 }
@@ -62,6 +99,12 @@ class BatchService {
   List<DialBatch>? _cache;
 
   Future<List<DialBatch>> load() async {
+    final List<DialBatch> all = await loadAll();
+    return all.where((DialBatch e) => !e.deleted).toList(growable: false);
+  }
+
+  /// 读取全部批次（含已删除墓碑），供同步合并使用。
+  Future<List<DialBatch>> loadAll() async {
     if (_cache != null) return _cache!;
     final SharedPreferences prefs = await SharedPreferences.getInstance();
     final String? raw = prefs.getString(_key);
@@ -83,12 +126,16 @@ class BatchService {
         // 数据损坏时忽略，保持空列表
       }
     }
+    _sortInPlace(batches);
+    _cache = batches;
+    return batches;
+  }
+
+  void _sortInPlace(List<DialBatch> batches) {
     batches.sort((DialBatch a, DialBatch b) {
       if (a.pinned != b.pinned) return a.pinned ? -1 : 1;
       return b.createdAt.compareTo(a.createdAt);
     });
-    _cache = batches;
-    return batches;
   }
 
   Future<void> _persist(List<DialBatch> batches) async {
@@ -103,37 +150,53 @@ class BatchService {
   Future<DialBatch> create({
     required String name,
     required int total,
+    String sourceDeviceId = '',
   }) async {
-    final List<DialBatch> batches = List<DialBatch>.from(await load());
+    final List<DialBatch> batches = List<DialBatch>.from(await loadAll());
+    final DateTime now = DateTime.now();
     final DialBatch batch = DialBatch(
-      id: 'b_${DateTime.now().millisecondsSinceEpoch}',
+      id: 'b_${now.millisecondsSinceEpoch}',
       name: name,
-      createdAt: DateTime.now(),
+      createdAt: now,
+      updatedAt: now,
       total: total,
+      sourceDeviceId: sourceDeviceId,
     );
     batches.insert(0, batch);
     await _persist(batches);
     return batch;
   }
 
+  /// 软删除：写墓碑并推进版本，同步到 PC 后列表隐藏而非物理删除。
   Future<void> delete(String id) async {
-    final List<DialBatch> batches = List<DialBatch>.from(await load())
-      ..removeWhere((DialBatch e) => e.id == id);
+    final List<DialBatch> batches = List<DialBatch>.from(await loadAll());
+    for (final DialBatch e in batches) {
+      if (e.id == id) {
+        e.deletedAt = DateTime.now();
+        e.touch();
+      }
+    }
     await _persist(batches);
   }
 
   Future<void> rename(String id, String name) async {
-    final List<DialBatch> batches = List<DialBatch>.from(await load());
+    final List<DialBatch> batches = List<DialBatch>.from(await loadAll());
     for (final DialBatch e in batches) {
-      if (e.id == id) e.name = name;
+      if (e.id == id) {
+        e.name = name;
+        e.touch();
+      }
     }
     await _persist(batches);
   }
 
   Future<void> togglePin(String id) async {
-    final List<DialBatch> batches = List<DialBatch>.from(await load());
+    final List<DialBatch> batches = List<DialBatch>.from(await loadAll());
     for (final DialBatch e in batches) {
-      if (e.id == id) e.pinned = !e.pinned;
+      if (e.id == id) {
+        e.pinned = !e.pinned;
+        e.touch();
+      }
     }
     await _persist(batches);
   }
@@ -145,22 +208,53 @@ class BatchService {
     int connectedDelta = 0,
     int customerDelta = 0,
   }) async {
-    final List<DialBatch> batches = List<DialBatch>.from(await load());
+    final List<DialBatch> batches = List<DialBatch>.from(await loadAll());
     for (final DialBatch e in batches) {
       if (e.id == id) {
         e.dialed += dialedDelta;
         e.connected += connectedDelta;
         e.customer += customerDelta;
+        e.touch();
       }
     }
     await _persist(batches);
   }
 
   Future<void> setTotal(String id, int total) async {
-    final List<DialBatch> batches = List<DialBatch>.from(await load());
+    final List<DialBatch> batches = List<DialBatch>.from(await loadAll());
     for (final DialBatch e in batches) {
-      if (e.id == id) e.total = total;
+      if (e.id == id) {
+        e.total = total;
+        e.touch();
+      }
     }
     await _persist(batches);
+  }
+
+  /// 合并远端批次：按 id 幂等 upsert，远端的 updatedAt/version 更新才覆盖本地。
+  Future<void> mergeRemote(Iterable<DialBatch> incoming) async {
+    final List<DialBatch> batches = List<DialBatch>.from(await loadAll());
+    final Map<String, int> index = <String, int>{
+      for (int i = 0; i < batches.length; i++) batches[i].id: i,
+    };
+    bool changed = false;
+    for (final DialBatch remote in incoming) {
+      final int? at = index[remote.id];
+      if (at == null) {
+        index[remote.id] = batches.length;
+        batches.add(remote);
+        changed = true;
+      } else if (_remoteNewer(remote, batches[at])) {
+        batches[at] = remote;
+        changed = true;
+      }
+    }
+    if (changed) await _persist(batches);
+  }
+
+  static bool _remoteNewer(DialBatch remote, DialBatch local) {
+    final int cmp = remote.updatedAt.compareTo(local.updatedAt);
+    if (cmp != 0) return cmp > 0;
+    return remote.version > local.version;
   }
 }

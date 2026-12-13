@@ -3,8 +3,10 @@ import 'dart:async';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../stores/StorageService.dart';
+import '../viewmodels/BatchProvider.dart';
 import '../viewmodels/Customer.dart';
 import '../viewmodels/CustomerProvider.dart';
+import 'BatchService.dart';
 import 'CustomerSyncService.dart';
 import 'DeviceTelemetry.dart';
 import 'NumberMeta.dart';
@@ -29,6 +31,7 @@ final pcHubOutboxProvider = Provider<PcHubOutbox>((ref) => PcHubOutbox());
 final pcHubManualSyncProvider = Provider<PcHubManualSync>((ref) {
   final StorageService storage = ref.watch(storageServiceProvider);
   final PcHubSettingsStore store = ref.watch(pcHubSettingsStoreProvider);
+  final BatchService batchService = ref.watch(batchServiceProvider);
   return PcHubManualSync(
     clientBuilder: () async {
       final PcHubSettings settings = await store.load();
@@ -46,9 +49,13 @@ final pcHubManualSyncProvider = Provider<PcHubManualSync>((ref) {
     loadAll: storage.getAllCustomers,
     saveAll: storage.saveCustomers,
     lastSyncedAt: () async => (await store.load()).lastSyncAt,
+    loadBatches: batchService.loadAll,
+    mergeBatches: (List<DialBatch> batches) =>
+        batchService.mergeRemote(batches),
     onChanged: () async {
       await store.saveLastSyncAt(DateTime.now());
       await ref.read(customerListProvider.notifier).loadCustomers();
+      await ref.read(batchProvider.notifier).refresh();
     },
   );
 });
@@ -84,11 +91,16 @@ final pcHubAutoSyncProvider = Provider<PcHubAutoSync>((ref) {
     },
     runSync: (PcHubClient client) async {
       final PcHubSettings settings = await store.load();
+      final BatchService batchService = ref.read(batchServiceProvider);
       final PcHubSyncService service = PcHubSyncService(
         gateway: client,
         loadAll: storage.getAllCustomers,
         saveAll: storage.saveCustomers,
         outbox: outbox,
+        batchGateway: client,
+        loadBatches: batchService.loadAll,
+        mergeBatches: (List<DialBatch> batches) =>
+            batchService.mergeRemote(batches),
       );
       final PcHubSyncOutcome outcome = await service.sync(
         since: settings.lastSyncAt,
@@ -96,6 +108,7 @@ final pcHubAutoSyncProvider = Provider<PcHubAutoSync>((ref) {
       await store.saveLastSyncAt(DateTime.now());
       // 同步会改写本地数据，刷新列表让界面立即反映。
       await ref.read(customerListProvider.notifier).loadCustomers();
+      await ref.read(batchProvider.notifier).refresh();
       return outcome;
     },
     pendingUids: () async {

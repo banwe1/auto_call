@@ -118,6 +118,24 @@ class _PcMergeOutcome {
   final List<String> ackedIds;
 }
 
+class _BatchMergeOutcome {
+  const _BatchMergeOutcome({
+    required this.inserted,
+    required this.updated,
+    required this.unchanged,
+    required this.ackedIds,
+    required this.toAdopt,
+  });
+
+  final int inserted;
+  final int updated;
+  final int unchanged;
+  final List<String> ackedIds;
+
+  /// PC 端版本更新、需要手机写回本地的批次。
+  final List<CallBatch> toAdopt;
+}
+
 /// PC Hub 的最小可运行服务端。
 class PcHubServer {
   PcHubServer({
@@ -152,6 +170,7 @@ class PcHubServer {
   final Duration latencyInterval;
   final String _discoveryToken = generateDeviceToken();
   final Map<String, CustomerContact> _store = <String, CustomerContact>{};
+  final Map<String, CallBatch> _batchStore = <String, CallBatch>{};
   final List<WebSocket> _sockets = <WebSocket>[];
   final Map<WebSocket, PcDeviceSession> _sessions =
       <WebSocket, PcDeviceSession>{};
@@ -159,6 +178,7 @@ class PcHubServer {
       <WebSocket, PcHubAuthContext>{};
   final Map<WebSocket, String> _socketIps = <WebSocket, String>{};
   final Map<String, DateTime> _serverChangedAt = <String, DateTime>{};
+  final Map<String, DateTime> _serverBatchChangedAt = <String, DateTime>{};
   final Map<String, String> _pendingSyncRequests = <String, String>{};
 
   int _authorizationSeq = 0;
@@ -193,6 +213,24 @@ class PcHubServer {
   String get serverName => deviceRegistry.localIdentity.name;
   bool get running => _server != null;
   int get recordCount => _store.length;
+
+  /// 未删除、按创建时间倒序的拨号批次快照。
+  List<CallBatch> get batches {
+    final List<CallBatch> result = _batchStore.values
+        .where((CallBatch batch) => !batch.deleted)
+        .toList();
+    result.sort((CallBatch a, CallBatch b) {
+      if (a.pinned != b.pinned) return a.pinned ? -1 : 1;
+      final DateTime? at = a.createdAt;
+      final DateTime? bt = b.createdAt;
+      if (at == null || bt == null) return 0;
+      return bt.compareTo(at);
+    });
+    return result;
+  }
+
+  /// 批次总数（含 tombstone），用于幂等测试与状态展示。
+  int get batchCount => _batchStore.length;
 
   /// 未删除、按更新时间倒序的联系人快照（供桌面 UI 展示）。
   List<CustomerContact> get records {
@@ -258,6 +296,11 @@ class PcHubServer {
         _store[contact.uid] = contact;
         _serverChangedAt[contact.uid] = loadedAt;
       }
+      final List<CallBatch> loadedBatches = await _storage.loadBatches();
+      for (final CallBatch batch in loadedBatches) {
+        _batchStore[batch.recordId] = batch;
+        _serverBatchChangedAt[batch.recordId] = loadedAt;
+      }
       _persistenceError = null;
     } catch (error) {
       _persistenceError = error.toString();
@@ -267,6 +310,7 @@ class PcHubServer {
   Future<void> _persist() async {
     try {
       await _storage.save(_store.values);
+      await _storage.saveBatches(_batchStore.values);
       _persistenceError = null;
     } catch (error) {
       _persistenceError = error.toString();
@@ -359,6 +403,16 @@ class PcHubServer {
 
       if (path == SyncProtocol.changesPath && request.method == 'GET') {
         await _changes(request);
+        return;
+      }
+
+      if (path == SyncProtocol.batchesChangesPath && request.method == 'GET') {
+        await _batchChanges(request);
+        return;
+      }
+
+      if (path == SyncProtocol.batchesPushPath && request.method == 'POST') {
+        await _batchPush(request, auth);
         return;
       }
 
@@ -1167,5 +1221,141 @@ class PcHubServer {
       'serverTime': DateTime.now().toUtc().toIso8601String(),
       'records': _toWireList(records),
     });
+  }
+
+  Future<void> _batchChanges(HttpRequest request) async {
+    final DateTime? since = DateTime.tryParse(
+      request.uri.queryParameters['since'] ?? '',
+    );
+    final List<CallBatch> list = _batchStore.values
+        .where((CallBatch batch) {
+          if (since == null) return true;
+          final DateTime? changedAt = _serverBatchChangedAt[batch.recordId];
+          if (changedAt == null) return true;
+          return !changedAt.isBefore(since);
+        })
+        .toList(growable: false);
+    await _json(request.response, HttpStatus.ok, <String, dynamic>{
+      'protocol': SyncProtocol.version,
+      'serverTime': DateTime.now().toUtc().toIso8601String(),
+      'batches': list.map((CallBatch b) => b.toJson()).toList(growable: false),
+    });
+  }
+
+  Future<void> _batchPush(HttpRequest request, PcHubAuthContext auth) async {
+    final Map<String, dynamic> body = await _readJson(request);
+    final List<CallBatch> incoming = _batchesOf(body['batches']);
+    final _BatchMergeOutcome outcome = _applyIncomingBatches(
+      incoming,
+      deviceId: auth.deviceId,
+    );
+    await _json(request.response, HttpStatus.ok, <String, dynamic>{
+      'protocol': SyncProtocol.version,
+      'serverTime': DateTime.now().toUtc().toIso8601String(),
+      'acked': <String, List<String>>{
+        SyncProtocol.entityCallBatch: outcome.ackedIds,
+      },
+      'toAdopt': outcome.toAdopt
+          .map((CallBatch b) => b.toJson())
+          .toList(growable: false),
+      'stats': <String, dynamic>{
+        'inserted': outcome.inserted,
+        'updated': outcome.updated,
+        'unchanged': outcome.unchanged,
+      },
+    });
+  }
+
+  _BatchMergeOutcome _applyIncomingBatches(
+    List<CallBatch> incoming, {
+    String deviceId = '',
+  }) {
+    // 同一请求内按 recordId 去重，保留 updatedAt 最新的一条。
+    final Map<String, CallBatch> byId = <String, CallBatch>{};
+    for (final CallBatch batch in incoming) {
+      final String id = batch.recordId;
+      if (id.isEmpty) continue;
+      final CallBatch? existing = byId[id];
+      if (existing == null || batch.isNewerThan(existing)) byId[id] = batch;
+    }
+
+    final List<String> ackedIds = <String>[];
+    final List<CallBatch> changed = <CallBatch>[];
+    final List<CallBatch> toAdopt = <CallBatch>[];
+    int inserted = 0;
+    int updated = 0;
+    int unchanged = 0;
+    final DateTime changedAt = DateTime.now().toUtc();
+    for (final MapEntry<String, CallBatch> entry in byId.entries) {
+      ackedIds.add(entry.key);
+      final CallBatch candidate = entry.value;
+      final CallBatch? existing = _batchStore[entry.key];
+      if (existing == null) {
+        inserted++;
+        _batchStore[entry.key] = candidate;
+        changed.add(candidate);
+      } else if (_sameBatchRevision(existing, candidate)) {
+        unchanged++;
+      } else if (candidate.isNewerThan(existing)) {
+        updated++;
+        _batchStore[entry.key] = candidate;
+        changed.add(candidate);
+      } else {
+        // PC 端版本更新，回传给手机写回本地。
+        toAdopt.add(existing);
+      }
+      _serverBatchChangedAt[entry.key] = changedAt;
+    }
+
+    if (changed.isNotEmpty) {
+      unawaited(_persist());
+      _broadcast(<String, dynamic>{
+        'type': SyncProtocol.msgChanges,
+        'batches': changed
+            .map((CallBatch b) => b.toJson())
+            .toList(growable: false),
+      });
+    }
+    if (deviceId.isNotEmpty && inserted + updated > 0) {
+      _lastRecordsReceivedAt = DateTime.now();
+      final String alias =
+          deviceRegistry.byDeviceId(deviceId)?.displayAlias ?? '';
+      onRecordsReceived?.call(
+        PcRecordsReceived(
+          deviceId: deviceId,
+          deviceAlias: alias,
+          inserted: inserted,
+          updated: updated,
+          receivedAt: _lastRecordsReceivedAt!,
+        ),
+      );
+    }
+    return _BatchMergeOutcome(
+      inserted: inserted,
+      updated: updated,
+      unchanged: unchanged,
+      ackedIds: ackedIds,
+      toAdopt: toAdopt,
+    );
+  }
+
+  static bool _sameBatchRevision(CallBatch a, CallBatch b) =>
+      a.updatedAt == b.updatedAt &&
+      a.version == b.version &&
+      a.deletedAt == b.deletedAt;
+
+  List<CallBatch> _batchesOf(dynamic raw) {
+    if (raw is! List) return <CallBatch>[];
+    return raw
+        .whereType<Map<dynamic, dynamic>>()
+        .map(
+          (Map<dynamic, dynamic> item) => CallBatch.fromJson(
+            item.map(
+              (dynamic key, dynamic value) =>
+                  MapEntry<String, dynamic>(key.toString(), value),
+            ),
+          ),
+        )
+        .toList(growable: false);
   }
 }

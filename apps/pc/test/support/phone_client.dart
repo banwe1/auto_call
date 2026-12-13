@@ -29,14 +29,10 @@ class PhoneClient {
     Map<String, String>? query,
     bool authorized = true,
   }) async {
-    final Uri uri = Uri.parse('$baseUrl$path')
-        .replace(queryParameters: query);
+    final Uri uri = Uri.parse('$baseUrl$path').replace(queryParameters: query);
     final HttpClientRequest request = await _client.openUrl(method, uri);
     if (authorized && token != null) {
-      request.headers.set(
-        HttpHeaders.authorizationHeader,
-        'Bearer $token',
-      );
+      request.headers.set(HttpHeaders.authorizationHeader, 'Bearer $token');
       request.headers.set(SyncProtocol.deviceIdHeader, deviceId);
     }
     if (body != null) {
@@ -80,17 +76,15 @@ class PhoneClient {
 
   /// `GET /api/sync/changes`；传入 [since] 时只取更新时间更晚的记录。
   Future<(int, Map<String, dynamic>)> pull({DateTime? since}) => _send(
-        'GET',
-        SyncProtocol.changesPath,
-        query: since == null
-            ? null
-            : <String, String>{'since': since.toIso8601String()},
-      );
+    'GET',
+    SyncProtocol.changesPath,
+    query: since == null
+        ? null
+        : <String, String>{'since': since.toIso8601String()},
+  );
 
   /// `POST /api/sync/push`，响应含 `saved` / `toPush` / `remoteNewer` / `localNewer`。
-  Future<(int, Map<String, dynamic>)> push(
-    List<CustomerContact> records,
-  ) =>
+  Future<(int, Map<String, dynamic>)> push(List<CustomerContact> records) =>
       _send(
         'POST',
         SyncProtocol.pushPath,
@@ -101,11 +95,32 @@ class PhoneClient {
         },
       );
 
+  /// `POST /api/sync/batches/push`，响应含 `acked` / `toAdopt` / `stats`。
+  Future<(int, Map<String, dynamic>)> pushBatches(List<CallBatch> batches) =>
+      _send(
+        'POST',
+        SyncProtocol.batchesPushPath,
+        body: <String, dynamic>{
+          'batches': batches
+              .map((CallBatch batch) => batch.toJson())
+              .toList(growable: false),
+        },
+      );
+
+  /// `GET /api/sync/batches/changes`；传入 [since] 时只取之后变更的批次。
+  Future<(int, Map<String, dynamic>)> pullBatches({DateTime? since}) => _send(
+    'GET',
+    SyncProtocol.batchesChangesPath,
+    query: since == null
+        ? null
+        : <String, String>{'since': since.toIso8601String()},
+  );
+
   /// 用当前 [token] 建立 WebSocket；未配对时的连接会被服务端拒绝。
   Future<WebSocket> openSocket() => WebSocket.connect(
-        '${baseUrl.replaceFirst('http://', 'ws://')}'
-        '${SyncProtocol.websocketPath}?token=$token',
-      );
+    '${baseUrl.replaceFirst('http://', 'ws://')}'
+    '${SyncProtocol.websocketPath}?token=$token',
+  );
 
   /// 释放底层 HTTP 连接。
   void close() => _client.close(force: true);
@@ -118,13 +133,30 @@ List<CustomerContact> recordsOf(
 ]) {
   final dynamic raw = body[key];
   if (raw is! List) return <CustomerContact>[];
-  return raw.whereType<Map<dynamic, dynamic>>().map((Map<dynamic, dynamic> item) {
-    final Map<String, dynamic> json = item.map(
-      (dynamic field, dynamic value) => MapEntry<String, dynamic>(
-        field.toString(),
-        value,
-      ),
-    );
-    return CustomerContact.fromJson(json);
-  }).toList(growable: false);
+  return raw
+      .whereType<Map<dynamic, dynamic>>()
+      .map((Map<dynamic, dynamic> item) {
+        final Map<String, dynamic> json = item.map(
+          (dynamic field, dynamic value) =>
+              MapEntry<String, dynamic>(field.toString(), value),
+        );
+        return CustomerContact.fromJson(json);
+      })
+      .toList(growable: false);
+}
+
+/// 从响应体的列表字段解析拨号批次，默认读 `batches`（push 可用 `toAdopt`）。
+List<CallBatch> batchesOf(Map<String, dynamic> body, [String key = 'batches']) {
+  final dynamic raw = body[key];
+  if (raw is! List) return <CallBatch>[];
+  return raw
+      .whereType<Map<dynamic, dynamic>>()
+      .map((Map<dynamic, dynamic> item) {
+        final Map<String, dynamic> json = item.map(
+          (dynamic field, dynamic value) =>
+              MapEntry<String, dynamic>(field.toString(), value),
+        );
+        return CallBatch.fromJson(json);
+      })
+      .toList(growable: false);
 }

@@ -1,4 +1,8 @@
+import 'package:auto_call_contract/auto_call_contract.dart';
+
 import '../viewmodels/Customer.dart';
+import 'BatchService.dart';
+import 'CallBatchSyncService.dart';
 import 'CustomerSyncService.dart';
 import 'NumberMeta.dart';
 import 'PcHubClient.dart';
@@ -11,6 +15,8 @@ class PcHubSyncOutcome {
     required this.pushed,
     required this.remoteNewer,
     required this.localNewer,
+    this.batchesPushed = 0,
+    this.batchesPulled = 0,
   });
 
   /// 写回手机端的条数（远端更新 + 推送后回填）。
@@ -22,7 +28,12 @@ class PcHubSyncOutcome {
   final int remoteNewer;
   final int localNewer;
 
-  bool get unchanged => pulled == 0 && pushed == 0;
+  /// 拨号批次推送 / 拉取条数（独立通道）。
+  final int batchesPushed;
+  final int batchesPulled;
+
+  bool get unchanged =>
+      pulled == 0 && pushed == 0 && batchesPushed == 0 && batchesPulled == 0;
 }
 
 /// 手机端与 PC Hub 的同步编排：
@@ -33,6 +44,9 @@ class PcHubSyncService {
     required this.loadAll,
     required this.saveAll,
     this.outbox,
+    this.batchGateway,
+    this.loadBatches,
+    this.mergeBatches,
   });
 
   final PcHubGateway gateway;
@@ -41,6 +55,11 @@ class PcHubSyncService {
 
   /// 待推送队列：推送前登记 UID，成功后清除；失败时留在队列里等下次重试。
   final PcHubOutbox? outbox;
+
+  /// 拨号批次独立通道；三者都不为空时才执行批次同步。
+  final PcHubBatchGateway? batchGateway;
+  final Future<List<DialBatch>> Function()? loadBatches;
+  final Future<void> Function(List<DialBatch>)? mergeBatches;
 
   Future<PcHubSyncOutcome> sync({DateTime? since}) async {
     final List<Customer> local = await _loadWithSyncMeta();
@@ -66,12 +85,57 @@ class PcHubSyncService {
       );
     }
 
+    final _BatchSyncStats batchStats = await _syncBatches(since);
+
     return PcHubSyncOutcome(
       pulled: pulled,
       pushed: pushed,
       remoteNewer: merged.remoteNewer,
       localNewer: merged.localNewer,
+      batchesPushed: batchStats.pushed,
+      batchesPulled: batchStats.pulled,
     );
+  }
+
+  /// 批次独立通道：推送本地增量 → 拉取远端增量并合并。任何一步失败都会
+  /// 抛出，由上层按“本次同步失败”处理，不影响已完成的客户同步。
+  Future<_BatchSyncStats> _syncBatches(DateTime? since) async {
+    final PcHubBatchGateway? gateway = batchGateway;
+    final Future<List<DialBatch>> Function()? loader = loadBatches;
+    if (gateway == null || loader == null) {
+      return const _BatchSyncStats(pushed: 0, pulled: 0);
+    }
+
+    int pushed = 0;
+    final List<CallBatch> dirty = CallBatchSyncService.dirty(
+      await loader(),
+      since: since,
+    );
+    if (dirty.isNotEmpty) {
+      final PcHubBatchPushResult result = await gateway.pushBatches(dirty);
+      pushed = dirty.length;
+      final Future<void> Function(List<DialBatch>)? merge = mergeBatches;
+      if (result.adopt.isNotEmpty && merge != null) {
+        await merge(
+          result.adopt
+              .map(CallBatchSyncService.fromRecord)
+              .toList(growable: false),
+        );
+      }
+    }
+
+    int pulled = 0;
+    final PcHubBatchChanges changes = await gateway.fetchBatchChanges(
+      since: since,
+    );
+    if (changes.batches.isNotEmpty) {
+      final List<DialBatch> incoming = changes.batches
+          .map(CallBatchSyncService.fromRecord)
+          .toList(growable: false);
+      pulled = incoming.length;
+      await mergeBatches?.call(incoming);
+    }
+    return _BatchSyncStats(pushed: pushed, pulled: pulled);
   }
 
   /// 推送一组记录并按 ACK 出队，同时把 PC 较新记录写回本地。
@@ -117,4 +181,11 @@ class PcHubSyncService {
     if (changed.isNotEmpty) await saveAll(changed);
     return all;
   }
+}
+
+class _BatchSyncStats {
+  const _BatchSyncStats({required this.pushed, required this.pulled});
+
+  final int pushed;
+  final int pulled;
 }

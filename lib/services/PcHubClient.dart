@@ -155,6 +155,34 @@ class PcHubPushResult {
   final DateTime? serverTime;
 }
 
+/// 一次批次增量拉取的结果。
+class PcHubBatchChanges {
+  const PcHubBatchChanges({required this.batches, this.serverTime});
+
+  final List<CallBatch> batches;
+  final DateTime? serverTime;
+}
+
+/// 一次批次推送的结果。
+class PcHubBatchPushResult {
+  const PcHubBatchPushResult({
+    required this.savedCount,
+    this.ackedIds = const <String>{},
+    this.adopt = const <CallBatch>[],
+    this.serverTime,
+  });
+
+  /// PC Hub 本次落库的批次条数。
+  final int savedCount;
+
+  /// PC 已确认接收的 recordId。
+  final Set<String> ackedIds;
+
+  /// PC 端版本更新、手机应写回本地的批次。
+  final List<CallBatch> adopt;
+  final DateTime? serverTime;
+}
+
 /// 手机端访问 PC Hub 的最小接口（便于测试替换）。
 abstract class PcHubGateway {
   Uri get baseUri;
@@ -172,8 +200,15 @@ abstract class PcHubGateway {
   Future<PcHubPushResult> push(List<CustomerSyncRecord> records);
 }
 
+/// 拨号批次独立同步通道（与客户同步互不混用）。
+abstract class PcHubBatchGateway {
+  Future<PcHubBatchPushResult> pushBatches(List<CallBatch> batches);
+
+  Future<PcHubBatchChanges> fetchBatchChanges({DateTime? since});
+}
+
 /// 基于 dio 的 PC Hub 客户端：https 走系统证书校验，不额外放宽证书。
-class PcHubClient implements PcHubGateway {
+class PcHubClient implements PcHubGateway, PcHubBatchGateway {
   PcHubClient({
     required Uri baseUri,
     String? token,
@@ -325,6 +360,75 @@ class PcHubClient implements PcHubGateway {
     } on DioException catch (error) {
       throw _mapDioError(error);
     }
+  }
+
+  @override
+  Future<PcHubBatchPushResult> pushBatches(List<CallBatch> batches) async {
+    try {
+      final Response<dynamic> response = await _dio.postUri<dynamic>(
+        _uri(SyncProtocol.batchesPushPath),
+        data: <String, dynamic>{
+          'batches': batches
+              .map((CallBatch batch) => batch.toJson())
+              .toList(growable: false),
+        },
+        options: Options(headers: _authHeaders()),
+      );
+      final Map<String, dynamic> body = _asMap(response.data);
+      final SyncAck ack = SyncAck.fromJson(body);
+      final Map<String, dynamic> stats = body['stats'] is Map
+          ? Map<String, dynamic>.from(body['stats'] as Map)
+          : const <String, dynamic>{};
+      return PcHubBatchPushResult(
+        savedCount: ((stats['inserted'] as num?)?.toInt() ?? 0) +
+            ((stats['updated'] as num?)?.toInt() ?? 0),
+        ackedIds: (ack.acked[SyncProtocol.entityCallBatch] ?? const <String>[])
+            .toSet(),
+        adopt: _batchesOf(body['toAdopt']),
+        serverTime: DateTime.tryParse('${body['serverTime'] ?? ''}'),
+      );
+    } on DioException catch (error) {
+      throw _mapDioError(error);
+    }
+  }
+
+  @override
+  Future<PcHubBatchChanges> fetchBatchChanges({DateTime? since}) async {
+    try {
+      final Response<dynamic> response = await _dio.getUri<dynamic>(
+        _uri(
+          SyncProtocol.batchesChangesPath,
+          since == null
+              ? null
+              : <String, String>{'since': since.toUtc().toIso8601String()},
+        ),
+        options: Options(headers: _authHeaders()),
+      );
+      final Map<String, dynamic> body = _asMap(response.data);
+      return PcHubBatchChanges(
+        batches: _batchesOf(body['batches']),
+        serverTime: DateTime.tryParse('${body['serverTime'] ?? ''}'),
+      );
+    } on DioException catch (error) {
+      throw _mapDioError(error);
+    }
+  }
+
+  static List<CallBatch> _batchesOf(dynamic raw) {
+    if (raw is! List) return <CallBatch>[];
+    final List<CallBatch> result = <CallBatch>[];
+    for (final dynamic item in raw) {
+      if (item is! Map) continue;
+      result.add(
+        CallBatch.fromJson(
+          item.map(
+            (dynamic key, dynamic value) =>
+                MapEntry<String, dynamic>(key.toString(), value),
+          ),
+        ),
+      );
+    }
+    return result;
   }
 
   static Map<String, dynamic> _asMap(dynamic raw) {

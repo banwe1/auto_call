@@ -109,4 +109,46 @@ void main() {
     expect(SyncProtocol.msgBatchQuery, 'batch_query');
     expect(SyncProtocol.msgBatchList, 'batch_list');
   });
+
+  test('CallBatch 同步实体 JSON round-trip 与冲突判定', () {
+    final CallBatch batch = CallBatch(
+      recordId: 'b_1',
+      name: '上午批次',
+      total: 30,
+      dialed: 5,
+      connected: 2,
+      customer: 2,
+      pinned: true,
+      createdAt: DateTime.utc(2026, 10, 1),
+      sourceDeviceId: 'phone-9',
+      updatedAt: DateTime.utc(2026, 10, 3),
+      version: 4,
+      deletedAt: DateTime.utc(2026, 10, 4),
+    );
+    final CallBatch decoded = CallBatch.fromJson(batch.toJson());
+    expect(decoded.recordId, 'b_1');
+    expect(decoded.name, '上午批次');
+    expect(decoded.total, 30);
+    expect(decoded.pinned, isTrue);
+    expect(decoded.sourceDeviceId, 'phone-9');
+    expect(decoded.updatedAt, DateTime.utc(2026, 10, 3));
+    expect(decoded.version, 4);
+    expect(decoded.deleted, isTrue);
+
+    final CallBatch newer = CallBatch(
+      recordId: 'b_1',
+      name: '更新',
+      updatedAt: DateTime.utc(2026, 10, 5),
+      version: 5,
+    );
+    expect(newer.isNewerThan(decoded), isTrue);
+    expect(decoded.isNewerThan(newer), isFalse);
+    expect(newer.toSummary().id, 'b_1');
+  });
+
+  test('批次同步路由常量稳定', () {
+    expect(SyncProtocol.batchesPushPath, '/api/sync/batches/push');
+    expect(SyncProtocol.batchesChangesPath, '/api/sync/batches/changes');
+    expect(SyncProtocol.entityCallBatch, 'callBatch');
+  });
 }

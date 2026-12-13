@@ -11,16 +11,16 @@ class DialTaskItem {
   final String name;
 
   Map<String, dynamic> toJson() => <String, dynamic>{
-    'uid': uid,
-    'phone': phone,
-    'name': name,
-  };
+        'uid': uid,
+        'phone': phone,
+        'name': name,
+      };
 
   factory DialTaskItem.fromJson(Map<String, dynamic> json) => DialTaskItem(
-    uid: '${json['uid'] ?? ''}',
-    phone: '${json['phone'] ?? ''}',
-    name: '${json['name'] ?? ''}',
-  );
+        uid: '${json['uid'] ?? ''}',
+        phone: '${json['phone'] ?? ''}',
+        name: '${json['name'] ?? ''}',
+      );
 }
 
 /// 下发拨号任务（PC → 手机）。
@@ -40,24 +40,23 @@ class DialTask {
   final bool autoStart;
 
   Map<String, dynamic> toJson() => <String, dynamic>{
-    'taskId': taskId,
-    'batchName': batchName,
-    'items': items
-        .map((DialTaskItem item) => item.toJson())
-        .toList(growable: false),
-    'options': <String, dynamic>{
-      'intervalSec': intervalSec,
-      'autoStart': autoStart,
-    },
-  };
+        'taskId': taskId,
+        'batchName': batchName,
+        'items': items
+            .map((DialTaskItem item) => item.toJson())
+            .toList(growable: false),
+        'options': <String, dynamic>{
+          'intervalSec': intervalSec,
+          'autoStart': autoStart,
+        },
+      };
 
   factory DialTask.fromJson(Map<String, dynamic> json) {
     final Map<String, dynamic> options = json['options'] is Map
         ? Map<String, dynamic>.from(json['options'] as Map)
         : <String, dynamic>{};
-    final List<dynamic> rawItems = json['items'] is List
-        ? json['items'] as List<dynamic>
-        : <dynamic>[];
+    final List<dynamic> rawItems =
+        json['items'] is List ? json['items'] as List<dynamic> : <dynamic>[];
     return DialTask(
       taskId: '${json['taskId'] ?? ''}',
       batchName: '${json['batchName'] ?? ''}',
@@ -84,14 +83,14 @@ class DialControl {
   final String action;
 
   Map<String, dynamic> toJson() => <String, dynamic>{
-    'taskId': taskId,
-    'action': action,
-  };
+        'taskId': taskId,
+        'action': action,
+      };
 
   factory DialControl.fromJson(Map<String, dynamic> json) => DialControl(
-    taskId: '${json['taskId'] ?? ''}',
-    action: '${json['action'] ?? ''}',
-  );
+        taskId: '${json['taskId'] ?? ''}',
+        action: '${json['action'] ?? ''}',
+      );
 }
 
 /// 单条拨号结果。
@@ -109,18 +108,18 @@ class DialResult {
   final int seq;
 
   Map<String, dynamic> toJson() => <String, dynamic>{
-    'phone': phone,
-    'connected': connected,
-    'durationSec': durationSec,
-    'seq': seq,
-  };
+        'phone': phone,
+        'connected': connected,
+        'durationSec': durationSec,
+        'seq': seq,
+      };
 
   factory DialResult.fromJson(Map<String, dynamic> json) => DialResult(
-    phone: '${json['phone'] ?? ''}',
-    connected: json['connected'] as bool? ?? false,
-    durationSec: (json['durationSec'] as num?)?.toInt() ?? 0,
-    seq: (json['seq'] as num?)?.toInt() ?? 0,
-  );
+        phone: '${json['phone'] ?? ''}',
+        connected: json['connected'] as bool? ?? false,
+        durationSec: (json['durationSec'] as num?)?.toInt() ?? 0,
+        seq: (json['seq'] as num?)?.toInt() ?? 0,
+      );
 }
 
 /// 拨号进度 / 结果回传（手机 → PC）。
@@ -148,32 +147,32 @@ class DialStatus {
   final DialResult? lastResult;
 
   Map<String, dynamic> toJson() => <String, dynamic>{
-    'taskId': taskId,
-    'batchId': batchId,
-    'running': running,
-    'paused': paused,
-    'index': index,
-    'total': total,
-    'phase': phase,
-    'lastPhone': lastPhone,
-    if (lastResult != null) 'lastResult': lastResult!.toJson(),
-  };
+        'taskId': taskId,
+        'batchId': batchId,
+        'running': running,
+        'paused': paused,
+        'index': index,
+        'total': total,
+        'phase': phase,
+        'lastPhone': lastPhone,
+        if (lastResult != null) 'lastResult': lastResult!.toJson(),
+      };
 
   factory DialStatus.fromJson(Map<String, dynamic> json) => DialStatus(
-    taskId: '${json['taskId'] ?? ''}',
-    batchId: '${json['batchId'] ?? ''}',
-    running: json['running'] as bool? ?? false,
-    paused: json['paused'] as bool? ?? false,
-    index: (json['index'] as num?)?.toInt() ?? 0,
-    total: (json['total'] as num?)?.toInt() ?? 0,
-    phase: '${json['phase'] ?? ''}',
-    lastPhone: '${json['lastPhone'] ?? ''}',
-    lastResult: json['lastResult'] is Map
-        ? DialResult.fromJson(
-            Map<String, dynamic>.from(json['lastResult'] as Map),
-          )
-        : null,
-  );
+        taskId: '${json['taskId'] ?? ''}',
+        batchId: '${json['batchId'] ?? ''}',
+        running: json['running'] as bool? ?? false,
+        paused: json['paused'] as bool? ?? false,
+        index: (json['index'] as num?)?.toInt() ?? 0,
+        total: (json['total'] as num?)?.toInt() ?? 0,
+        phase: '${json['phase'] ?? ''}',
+        lastPhone: '${json['lastPhone'] ?? ''}',
+        lastResult: json['lastResult'] is Map
+            ? DialResult.fromJson(
+                Map<String, dynamic>.from(json['lastResult'] as Map),
+              )
+            : null,
+      );
 }
 
 /// 手机端拨号批次摘要（PC 只读查看）。
@@ -199,26 +198,26 @@ class BatchSummary {
   final DateTime? createdAt;
 
   Map<String, dynamic> toJson() => <String, dynamic>{
-    'id': id,
-    'name': name,
-    'total': total,
-    'dialed': dialed,
-    'connected': connected,
-    'customer': customer,
-    'pinned': pinned,
-    if (createdAt != null) 'createdAt': createdAt!.toIso8601String(),
-  };
+        'id': id,
+        'name': name,
+        'total': total,
+        'dialed': dialed,
+        'connected': connected,
+        'customer': customer,
+        'pinned': pinned,
+        if (createdAt != null) 'createdAt': createdAt!.toIso8601String(),
+      };
 
   factory BatchSummary.fromJson(Map<String, dynamic> json) => BatchSummary(
-    id: '${json['id'] ?? ''}',
-    name: '${json['name'] ?? ''}',
-    total: (json['total'] as num?)?.toInt() ?? 0,
-    dialed: (json['dialed'] as num?)?.toInt() ?? 0,
-    connected: (json['connected'] as num?)?.toInt() ?? 0,
-    customer: (json['customer'] as num?)?.toInt() ?? 0,
-    pinned: json['pinned'] as bool? ?? false,
-    createdAt: DateTime.tryParse('${json['createdAt'] ?? ''}'),
-  );
+        id: '${json['id'] ?? ''}',
+        name: '${json['name'] ?? ''}',
+        total: (json['total'] as num?)?.toInt() ?? 0,
+        dialed: (json['dialed'] as num?)?.toInt() ?? 0,
+        connected: (json['connected'] as num?)?.toInt() ?? 0,
+        customer: (json['customer'] as num?)?.toInt() ?? 0,
+        pinned: json['pinned'] as bool? ?? false,
+        createdAt: DateTime.tryParse('${json['createdAt'] ?? ''}'),
+      );
 }
 
 /// 手机端批次列表回传（手机 → PC）。
@@ -229,11 +228,10 @@ class BatchList {
   final List<BatchSummary> batches;
 
   Map<String, dynamic> toJson() => <String, dynamic>{
-    'requestId': requestId,
-    'batches': batches
-        .map((BatchSummary b) => b.toJson())
-        .toList(growable: false),
-  };
+        'requestId': requestId,
+        'batches':
+            batches.map((BatchSummary b) => b.toJson()).toList(growable: false),
+      };
 
   factory BatchList.fromJson(Map<String, dynamic> json) {
     final List<dynamic> raw = json['batches'] is List
@@ -250,4 +248,92 @@ class BatchList {
           .toList(growable: false),
     );
   }
+}
+
+/// 拨号批次的同步实体。
+///
+/// 与 `CustomerContact` 共用同一套同步元数据（`recordId/sourceDeviceId/
+/// updatedAt/version/deletedAt`），但走独立的接口通道，统计字段互不干扰。
+class CallBatch {
+  const CallBatch({
+    required this.recordId,
+    required this.name,
+    this.total = 0,
+    this.dialed = 0,
+    this.connected = 0,
+    this.customer = 0,
+    this.pinned = false,
+    this.createdAt,
+    this.sourceDeviceId = '',
+    this.updatedAt,
+    this.version = 1,
+    this.deletedAt,
+  });
+
+  final String recordId;
+  final String name;
+  final int total;
+  final int dialed;
+  final int connected;
+  final int customer;
+  final bool pinned;
+  final DateTime? createdAt;
+  final String sourceDeviceId;
+  final DateTime? updatedAt;
+  final int version;
+  final DateTime? deletedAt;
+
+  bool get deleted => deletedAt != null;
+
+  /// 冲突判定：时间新者胜 → 相同再比版本 → 再相同视为同一版本。
+  bool isNewerThan(CallBatch other) {
+    final DateTime? a = updatedAt ?? createdAt;
+    final DateTime? b = other.updatedAt ?? other.createdAt;
+    if (a != null && b != null && a != b) return a.isAfter(b);
+    if (a != null && b == null) return true;
+    if (a == null && b != null) return false;
+    return version > other.version;
+  }
+
+  /// 供 PC 在线设备卡片复用的只读摘要。
+  BatchSummary toSummary() => BatchSummary(
+        id: recordId,
+        name: name,
+        total: total,
+        dialed: dialed,
+        connected: connected,
+        customer: customer,
+        pinned: pinned,
+        createdAt: createdAt,
+      );
+
+  Map<String, dynamic> toJson() => <String, dynamic>{
+        'recordId': recordId,
+        'name': name,
+        'total': total,
+        'dialed': dialed,
+        'connected': connected,
+        'customer': customer,
+        'pinned': pinned,
+        if (createdAt != null) 'createdAt': createdAt!.toIso8601String(),
+        'sourceDeviceId': sourceDeviceId,
+        if (updatedAt != null) 'updatedAt': updatedAt!.toIso8601String(),
+        'version': version,
+        if (deletedAt != null) 'deletedAt': deletedAt!.toIso8601String(),
+      };
+
+  factory CallBatch.fromJson(Map<String, dynamic> json) => CallBatch(
+        recordId: '${json['recordId'] ?? json['id'] ?? ''}'.trim(),
+        name: '${json['name'] ?? ''}',
+        total: (json['total'] as num?)?.toInt() ?? 0,
+        dialed: (json['dialed'] as num?)?.toInt() ?? 0,
+        connected: (json['connected'] as num?)?.toInt() ?? 0,
+        customer: (json['customer'] as num?)?.toInt() ?? 0,
+        pinned: json['pinned'] as bool? ?? false,
+        createdAt: DateTime.tryParse('${json['createdAt'] ?? ''}'),
+        sourceDeviceId: '${json['sourceDeviceId'] ?? ''}',
+        updatedAt: DateTime.tryParse('${json['updatedAt'] ?? ''}'),
+        version: (json['version'] as num?)?.toInt() ?? 1,
+        deletedAt: DateTime.tryParse('${json['deletedAt'] ?? ''}'),
+      );
 }

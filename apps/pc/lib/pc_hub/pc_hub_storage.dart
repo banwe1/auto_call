@@ -13,6 +13,12 @@ abstract class PcHubStorage {
 
   /// 覆盖式持久化全部联系人快照（含 tombstone 删除记录）。
   Future<void> save(Iterable<CustomerContact> contacts);
+
+  /// 读取已持久化的拨号批次快照（含 tombstone）；默认实现返回空。
+  Future<List<CallBatch>> loadBatches() async => const <CallBatch>[];
+
+  /// 覆盖式持久化全部拨号批次快照；默认实现不落盘。
+  Future<void> saveBatches(Iterable<CallBatch> batches) async {}
 }
 
 /// 内存实现：测试与无持久化场景使用，不做任何磁盘写入。
@@ -24,6 +30,7 @@ class InMemoryPcHubStorage implements PcHubStorage {
        };
 
   final Map<String, CustomerContact> _contacts;
+  final Map<String, CallBatch> _batches = <String, CallBatch>{};
 
   @override
   Future<List<CustomerContact>> load() async =>
@@ -37,6 +44,22 @@ class InMemoryPcHubStorage implements PcHubStorage {
         contacts.map(
           (CustomerContact contact) =>
               MapEntry<String, CustomerContact>(contact.uid, contact),
+        ),
+      );
+  }
+
+  @override
+  Future<List<CallBatch>> loadBatches() async =>
+      _batches.values.toList(growable: false);
+
+  @override
+  Future<void> saveBatches(Iterable<CallBatch> batches) async {
+    _batches
+      ..clear()
+      ..addEntries(
+        batches.map(
+          (CallBatch batch) =>
+              MapEntry<String, CallBatch>(batch.recordId, batch),
         ),
       );
   }
@@ -87,5 +110,44 @@ class FilePcHubStorage implements PcHubStorage {
       await file.delete();
     }
     await temp.rename(file.path);
+  }
+
+  File get _batchFile => File('${file.path}.batches.json');
+
+  @override
+  Future<List<CallBatch>> loadBatches() async {
+    if (!await _batchFile.exists()) return <CallBatch>[];
+    final String text = await _batchFile.readAsString();
+    if (text.trim().isEmpty) return <CallBatch>[];
+    final dynamic decoded = jsonDecode(text);
+    if (decoded is! List) return <CallBatch>[];
+    final Map<String, CallBatch> byId = <String, CallBatch>{};
+    for (final dynamic item in decoded) {
+      if (item is! Map) continue;
+      final CallBatch batch = CallBatch.fromJson(
+        item.map(
+          (dynamic key, dynamic value) =>
+              MapEntry<String, dynamic>(key.toString(), value),
+        ),
+      );
+      if (batch.recordId.isNotEmpty) byId[batch.recordId] = batch;
+    }
+    return byId.values.toList(growable: false);
+  }
+
+  @override
+  Future<void> saveBatches(Iterable<CallBatch> batches) async {
+    final File target = _batchFile;
+    await target.parent.create(recursive: true);
+    final List<Map<String, dynamic>> data = batches
+        .map((CallBatch batch) => batch.toJson())
+        .toList(growable: false);
+    final String text = const JsonEncoder.withIndent('  ').convert(data);
+    final File temp = File('${target.path}.tmp');
+    await temp.writeAsString(text, flush: true);
+    if (await target.exists()) {
+      await target.delete();
+    }
+    await temp.rename(target.path);
   }
 }
