@@ -25,7 +25,7 @@ class PcHubSyncOutcome {
   /// 写回手机端的条数（远端更新 + 推送后回填）。
   final int pulled;
 
-  /// 推送给 PC Hub 的条数。
+  /// 推送给 PC Hub 的联系人条数（手机端不再推送联系人，恒为 0）。
   final int pushed;
 
   final int remoteNewer;
@@ -49,7 +49,8 @@ class PcHubSyncOutcome {
 }
 
 /// 手机端与 PC Hub 的同步编排：
-/// 拉取增量 → 按 UID 合并 → 写回本地 → 推送本地较新记录 → 回填 PC 较新记录。
+/// 拉取增量 → 按 UID 合并 → 写回本地；联系人只拉不推（PC 为唯一写者），
+/// 通话记录与拨号批次走各自独立通道上行。
 class PcHubSyncService {
   PcHubSyncService({
     required this.gateway,
@@ -68,7 +69,7 @@ class PcHubSyncService {
   final Future<List<Customer>> Function() loadAll;
   final Future<void> Function(List<Customer>) saveAll;
 
-  /// 待推送队列：推送前登记 UID，成功后清除；失败时留在队列里等下次重试。
+  /// 联系人推送队列（已停用：手机端不再推送联系人，保留以兼容旧调用）。
   final PcHubOutbox? outbox;
 
   /// 拨号批次独立通道；三者都不为空时才执行批次同步。
@@ -94,16 +95,9 @@ class PcHubSyncService {
       await saveAll(merged.toSave);
     }
 
-    int pushed = 0;
-    if (merged.toPush.isNotEmpty) {
-      pushed = merged.toPush.length;
-      pulled += await pushWithAck(
-        gateway: gateway,
-        records: merged.toPush,
-        saveAll: saveAll,
-        outbox: outbox,
-      );
-    }
+    // 手机端不修改联系人：本地变更不回传 PC（PC 为唯一写者）。
+    // 仅拉取 PC 数据；通话记录 / 批次走各自独立通道上行。
+    const int pushed = 0;
 
     final _BatchSyncStats batchStats = await _syncBatches(since);
     final _CallSyncStats callStats = await _syncCalls(since);

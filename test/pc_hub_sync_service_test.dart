@@ -2,7 +2,6 @@ import 'dart:convert';
 
 import 'package:auto_call/services/CustomerSyncService.dart';
 import 'package:auto_call/services/PcHubClient.dart';
-import 'package:auto_call/services/PcHubOutbox.dart';
 import 'package:auto_call/services/PcHubSyncService.dart';
 import 'package:auto_call/viewmodels/Customer.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -63,23 +62,6 @@ class _FakeGateway implements PcHubGateway {
   }
 }
 
-class _FakeOutbox extends PcHubOutbox {
-  final Set<String> store = <String>{};
-
-  @override
-  Future<void> add(Iterable<String> uids) async {
-    store.addAll(
-        uids.map((String uid) => uid.trim()).where((String u) => u.isNotEmpty));
-  }
-
-  @override
-  Future<void> removeAll(Iterable<String> uids) async {
-    for (final String uid in uids) {
-      store.remove(uid.trim());
-    }
-  }
-}
-
 Customer _customer({
   required String uid,
   required int version,
@@ -121,7 +103,7 @@ void main() {
     expect(gateway.pushed, isEmpty);
   });
 
-  test('本地新记录会被推送', () async {
+  test('本地新记录不再上传（PC 为唯一写者）', () async {
     final _FakeGateway gateway = _FakeGateway();
     final List<Customer> local = <Customer>[
       _customer(uid: 'c', version: 1, updatedAt: DateTime.utc(2026, 12, 9)),
@@ -134,21 +116,18 @@ void main() {
 
     final PcHubSyncOutcome outcome = await service.sync();
 
-    expect(outcome.pushed, 1);
+    expect(outcome.pushed, 0);
     expect(outcome.pulled, 0);
-    expect(gateway.pushed.single.single.uid, 'c');
+    expect(gateway.pushed, isEmpty);
   });
 
-  test('推送后把服务器较新记录回填本地', () async {
+  test('远端较新记录在拉取时回填本地', () async {
     final _FakeGateway gateway = _FakeGateway(
-      adoptResult: PcHubPushResult(
-        adopt: <CustomerSyncRecord>[
-          CustomerSyncRecord.fromJson(
-            _recordJson(uid: 'c', name: '服务器更新', version: 5),
-          ),
-        ],
-        savedCount: 0,
-      ),
+      remote: <CustomerSyncRecord>[
+        CustomerSyncRecord.fromJson(
+          _recordJson(uid: 'c', name: '服务器更新', version: 5),
+        ),
+      ],
     );
     final List<Customer> local = <Customer>[
       _customer(uid: 'c', version: 1, updatedAt: DateTime.utc(2026, 12, 9)),
@@ -162,9 +141,10 @@ void main() {
 
     final PcHubSyncOutcome outcome = await service.sync();
 
-    expect(outcome.pushed, 1);
+    expect(outcome.pushed, 0);
     expect(outcome.pulled, 1);
     expect(saved.single.name, '服务器更新');
+    expect(gateway.pushed, isEmpty);
   });
 
   test('since 会原样传给远端', () async {
@@ -181,31 +161,31 @@ void main() {
     expect(gateway.lastSince, since);
   });
 
-  test('未收到 ACK 的 UID 保留在待推送队列', () async {
+  test('本地记录较新时仍不推送，只采纳远端更新', () async {
     final _FakeGateway gateway = _FakeGateway(
-      adoptResult: const PcHubPushResult(
-        adopt: <CustomerSyncRecord>[],
-        savedCount: 1,
-        ackedUids: <String>{'c'},
-      ),
+      remote: <CustomerSyncRecord>[
+        CustomerSyncRecord.fromJson(
+          _recordJson(uid: 'd', name: '远端D', version: 2),
+        ),
+      ],
     );
-    final _FakeOutbox outbox = _FakeOutbox();
     final List<Customer> local = <Customer>[
       _customer(uid: 'c', version: 1, updatedAt: DateTime.utc(2026, 12, 9)),
-      _customer(uid: 'd', version: 1, updatedAt: DateTime.utc(2026, 12, 9)),
+      _customer(uid: 'd', version: 1, updatedAt: DateTime.utc(2026, 12, 1)),
     ];
+    final List<Customer> saved = <Customer>[];
     final PcHubSyncService service = PcHubSyncService(
       gateway: gateway,
       loadAll: () async => local,
-      saveAll: (List<Customer> list) async {},
-      outbox: outbox,
+      saveAll: (List<Customer> list) async => saved.addAll(list),
     );
 
-    await service.sync();
+    final PcHubSyncOutcome outcome = await service.sync();
 
-    // c 被 PC 确认，d 未确认：只清 c，d 留在队列等待重试。
-    expect(outbox.store.contains('c'), isFalse);
-    expect(outbox.store.contains('d'), isTrue);
+    expect(outcome.pushed, 0);
+    expect(gateway.pushed, isEmpty);
+    expect(outcome.pulled, 1);
+    expect(saved.single.name, '远端D');
   });
 
   test('缺少 UID 的旧数据会补齐并落库', () async {
@@ -230,6 +210,5 @@ void main() {
     final Map<String, dynamic> note =
         jsonDecode(saved.first.note ?? '{}') as Map<String, dynamic>;
     expect((note['uid'] as String).isNotEmpty, isTrue);
-    expect(gateway.pushed.single.single.uid, note['uid']);
   });
 }

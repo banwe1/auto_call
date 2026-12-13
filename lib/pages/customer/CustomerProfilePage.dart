@@ -619,7 +619,7 @@ class _CustomerProfilePageState extends ConsumerState<CustomerProfilePage> {
         crossAxisAlignment: CrossAxisAlignment.start,
         children: <Widget>[
           Padding(
-            padding: const EdgeInsets.fromLTRB(14, 6, 6, 0),
+            padding: const EdgeInsets.fromLTRB(14, 6, 14, 0),
             child: Row(
               children: <Widget>[
                 Text(
@@ -630,11 +630,10 @@ class _CustomerProfilePageState extends ConsumerState<CustomerProfilePage> {
                     fontWeight: FontWeight.w600,
                   ),
                 ),
-                const Spacer(),
-                TextButton.icon(
-                  onPressed: enabled ? () => _addRecord(phoneSlot) : null,
-                  icon: const Icon(Icons.add, size: 18),
-                  label: const Text(AppConstants.LABEL_ADD_RECORD),
+                const SizedBox(width: 8),
+                const Text(
+                  '（电脑端编辑）',
+                  style: TextStyle(fontSize: 12, color: _textSub),
                 ),
               ],
             ),
@@ -657,26 +656,23 @@ class _CustomerProfilePageState extends ConsumerState<CustomerProfilePage> {
             )
           else
             ...records.map(
-              (FollowRecord record) => InkWell(
-                onTap: () => _deleteRecord(record, phoneSlot),
-                child: Padding(
-                  padding: const EdgeInsets.fromLTRB(14, 8, 14, 0),
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: <Widget>[
-                      Text(
-                        record.text,
-                        style: const TextStyle(fontSize: 15, color: _textMain),
-                      ),
-                      const SizedBox(height: 3),
-                      Text(
-                        _format(record.at),
-                        style: const TextStyle(fontSize: 12, color: _textSub),
-                      ),
-                      const SizedBox(height: 8),
-                      const Divider(height: 1),
-                    ],
-                  ),
+              (FollowRecord record) => Padding(
+                padding: const EdgeInsets.fromLTRB(14, 8, 14, 0),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: <Widget>[
+                    Text(
+                      record.text,
+                      style: const TextStyle(fontSize: 15, color: _textMain),
+                    ),
+                    const SizedBox(height: 3),
+                    Text(
+                      _format(record.at),
+                      style: const TextStyle(fontSize: 12, color: _textSub),
+                    ),
+                    const SizedBox(height: 8),
+                    const Divider(height: 1),
+                  ],
                 ),
               ),
             ),
@@ -789,62 +785,6 @@ class _CustomerProfilePageState extends ConsumerState<CustomerProfilePage> {
     if (confirmed != true || !mounted) return;
     await ref.read(customerListProvider.notifier).deleteCustomer(_customer.id);
     if (mounted) Navigator.of(context).pop(true);
-  }
-
-  Future<void> _addRecord(int phoneSlot) async {
-    if (phoneSlot == 2 && (NumberMeta.backupPhoneOf(_customer) ?? '').isEmpty) {
-      CommonToast.show(AppConstants.MSG_PHONE2_NOT_FILLED, context: context);
-      return;
-    }
-    final String title = phoneSlot == 1
-        ? AppConstants.LABEL_PHONE1_RECORDS
-        : AppConstants.LABEL_PHONE2_RECORDS;
-    final String? text = await _editText(
-      title: title,
-      initial: '',
-      hint: AppConstants.HINT_RECORD_INPUT,
-      maxLines: 3,
-      validator: (String value) => value.isEmpty ? '请输入跟进内容' : null,
-    );
-    if (text == null || !mounted) return;
-    NumberMeta.addRecord(
-      _customer,
-      text,
-      at: DateTime.now(),
-      phoneSlot: phoneSlot,
-    );
-    await _persist();
-    if (!mounted) return;
-    setState(() {});
-    CommonToast.success('已添加跟进记录', context: context);
-  }
-
-  Future<void> _deleteRecord(FollowRecord record, int phoneSlot) async {
-    final bool? confirmed = await showDialog<bool>(
-      context: context,
-      builder: (BuildContext ctx) => AlertDialog(
-        title: const Text(AppConstants.LABEL_FOLLOW_RECORDS),
-        content: const Text(AppConstants.MSG_DELETE_RECORD_CONFIRM),
-        actions: <Widget>[
-          TextButton(
-            onPressed: () => Navigator.of(ctx).pop(false),
-            child: const Text(AppConstants.BTN_CANCEL),
-          ),
-          TextButton(
-            onPressed: () => Navigator.of(ctx).pop(true),
-            child: const Text(AppConstants.BTN_CONFIRM),
-          ),
-        ],
-      ),
-    );
-    if (confirmed != true || !mounted) return;
-    if (!NumberMeta.removeRecord(_customer, record, phoneSlot: phoneSlot)) {
-      return;
-    }
-    await _persist();
-    if (!mounted) return;
-    setState(() {});
-    CommonToast.success('已删除跟进记录', context: context);
   }
 
   Future<void> _dial(int slot) async {

@@ -10,6 +10,8 @@ import 'package:auto_call_pc/pc_hub/device/pc_device_registry.dart';
 import 'package:auto_call_pc/pc_hub/device/pc_device_registry_storage.dart';
 import 'package:auto_call_pc/pc_hub/device/pc_device_token_store.dart';
 import 'package:auto_call_pc/pc_hub/device/device_management_dialog.dart';
+import 'package:auto_call_pc/pc_hub/dial/phone_batches_dialog.dart';
+import 'package:auto_call_pc/pc_hub/dial/send_dial_task_dialog.dart';
 import 'package:auto_call_pc/pc_hub/device/pc_discovery_responder.dart';
 import 'package:auto_call_pc/pc_hub/pc_hub_credentials.dart';
 import 'package:auto_call_pc/pc_hub/pc_font_loader.dart';
@@ -195,8 +197,9 @@ class _PcHubHomePageState extends State<PcHubHomePage> {
   CustomerContact? _draft;
   String? _autoEditUid;
 
-  /// 最近一次下发的拨号任务 ID（远程控制用）。
-  String? _lastTaskId;
+  /// 最近一次下发拨号任务的目标设备与 taskId（远程控制只作用于这些设备）。
+  final Set<String> _dialTargetDeviceIds = <String>{};
+  final Map<String, String> _lastTaskIds = <String, String>{};
   Timer? _flushTimer;
 
   /// 当前搜索（仅作用于选中页签）。
@@ -272,10 +275,14 @@ class _PcHubHomePageState extends State<PcHubHomePage> {
       widget.uiStateFile ?? File(_join(base, 'pc_hub_ui_state.json')),
     );
     _server.onDevicesChanged = () {
+      final Set<String> online = _server.onlineDeviceIds;
+      _dialTargetDeviceIds.removeWhere((String id) => !online.contains(id));
+      _lastTaskIds.removeWhere((String id, String _) => !online.contains(id));
       if (mounted) setState(() {});
     };
     _server.onRecordsReceived = _handleRecordsReceived;
     _server.onSyncRequestAck = _handleSyncRequestAck;
+    _server.onDialAck = _handleDialAck;
     _server.onAuthorizationRequest = _requestAuthorization;
     unawaited(_loadViewState());
     HardwareKeyboard.instance.addHandler(_handleGlobalKey);
@@ -1885,7 +1892,7 @@ class _PcHubHomePageState extends State<PcHubHomePage> {
     );
   }
 
-  /// 把勾选客户作为拨号任务下发到所有在线手机。
+  /// 把勾选客户作为拨号任务下发到选中的在线手机。
   Future<void> _sendDialTask() async {
     final List<CustomerContact> selected = _tableController.checkedContacts(
       _displayRecords,
@@ -1899,31 +1906,103 @@ class _PcHubHomePageState extends State<PcHubHomePage> {
       return;
     }
     await _flushPendingEdits();
+    if (!mounted) return;
+
+    final List<DialTaskItem> items = <DialTaskItem>[];
+    int skipped = 0;
+    for (final CustomerContact contact in selected) {
+      final String phone = _firstDialPhone(contact);
+      if (phone.isEmpty) {
+        skipped += 1;
+        continue;
+      }
+      items.add(
+        DialTaskItem(uid: contact.uid, phone: phone, name: contact.name),
+      );
+    }
+    if (items.isEmpty) {
+      _toast('勾选的客户都没有有效号码（电话1 / 电话2 / 电话3）');
+      return;
+    }
+
     final DateTime now = DateTime.now();
     String two(int n) => n.toString().padLeft(2, '0');
-    final String batchName =
+    final String defaultBatchName =
         'PC-${now.year}${two(now.month)}${two(now.day)}'
         '-${two(now.hour)}${two(now.minute)}';
+    final Map<String, String> labels = <String, String>{
+      for (final PcDeviceSession session in _server.devices)
+        session.deviceId:
+            _server.deviceRegistry.byDeviceId(session.deviceId)?.displayAlias ??
+            session.deviceName,
+    };
+    final SendDialTaskDecision? decision =
+        await showDialog<SendDialTaskDecision>(
+          context: context,
+          builder: (BuildContext ctx) => SendDialTaskDialog(
+            devices: _server.devices.toList(growable: false),
+            deviceLabels: labels,
+            validCount: items.length,
+            skippedCount: skipped,
+            initialBatchName: defaultBatchName,
+          ),
+        );
+    if (decision == null || !mounted) return;
+
     final String taskId = 't_${now.millisecondsSinceEpoch}';
-    _lastTaskId = taskId;
-    _server.sendDialTask(
+    final bool sent = _server.sendDialTaskTo(
+      decision.deviceIds,
       DialTask(
         taskId: taskId,
-        batchName: batchName,
-        items: selected
-            .map(
-              (CustomerContact c) =>
-                  DialTaskItem(uid: c.uid, phone: c.phone, name: c.name),
-            )
-            .toList(growable: false),
+        batchName: decision.batchName,
+        items: items,
+        autoStart: decision.autoStart,
       ),
     );
-    _toast('已向 ${_server.onlineDeviceCount} 台手机发送拨号任务（${selected.length} 条）');
+    if (!sent) {
+      _toast('发送失败：目标手机已离线');
+      return;
+    }
+    _dialTargetDeviceIds
+      ..clear()
+      ..addAll(decision.deviceIds);
+    for (final String deviceId in decision.deviceIds) {
+      _lastTaskIds[deviceId] = taskId;
+    }
+    final String mode = decision.autoStart ? '立即拨号' : '只生成批次';
+    _toast(
+      '已向 ${decision.deviceIds.length} 台手机发送「$mode」任务'
+      '（${items.length} 条），等待手机确认',
+    );
+  }
+
+  /// 电话1 → 电话2 → 备注里的电话3，取第一个非空号码。
+  String _firstDialPhone(CustomerContact contact) {
+    final List<String> candidates = <String>[
+      contact.phone,
+      contact.phone2 ?? '',
+      '${contact.note['phone3'] ?? ''}',
+    ];
+    for (final String candidate in candidates) {
+      final String phone = candidate.trim();
+      if (phone.isNotEmpty) return phone;
+    }
+    return '';
+  }
+
+  /// 远程控制目标：优先最近一次发送任务选中的手机，否则全部在线手机。
+  Set<String> _controlTargets() {
+    final Set<String> online = _server.onlineDeviceIds;
+    final Set<String> selected = _dialTargetDeviceIds
+        .where((String id) => online.contains(id))
+        .toSet();
+    return selected.isEmpty ? online : selected;
   }
 
   /// 远程控制：暂停 / 继续 / 停止。
   void _sendControl(String action) {
-    if (_server.onlineDeviceCount == 0) {
+    final Set<String> targets = _controlTargets();
+    if (targets.isEmpty) {
       _toast('没有在线的手机');
       return;
     }
@@ -1931,18 +2010,52 @@ class _PcHubHomePageState extends State<PcHubHomePage> {
     if (action == 'pause') label = '暂停';
     if (action == 'resume') label = '继续';
     if (action == 'stop') label = '停止';
-    _server.sendControl(DialControl(taskId: _lastTaskId ?? '', action: action));
-    _toast('已发送：$label');
+    bool sent = false;
+    for (final String deviceId in targets) {
+      final bool ok = _server.sendControlTo(<String>[
+        deviceId,
+      ], DialControl(taskId: _lastTaskIds[deviceId] ?? '', action: action));
+      sent = sent || ok;
+    }
+    _toast(sent ? '已向 ${targets.length} 台手机发送：$label' : '发送失败：目标手机已离线');
   }
 
-  /// 请求手机回传批次列表。
+  /// 请求手机回传批次列表，并打开批次面板。
   void _requestBatches() {
-    if (_server.onlineDeviceCount == 0) {
+    final Set<String> targets = _controlTargets();
+    if (targets.isEmpty) {
       _toast('没有在线的手机');
       return;
     }
-    _server.requestBatches('r_${DateTime.now().millisecondsSinceEpoch}');
-    _toast('已请求手机批次列表');
+    _server.requestBatchesFrom(
+      targets,
+      'r_${DateTime.now().millisecondsSinceEpoch}',
+    );
+    _openPhoneBatchesDialog(targets);
+  }
+
+  void _openPhoneBatchesDialog(Set<String> deviceIds) {
+    showDialog<void>(
+      context: context,
+      builder: (BuildContext ctx) =>
+          PhoneBatchesDialog(server: _server, deviceIds: deviceIds),
+    );
+  }
+
+  void _handleDialAck(
+    String deviceId,
+    String taskId,
+    bool accepted,
+    String reason,
+  ) {
+    if (!mounted) return;
+    final String label =
+        _server.deviceRegistry.byDeviceId(deviceId)?.displayAlias ?? deviceId;
+    if (accepted) {
+      _toast('手机「$label」已接受拨号任务');
+      return;
+    }
+    _toast('手机「$label」未接受任务：${reason.isEmpty ? '未知原因' : reason}');
   }
 
   void _openDevicePanel() {

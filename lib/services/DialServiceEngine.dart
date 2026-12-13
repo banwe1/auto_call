@@ -95,7 +95,12 @@ class DialServiceEngine extends StateNotifier<DialRuntime> {
     required DialBatch batch,
     required List<String> phones,
   }) async {
-    if (phones.isEmpty) return false;
+    // 过滤空号码，避免把空串送进原生队列后触发兜底拨号意图。
+    final List<String> queue = phones
+        .map((String phone) => phone.trim())
+        .where((String phone) => phone.isNotEmpty)
+        .toList(growable: false);
+    if (queue.isEmpty) return false;
     // 安全修复（Aikido Deep Review #9，medium）：批次运行中不允许被别的批次（含
     // 客户详情页的单客户拨号）覆盖原生队列，否则进度与结果会记到错误批次
     if (!canStartBatch(
@@ -114,7 +119,7 @@ class DialServiceEngine extends StateNotifier<DialRuntime> {
     // 原生侧写拨号记录时用于标注批次名
     await prefs.setString('active_batch_name', batch.name);
     await _loadBatchCustomers(batch.id);
-    await DialChannel.startAutoDial(phones);
+    await DialChannel.startAutoDial(queue);
     return true;
   }
 

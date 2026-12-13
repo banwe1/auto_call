@@ -132,7 +132,7 @@ class _PcSyncPageState extends ConsumerState<PcSyncPage> {
     }
   }
 
-  /// 上传数据：把本地较新记录推给电脑，按 ACK 出队。
+  /// 上传数据：把本地通话记录与批次增量推给电脑（联系人不再上传）。
   Future<void> _upload() async {
     if (_uploading || _busy) return;
     setState(() {
@@ -145,16 +145,17 @@ class _PcSyncPageState extends ConsumerState<PcSyncPage> {
       await _refreshPending();
       await _reload();
       if (!mounted) return;
+      final List<String> parts = <String>[
+        if (result.pushed > 0) '${result.pushed} 条联系人',
+        if (result.batchesPushed > 0) '${result.batchesPushed} 个批次',
+        if (result.callsPushed > 0) '${result.callsPushed} 条通话记录',
+      ];
       final String summary =
-          result.pushed == 0 ? '已全部同步' : '成功上传 ${result.pushed} 条数据';
-      final String batchPart =
-          result.batchesPushed > 0 ? '、${result.batchesPushed} 个批次' : '';
-      final String callPart =
-          result.callsPushed > 0 ? '、${result.callsPushed} 条通话记录' : '';
+          parts.isEmpty ? '已全部同步' : '成功上传 ${parts.join('、')}';
       final String extra =
           result.pulled > 0 ? '，并回填 ${result.pulled} 条电脑较新记录' : '';
-      setState(() => _info = '$summary$batchPart$callPart$extra');
-      CommonToast.success('$summary$batchPart$callPart', context: context);
+      setState(() => _info = '$summary$extra');
+      CommonToast.success(summary, context: context);
     } on PcHubException catch (error) {
       _fail(error.message);
     } catch (error) {

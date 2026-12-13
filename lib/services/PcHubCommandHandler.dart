@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:convert';
 
 import 'package:auto_call_contract/auto_call_contract.dart' as contract;
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -7,7 +8,9 @@ import '../viewmodels/BatchProvider.dart';
 import '../viewmodels/Customer.dart';
 import '../viewmodels/CustomerProvider.dart';
 import 'BatchService.dart';
+import 'DialChannel.dart';
 import 'DialServiceEngine.dart';
+import 'DialTaskPlanner.dart';
 import 'NumberMeta.dart';
 
 /// 处理 PC 下发的联动命令：拨号任务 / 远程控制 / 批次查询。
@@ -27,6 +30,10 @@ class PcHubCommandHandler {
   String? _batchId;
   Timer? _statusTimer;
 
+  /// 「只生成批次」模式下等待 PC/手机手动开始的批次。
+  DialBatch? _pendingBatch;
+  List<String> _pendingPhones = const <String>[];
+
   Future<void> handle(Map<String, dynamic> message) async {
     final String type = '${message['type'] ?? ''}';
     if (type == contract.SyncProtocol.msgDialTask) {
@@ -42,52 +49,187 @@ class PcHubCommandHandler {
     }
   }
 
-  /// 建批次 → 关联本机联系人 → 启动拨号引擎 → 回 ack。
+  /// 规划任务项 → 建批次 → 写任务号码记录 → 按 [contract.DialTask.autoStart]
+  /// 决定立即启动还是等待开始 → 回 ack。
   Future<void> _onDialTask(contract.DialTask task) async {
     _taskId = task.taskId;
-    final dynamic storage = _ref.read(storageServiceProvider);
-    final List<Customer> customers = <Customer>[];
-    for (final contract.DialTaskItem item in task.items) {
-      if (item.uid.isEmpty) continue;
-      final Customer? customer = await storage.getCustomerByUid(item.uid);
-      if (customer != null) customers.add(customer);
-    }
-    if (customers.isEmpty) {
-      _sendAck(task.taskId, accepted: false, reason: '本机找不到对应联系人');
-      return;
-    }
-    final String batchName =
-        task.batchName.trim().isEmpty ? 'PC 下发任务' : task.batchName;
-    final DialBatch batch = await _ref
-        .read(batchProvider.notifier)
-        .create(name: batchName, total: customers.length);
-    _batchId = batch.id;
-    for (final Customer customer in customers) {
-      NumberMeta.setBatch(customer, batch.id, batchName: batch.name);
-      NumberMeta.prepareForSave(customer);
-    }
-    await storage.updateCustomers(customers);
-    final bool started = await _ref.read(dialEngineProvider.notifier).start(
-          batch: batch,
-          phones:
-              customers.map((Customer c) => c.phone).toList(growable: false),
+    try {
+      final dynamic storage = _ref.read(storageServiceProvider);
+      final List<Customer> all =
+          (await storage.getAllCustomers() as List).cast<Customer>();
+      final Map<String, Customer> byUid = <String, Customer>{};
+      final Map<String, Customer> byPhone = <String, Customer>{};
+      for (final Customer customer in all) {
+        // 任务号码记录不是独立客户；跳过，避免按号码回退时关联到旧任务行。
+        if (NumberMeta.isTaskNumber(customer)) continue;
+        final String uid = NumberMeta.uidOf(customer);
+        if (uid.isNotEmpty) byUid.putIfAbsent(uid, () => customer);
+        final String phoneKey = DialTaskPlanner.phoneKey(customer.phone);
+        if (phoneKey.isNotEmpty) {
+          byPhone.putIfAbsent(phoneKey, () => customer);
+        }
+      }
+
+      final DialTaskPlan plan = DialTaskPlanner.plan(
+        task: task,
+        byUid: byUid,
+        byPhone: byPhone,
+      );
+      if (plan.isEmpty) {
+        _sendAck(
+          task.taskId,
+          accepted: false,
+          reason: '没有有效号码'
+              '（空号 ${plan.skippedEmpty}，重复 ${plan.skippedDuplicate}）',
         );
-    _sendAck(
-      task.taskId,
-      accepted: started,
-      reason: started ? '' : '已有其它批次在拨号',
-    );
-    if (started) _startStatusTimer();
+        return;
+      }
+
+      final String batchName =
+          task.batchName.trim().isEmpty ? 'PC 下发任务' : task.batchName.trim();
+      final DialBatch batch = await _ref
+          .read(batchProvider.notifier)
+          .create(name: batchName, total: plan.items.length);
+      _batchId = batch.id;
+
+      final DateTime now = DateTime.now();
+      final List<Customer> records = <Customer>[
+        for (final DialTaskPlanItem item in plan.items)
+          _buildTaskRecord(item, batch: batch, now: now),
+      ];
+      for (final Customer record in records) {
+        NumberMeta.prepareForSave(record);
+      }
+      await storage.updateCustomers(records);
+
+      final List<String> phones = records
+          .map((Customer record) => record.phone)
+          .toList(growable: false);
+      _pendingBatch = batch;
+      _pendingPhones = phones;
+
+      if (!task.autoStart) {
+        _sendAck(
+          task.taskId,
+          accepted: true,
+          reason: '已生成批次（${records.length} 条），等待开始',
+        );
+        _sendStatus();
+        return;
+      }
+
+      final bool permitted = await DialChannel.hasPermissions();
+      if (!permitted) {
+        _sendAck(
+          task.taskId,
+          accepted: false,
+          reason: '手机未授予拨号权限，请先在手机端授权',
+        );
+        _sendStatus();
+        return;
+      }
+
+      final bool started = await _ref.read(dialEngineProvider.notifier).start(
+            batch: batch,
+            phones: phones,
+          );
+      if (started) {
+        _pendingBatch = null;
+        _pendingPhones = const <String>[];
+        _startStatusTimer();
+      }
+      _sendAck(
+        task.taskId,
+        accepted: started,
+        reason: started ? '' : '已有其它批次在拨号',
+      );
+    } catch (error) {
+      // 不向 PC 透出内部堆栈；具体错误留在本机日志。
+      _sendAck(
+        task.taskId,
+        accepted: false,
+        reason: '手机处理拨号任务失败：${error.runtimeType}',
+      );
+    }
+  }
+
+  /// 为每个任务项生成号码记录，保证批次详情页能显示号码。
+  Customer _buildTaskRecord(
+    DialTaskPlanItem item, {
+    required DialBatch batch,
+    required DateTime now,
+  }) {
+    final Customer? profile = item.profile;
+    final Map<String, dynamic> note = <String, dynamic>{
+      'batchId': batch.id,
+      'batch': batch.name,
+      'category': 'dial_task',
+      'phoneSlot': 1,
+    };
+
+    if (profile != null) {
+      final String profileUid = NumberMeta.uidOf(profile);
+      final String contactUid = profileUid.isNotEmpty ? profileUid : item.uid;
+      if (contactUid.isNotEmpty) note['contactUid'] = contactUid;
+      if (profile.id > 0) note['profileId'] = '${profile.id}';
+      final Map<String, dynamic> source = NumberMeta.raw(profile);
+      for (final String key in <String>[
+        'type',
+        'remark',
+        'contactAt',
+        'intervalDays',
+      ]) {
+        final dynamic value = source[key];
+        if (value != null) note[key] = value;
+      }
+    } else if (item.uid.isNotEmpty) {
+      note['contactUid'] = item.uid;
+    }
+
+    final String tag =
+        profile != null && profile.tag.trim().isNotEmpty ? profile.tag : '客户';
+    return Customer()
+      ..name = item.name
+      ..phone = item.phone
+      ..tag = tag
+      ..rating = profile?.rating ?? 1
+      ..createdAt = now
+      ..note = jsonEncode(note);
   }
 
   Future<void> _onControl(contract.DialControl control) async {
+    // 带 taskId 的控制只作用于当前任务，避免多设备/多任务时误停。
+    if (control.taskId.isNotEmpty &&
+        _taskId != null &&
+        _taskId!.isNotEmpty &&
+        control.taskId != _taskId) {
+      return;
+    }
+
     final DialServiceEngine engine = _ref.read(dialEngineProvider.notifier);
     if (control.action == 'pause') {
       await engine.pause();
     } else if (control.action == 'resume') {
-      await engine.resume();
+      final DialRuntime runtime = _ref.read(dialEngineProvider);
+      final DialBatch? pending = _pendingBatch;
+      final List<String> pendingPhones = _pendingPhones;
+      if (!runtime.running && pending != null && pendingPhones.isNotEmpty) {
+        final bool started = await engine.start(
+          batch: pending,
+          phones: pendingPhones,
+        );
+        if (started) {
+          _pendingBatch = null;
+          _pendingPhones = const <String>[];
+          _startStatusTimer();
+        }
+      } else {
+        await engine.resume();
+      }
     } else if (control.action == 'stop') {
       await engine.stop();
+      _pendingBatch = null;
+      _pendingPhones = const <String>[];
       _statusTimer?.cancel();
       _statusTimer = null;
     }
@@ -137,6 +279,7 @@ class PcHubCommandHandler {
 
   void _sendStatus() {
     final DialRuntime runtime = _ref.read(dialEngineProvider);
+    final bool pending = _pendingBatch != null && !runtime.running;
     final last = runtime.lastResult;
     _send(<String, dynamic>{
       'type': contract.SyncProtocol.msgDialStatus,
@@ -146,8 +289,8 @@ class PcHubCommandHandler {
         running: runtime.running,
         paused: runtime.paused,
         index: runtime.index,
-        total: runtime.total,
-        phase: runtime.phase,
+        total: pending ? _pendingPhones.length : runtime.total,
+        phase: pending ? 'pending' : runtime.phase,
         lastPhone: runtime.phone ?? '',
         lastResult: last == null
             ? null
@@ -160,7 +303,7 @@ class PcHubCommandHandler {
       ).toJson(),
     });
     // 任务自然结束（不再运行且已有总数）时停止轮询。
-    if (!runtime.running && runtime.total > 0) {
+    if (!runtime.running && runtime.total > 0 && _pendingBatch == null) {
       _statusTimer?.cancel();
       _statusTimer = null;
     }

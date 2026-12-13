@@ -72,7 +72,14 @@ class CustomerSyncRecord {
     );
   }
 
+  /// 构造同步记录。跟进记录（records/records2/records3）由 PC 统一维护：
+  /// 手机端仅展示，推送/比对时一律剔除，避免手机整行同步覆盖 PC 的跟进。
   factory CustomerSyncRecord.fromCustomer(Customer customer) {
+    final Map<String, dynamic> note =
+        Map<String, dynamic>.from(NumberMeta.raw(customer))
+          ..remove('records')
+          ..remove('records2')
+          ..remove('records3');
     return CustomerSyncRecord(
       uid: NumberMeta.ensureUid(customer),
       name: customer.name,
@@ -80,7 +87,7 @@ class CustomerSyncRecord {
       tag: customer.tag,
       rating: customer.rating,
       createdAt: customer.createdAt,
-      note: NumberMeta.raw(customer),
+      note: note,
       version: NumberMeta.versionOf(customer),
       updatedAt: NumberMeta.updatedAtOf(customer) ?? customer.createdAt,
       deletedAt: NumberMeta.deletedAtOf(customer),
@@ -124,9 +131,31 @@ class CustomerSyncRecord {
         if (deletedAt != null) 'deletedAt': deletedAt!.toIso8601String(),
       };
 
+  /// 手机本地专属的活动字段：仅本机展示、不上传 PC。
+  /// 采纳 PC 数据时保留基座中的本地值，避免 PC 编辑把本机标记/拨号统计清空。
+  static const List<String> _localActivityKeys = <String>[
+    'dialed',
+    'connected',
+    'dur',
+    'dialedAt',
+    'dialCount',
+    'dialTimes',
+    'mark',
+    'customerAt',
+  ];
+
   /// 转成本地 Customer；保留原有本地 id（如果传了 base）。
   Customer toCustomer({Customer? base, String? uid}) {
-    final Map<String, dynamic> data = Map<String, dynamic>.from(note)
+    final Map<String, dynamic> data = Map<String, dynamic>.from(note);
+    if (base != null) {
+      final Map<String, dynamic> local = NumberMeta.raw(base);
+      for (final String key in _localActivityKeys) {
+        if (local.containsKey(key)) {
+          data[key] = local[key];
+        }
+      }
+    }
+    data
       ..['uid'] = uid ?? this.uid
       ..['version'] = version
       ..['updatedAt'] = updatedAt.toIso8601String();

@@ -130,4 +130,101 @@ void main() {
     expect(decoded.note['type'], 'A');
     expect(decoded.toCustomer().name, '张三');
   });
+
+  test('手机同步记录剔除跟进字段（跟进以 PC 为准）', () {
+    final Customer customer = _customer(id: 5, uid: 'u5');
+    final Map<String, dynamic> note =
+        jsonDecode(customer.note ?? '{}') as Map<String, dynamic>;
+    note['records'] = <Map<String, dynamic>>[
+      <String, dynamic>{'at': '2026-12-08T10:00:00.000', 'text': '手机跟进'},
+    ];
+    note['records2'] = <Map<String, dynamic>>[
+      <String, dynamic>{'at': '2026-12-08T11:00:00.000', 'text': '手机跟进2'},
+    ];
+    customer.note = jsonEncode(note);
+
+    final CustomerSyncRecord record = CustomerSyncRecord.fromCustomer(customer);
+    expect(record.note.containsKey('records'), isFalse);
+    expect(record.note.containsKey('records2'), isFalse);
+  });
+
+  test('远端(PC)更新时手机采纳 PC 的跟进记录', () {
+    final Customer local = _customer(id: 6, uid: 'u6');
+    final CustomerSyncRecord remote = CustomerSyncRecord(
+      uid: 'u6',
+      name: '张三',
+      phone: '13800138006',
+      tag: '客户',
+      rating: 1,
+      createdAt: DateTime(2026, 12, 1, 9),
+      note: <String, dynamic>{
+        'uid': 'u6',
+        'records': <Map<String, dynamic>>[
+          <String, dynamic>{'at': '2026-12-08T10:00:00.000', 'text': 'PC 跟进'},
+        ],
+      },
+      version: 2,
+      updatedAt: DateTime(2026, 12, 9, 12),
+    );
+
+    final SyncMergeResult result = CustomerSyncService.mergeLocalWithRemote(
+      <Customer>[local],
+      remote: <CustomerSyncRecord>[remote],
+    );
+    expect(result.toSave.length, 1);
+    final List<FollowRecord> records = NumberMeta.recordsOf(
+      result.toSave.single,
+    );
+    expect(records.single.text, 'PC 跟进');
+  });
+
+  test('采纳 PC 数据时保留手机本地的标记与拨号统计', () {
+    final Customer local = _customer(id: 8, uid: 'u8');
+    final Map<String, dynamic> localNote =
+        jsonDecode(local.note ?? '{}') as Map<String, dynamic>;
+    localNote
+      ..['mark'] = 1
+      ..['customerAt'] = '2026-12-08T09:00:00.000'
+      ..['dialed'] = 5
+      ..['connected'] = 3
+      ..['dur'] = 120
+      ..['dialedAt'] = '2026-12-08T09:30:00.000'
+      ..['dialCount'] = 5
+      ..['dialTimes'] = <String>['2026-12-08T09:30:00.000'];
+    local.note = jsonEncode(localNote);
+
+    final CustomerSyncRecord remote = CustomerSyncRecord(
+      uid: 'u8',
+      name: 'PC 改名',
+      phone: '13800138008',
+      tag: '客户',
+      rating: 1,
+      createdAt: DateTime(2026, 12, 1, 9),
+      note: <String, dynamic>{
+        'uid': 'u8',
+        'type': 'B',
+        'contactAt': '2026-12-20T09:00:00.000',
+      },
+      version: 2,
+      updatedAt: DateTime(2026, 12, 9, 12),
+    );
+
+    final SyncMergeResult result = CustomerSyncService.mergeLocalWithRemote(
+      <Customer>[local],
+      remote: <CustomerSyncRecord>[remote],
+    );
+    expect(result.toSave.length, 1);
+    final Customer saved = result.toSave.single;
+    expect(saved.name, 'PC 改名');
+    expect(NumberMeta.typeOf(saved), 'B');
+    final Map<String, dynamic> note =
+        jsonDecode(saved.note ?? '{}') as Map<String, dynamic>;
+    // 本机活动字段保留，不被 PC 数据清空。
+    expect(note['mark'], 1);
+    expect(note['customerAt'], '2026-12-08T09:00:00.000');
+    expect(note['dialCount'], 5);
+    expect(note['dialedAt'], '2026-12-08T09:30:00.000');
+    // 联络计划归 PC 管理，跟随远端。
+    expect(note['contactAt'], '2026-12-20T09:00:00.000');
+  });
 }

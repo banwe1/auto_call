@@ -5,9 +5,7 @@ import 'BatchService.dart';
 import 'CallBatchSyncService.dart';
 import 'CallLogSyncService.dart';
 import 'CustomerSyncService.dart';
-import 'NumberMeta.dart';
 import 'PcHubClient.dart';
-import 'PcHubSyncService.dart';
 
 /// 一次手动上传 / 拉取的结果。
 class PcHubManualSyncResult {
@@ -66,18 +64,10 @@ class PcHubManualSync {
   final Future<List<CallLog>> Function()? _loadCallLogs;
   final Future<void> Function(List<CallLog>)? _mergeCallLogs;
 
-  /// 待上传条数：更新时间晚于上次同步时间的本地记录（客户 + 批次 + 通话）。
+  /// 待上传条数：仅统计通话记录与批次增量（联系人不再上传）。
   Future<int> pendingUploadCount() async {
     final DateTime? since = await _lastSyncedAt?.call();
-    final List<Customer> all = await _loadAll();
     int count = 0;
-    for (final Customer customer in all) {
-      final DateTime? updatedAt = NumberMeta.updatedAtOf(customer);
-      // 无时间戳的旧数据无法判断，保守计入待上传。
-      if (since == null || updatedAt == null || updatedAt.isAfter(since)) {
-        count++;
-      }
-    }
     final List<DialBatch>? batches = await _loadBatches?.call();
     if (batches != null) {
       count += CallBatchSyncService.dirty(batches, since: since).length;
@@ -89,32 +79,19 @@ class PcHubManualSync {
     return count;
   }
 
-  /// 上传：把本地较新记录推给 PC，按 ACK 出队并回填 PC 较新记录。
+  /// 上传：手机端不推送联系人（PC 为唯一写者），仅推送通话记录与批次增量。
   Future<PcHubManualSyncResult> upload() async {
     final PcHubGateway? gateway = await _clientBuilder();
     if (gateway == null) {
       throw const PcHubException('尚未配对，请先完成配对');
     }
     final DateTime? since = await _lastSyncedAt?.call();
-    final List<Customer> all = await _loadAll();
-    final List<CustomerSyncRecord> records = <CustomerSyncRecord>[];
-    for (final Customer customer in all) {
-      final DateTime? updatedAt = NumberMeta.updatedAtOf(customer);
-      if (since == null || updatedAt == null || updatedAt.isAfter(since)) {
-        records.add(CustomerSyncRecord.fromCustomer(customer));
-      }
-    }
-    final int pulled = await PcHubSyncService.pushWithAck(
-      gateway: gateway,
-      records: records,
-      saveAll: _saveAll,
-    );
     final int batchesPushed = await _pushBatches(gateway, since);
     final int callsPushed = await _pushCalls(gateway, since);
     await _onChanged?.call();
     return PcHubManualSyncResult(
-      pushed: records.length,
-      pulled: pulled,
+      pushed: 0,
+      pulled: 0,
       batchesPushed: batchesPushed,
       callsPushed: callsPushed,
     );

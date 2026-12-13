@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
@@ -81,6 +82,55 @@ CustomerContact _contact({
     version: version,
     updatedAt: updatedAt ?? DateTime.utc(2026, 12, 9, 10),
   );
+}
+
+Future<Map<String, dynamic>> _waitForMessage(
+  List<Map<String, dynamic>> messages,
+  String type, {
+  Duration timeout = const Duration(seconds: 2),
+}) async {
+  final DateTime deadline = DateTime.now().add(timeout);
+  while (DateTime.now().isBefore(deadline)) {
+    for (final Map<String, dynamic> message in messages) {
+      if (message['type'] == type) return message;
+    }
+    await Future<void>.delayed(const Duration(milliseconds: 10));
+  }
+  throw StateError(
+    '等待 $type 超时，已收到：'
+    '${messages.map((Map<String, dynamic> m) => m['type']).toList()}',
+  );
+}
+
+Future<(WebSocket, List<Map<String, dynamic>>)> _connectDevice(
+  PcHubServer server,
+  String token,
+  String deviceId,
+  String deviceName,
+) async {
+  final WebSocket socket = await WebSocket.connect(
+    'ws://127.0.0.1:${server.port}${SyncProtocol.websocketPath}?token=$token',
+  );
+  final List<Map<String, dynamic>> messages = <Map<String, dynamic>>[];
+  socket.listen((dynamic data) {
+    if (data is! String) return;
+    final dynamic decoded = jsonDecode(data);
+    if (decoded is Map) {
+      messages.add(Map<String, dynamic>.from(decoded));
+    }
+  });
+  socket.add(
+    jsonEncode(<String, dynamic>{
+      'type': SyncProtocol.msgHello,
+      'deviceId': deviceId,
+      'deviceName': deviceName,
+      'platform': 'android',
+      'appVersion': '0.2.0',
+    }),
+  );
+  await _waitForMessage(messages, SyncProtocol.msgHelloAck);
+  messages.clear();
+  return (socket, messages);
 }
 
 void main() {
@@ -435,5 +485,159 @@ void main() {
     expect(stored.note['phone3'], '13700000000');
     expect(stored.note['records3'], isNotNull);
     expect(stored.sourceDeviceId, isNotNull);
+  });
+
+  test('手机推送携带不同跟进记录时，PC 跟进以本地为准不被覆盖', () async {
+    final PcHubServer server = _newServer();
+    await server.start();
+    addTearDown(() async => server.stop());
+    final HttpClient client = HttpClient();
+    addTearDown(client.close);
+    final String base = 'http://127.0.0.1:${server.port}';
+    final String token = await _pairDevice(client, base);
+
+    await server.upsertMany(<CustomerContact>[
+      _contact(uid: 'u_follow').copyWith(
+        note: <String, dynamic>{
+          'uid': 'u_follow',
+          'records': <Map<String, dynamic>>[
+            <String, dynamic>{
+              'at': '2026-12-08T10:00:00.000',
+              'text': 'PC 端跟进',
+            },
+          ],
+        },
+      ),
+    ]);
+
+    final CustomerContact fromPhone = CustomerContact(
+      uid: 'u_follow',
+      name: '张三',
+      phone: '13800138000',
+      tag: '客户',
+      rating: 1,
+      createdAt: DateTime.utc(2026, 12, 1, 9),
+      note: <String, dynamic>{
+        'uid': 'u_follow',
+        'records': <Map<String, dynamic>>[
+          <String, dynamic>{'at': '2020-01-01T00:00:00.000', 'text': '手机端旧跟进'},
+        ],
+      },
+      version: 9,
+      updatedAt: DateTime.utc(2026, 12, 12, 10),
+    );
+    final (int status, String responseBody) = await _send(
+      client,
+      'POST',
+      '$base${SyncProtocol.pushPath}',
+      token: token,
+      body: <String, dynamic>{
+        'records': <Map<String, dynamic>>[fromPhone.toJson()],
+      },
+    );
+    expect(status, HttpStatus.ok, reason: responseBody);
+
+    final CustomerContact stored = server.recordOf('u_follow')!;
+    final List<dynamic> records = stored.note['records'] as List<dynamic>;
+    expect((records.single as Map<String, dynamic>)['text'], 'PC 端跟进');
+  });
+
+  test('定向发送只到达目标设备，并回传 dial_ack/control', () async {
+    final PcHubServer server = _newServer();
+    await server.start();
+    addTearDown(() async => server.stop());
+    final HttpClient client = HttpClient();
+    addTearDown(client.close);
+    final String base = 'http://127.0.0.1:${server.port}';
+    final String deviceA = generateDeviceUuidV4();
+    final String deviceB = generateDeviceUuidV4();
+    final String tokenA = await _pairDevice(
+      client,
+      base,
+      deviceId: deviceA,
+      deviceName: '手机 A',
+    );
+    final String tokenB = await _pairDevice(
+      client,
+      base,
+      deviceId: deviceB,
+      deviceName: '手机 B',
+    );
+    final (WebSocket socketA, List<Map<String, dynamic>> messagesA) =
+        await _connectDevice(server, tokenA, deviceA, '手机 A');
+    final (WebSocket socketB, List<Map<String, dynamic>> messagesB) =
+        await _connectDevice(server, tokenB, deviceB, '手机 B');
+    addTearDown(() async {
+      await socketA.close();
+      await socketB.close();
+    });
+
+    final DialTask task = DialTask(
+      taskId: 'task-a',
+      batchName: '定向批次',
+      items: const <DialTaskItem>[
+        DialTaskItem(uid: 'u1', phone: '13800138000', name: '张三'),
+      ],
+    );
+    expect(server.sendDialTaskTo(<String>[deviceA], task), isTrue);
+    final Map<String, dynamic> dialTask = await _waitForMessage(
+      messagesA,
+      SyncProtocol.msgDialTask,
+    );
+    expect(dialTask['taskId'], 'task-a');
+    await Future<void>.delayed(const Duration(milliseconds: 100));
+    expect(
+      messagesB.where(
+        (Map<String, dynamic> m) => m['type'] == SyncProtocol.msgDialTask,
+      ),
+      isEmpty,
+    );
+    expect(server.sendDialTaskTo(<String>['missing-device'], task), isFalse);
+
+    expect(
+      server.sendControlTo(<String>[
+        deviceB,
+      ], const DialControl(taskId: 'task-a', action: 'pause')),
+      isTrue,
+    );
+    final Map<String, dynamic> control = await _waitForMessage(
+      messagesB,
+      SyncProtocol.msgDialControl,
+    );
+    expect(control['action'], 'pause');
+    expect(
+      messagesA.where(
+        (Map<String, dynamic> m) => m['type'] == SyncProtocol.msgDialControl,
+      ),
+      isEmpty,
+    );
+
+    final Completer<(String, String, bool, String)> ack =
+        Completer<(String, String, bool, String)>();
+    server.onDialAck =
+        (String deviceId, String taskId, bool accepted, String reason) {
+          if (!ack.isCompleted) {
+            ack.complete((deviceId, taskId, accepted, reason));
+          }
+        };
+    socketA.add(
+      jsonEncode(<String, dynamic>{
+        'type': SyncProtocol.msgDialAck,
+        'taskId': 'task-a',
+        'accepted': false,
+        'reason': '没有拨号权限',
+      }),
+    );
+    final (String ackDevice, String ackTask, bool accepted, String reason) =
+        await ack.future.timeout(const Duration(seconds: 2));
+    expect(ackDevice, deviceA);
+    expect(ackTask, 'task-a');
+    expect(accepted, isFalse);
+    expect(reason, '没有拨号权限');
+    final PcDeviceSession session = server.devices.firstWhere(
+      (PcDeviceSession item) => item.deviceId == deviceA,
+    );
+    expect(session.lastDialAccepted, isFalse);
+    expect(session.lastDialReason, '没有拨号权限');
   });
 }

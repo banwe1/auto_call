@@ -75,6 +75,13 @@ class PcDeviceSession {
 
   /// 最近一次回传的批次列表。
   List<BatchSummary> batches = const <BatchSummary>[];
+
+  /// 最近一次拨号任务回执（供设备面板展示）。
+  String lastDialTaskId = '';
+  bool? lastDialAccepted;
+  String lastDialReason = '';
+  DateTime? lastDialAckAt;
+
   DateTime? lastSeenAt;
   int? latencyMs;
   DateTime? latencySentAt;
@@ -214,6 +221,10 @@ class PcHubServer {
   void Function(String deviceId, bool ok, int pushed, int pulled)?
   onSyncRequestAck;
 
+  /// 手机收到拨号任务后的回执（accepted=false 时 reason 说明拒绝原因）。
+  void Function(String deviceId, String taskId, bool accepted, String reason)?
+  onDialAck;
+
   DateTime? _lastRecordsReceivedAt;
 
   /// 首次连接时请求 UI 授权；返回 true 表示同意并信任。
@@ -221,6 +232,10 @@ class PcHubServer {
 
   Iterable<PcDeviceSession> get devices => _sessions.values;
   int get onlineDeviceCount => _sessions.length;
+
+  /// 当前所有在线设备 ID（同一设备多条 socket 时去重）。
+  Set<String> get onlineDeviceIds =>
+      _sessions.values.map((PcDeviceSession item) => item.deviceId).toSet();
 
   HttpServer? _server;
   StreamSubscription<HttpRequest>? _subscription;
@@ -655,23 +670,30 @@ class PcHubServer {
     int inserted = 0;
     int updated = 0;
     int unchanged = 0;
+    final List<CustomerContact> persisted = <CustomerContact>[];
     for (final CustomerContact contact in result.toSave) {
       final CustomerContact? existing = _store[contact.uid];
+      final CustomerContact stored = _withPcExtras(
+        contact,
+        fallbackSourceId: deviceId,
+        preserveFollowUpsFromLocal: deviceId.isNotEmpty,
+      );
       if (existing == null) {
         inserted++;
-      } else if (_sameRevision(existing, contact)) {
+      } else if (_sameRevision(existing, stored)) {
         unchanged++;
       } else {
         updated++;
       }
-      _store[contact.uid] = _withPcExtras(contact, fallbackSourceId: deviceId);
+      _store[contact.uid] = stored;
       _serverChangedAt[contact.uid] = DateTime.now().toUtc();
+      persisted.add(stored);
     }
-    if (result.toSave.isNotEmpty) {
+    if (persisted.isNotEmpty) {
       unawaited(_persist());
       _broadcast(<String, dynamic>{
         'type': SyncProtocol.msgChanges,
-        'records': _toWireList(result.toSave),
+        'records': _toWireList(persisted),
       });
     }
     if (deviceId.isNotEmpty && inserted + updated > 0) {
@@ -941,7 +963,16 @@ class PcHubServer {
     if (type == SyncProtocol.msgDialAck) {
       final PcDeviceSession? session = _sessions[socket];
       if (session != null) {
-        session.lastSeenAt = DateTime.now();
+        final String taskId = '${body['taskId'] ?? ''}'.trim();
+        final bool accepted = body['accepted'] == true;
+        final String reason = '${body['reason'] ?? ''}'.trim();
+        session
+          ..lastDialTaskId = taskId
+          ..lastDialAccepted = accepted
+          ..lastDialReason = reason
+          ..lastDialAckAt = DateTime.now()
+          ..lastSeenAt = DateTime.now();
+        onDialAck?.call(session.deviceId, taskId, accepted, reason);
         _notifyDevices();
       }
       return;
@@ -1089,23 +1120,67 @@ class PcHubServer {
     }
   }
 
-  /// 下发拨号任务（广播给所有在线手机）。
+  /// 下发拨号任务（广播给所有在线手机，保留旧调用语义）。
   void sendDialTask(DialTask task) => _broadcast(<String, dynamic>{
     'type': SyncProtocol.msgDialTask,
     ...task.toJson(),
   });
 
-  /// 远程控制（暂停 / 继续 / 停止）。
+  /// 只向指定设备下发拨号任务；返回是否至少发送给一台在线设备。
+  bool sendDialTaskTo(Iterable<String> deviceIds, DialTask task) {
+    return _sendToDevices(deviceIds, <String, dynamic>{
+      'type': SyncProtocol.msgDialTask,
+      ...task.toJson(),
+    });
+  }
+
+  /// 远程控制（暂停 / 继续 / 停止），广播给所有在线手机。
   void sendControl(DialControl control) => _broadcast(<String, dynamic>{
     'type': SyncProtocol.msgDialControl,
     ...control.toJson(),
   });
 
-  /// 请求手机回传批次列表。
+  /// 只向指定设备发送拨号控制；返回是否至少发送给一台在线设备。
+  bool sendControlTo(Iterable<String> deviceIds, DialControl control) {
+    return _sendToDevices(deviceIds, <String, dynamic>{
+      'type': SyncProtocol.msgDialControl,
+      ...control.toJson(),
+    });
+  }
+
+  /// 请求手机回传批次列表（广播）。
   void requestBatches(String requestId) => _broadcast(<String, dynamic>{
     'type': SyncProtocol.msgBatchQuery,
     'requestId': requestId,
   });
+
+  /// 只向指定设备请求批次列表；返回是否至少发送给一台在线设备。
+  bool requestBatchesFrom(Iterable<String> deviceIds, String requestId) {
+    return _sendToDevices(deviceIds, <String, dynamic>{
+      'type': SyncProtocol.msgBatchQuery,
+      'requestId': requestId,
+    });
+  }
+
+  /// 向一组设备发送同一条 JSON 消息。
+  bool _sendToDevices(
+    Iterable<String> deviceIds,
+    Map<String, dynamic> message,
+  ) {
+    final Set<String> target = deviceIds.toSet();
+    if (target.isEmpty) return false;
+    final String payload = jsonEncode(message);
+    bool sent = false;
+    for (final PcDeviceSession session in _sessions.values) {
+      if (!target.contains(session.deviceId)) continue;
+      final WebSocket socket = session.socket;
+      if (socket.readyState != WebSocket.open) continue;
+      if (deviceRegistry.isBlacklisted(session.deviceId)) continue;
+      socket.add(payload);
+      sent = true;
+    }
+    return sent;
+  }
 
   void _broadcast(Map<String, dynamic> message) {
     final String payload = jsonEncode(message);
@@ -1171,20 +1246,42 @@ class PcHubServer {
   Map<String, dynamic> _toWire(CustomerContact contact) => contact.toJson();
 
   /// 手机推送的旧版 note 可能缺少 phone3/records3；写入前把本地已有的补回。
+  ///
+  /// 跟进记录（records/records2/records3）与 phone3 以 PC 为准：当
+  /// [preserveFollowUpsFromLocal] 为真（即本次来自手机推送）时，一律保留
+  /// PC 本地已有值，避免手机整行同步覆盖掉 PC 维护的跟进记录。
   CustomerContact _withPcExtras(
     CustomerContact incoming, {
     String fallbackSourceId = '',
+    bool preserveFollowUpsFromLocal = false,
   }) {
     final CustomerContact? local = _store[incoming.uid];
     final Map<String, dynamic> note = Map<String, dynamic>.from(incoming.note);
     bool changed = false;
     if (local != null) {
-      for (final String key in <String>['phone3', 'records3']) {
-        if (note.containsKey(key)) continue;
-        final Object? value = local.note[key];
-        if (value == null) continue;
-        note[key] = value;
+      if (preserveFollowUpsFromLocal) {
         changed = true;
+        for (final String key in const <String>[
+          'phone3',
+          'records',
+          'records2',
+          'records3',
+        ]) {
+          final Object? value = local.note[key];
+          if (value == null) {
+            note.remove(key);
+          } else {
+            note[key] = value;
+          }
+        }
+      } else {
+        for (final String key in <String>['phone3', 'records3']) {
+          if (note.containsKey(key)) continue;
+          final Object? value = local.note[key];
+          if (value == null) continue;
+          note[key] = value;
+          changed = true;
+        }
       }
     }
     final String? sourceDeviceId =

@@ -83,7 +83,7 @@ Customer _customer({
 }
 
 void main() {
-  test('从未同步过：所有记录都计入待上传', () async {
+  test('联系人变更不再计入待上传', () async {
     final PcHubManualSync manual = PcHubManualSync(
       clientBuilder: () async => null,
       loadAll: () async => <Customer>[
@@ -94,10 +94,10 @@ void main() {
       lastSyncedAt: () async => null,
     );
 
-    expect(await manual.pendingUploadCount(), 2);
+    expect(await manual.pendingUploadCount(), 0);
   });
 
-  test('只有晚于上次同步时间的记录才算待上传', () async {
+  test('联系人即使晚于上次同步时间也不计入待上传', () async {
     final DateTime since = DateTime.utc(2026, 12, 5);
     final PcHubManualSync manual = PcHubManualSync(
       clientBuilder: () async => null,
@@ -109,22 +109,12 @@ void main() {
       lastSyncedAt: () async => since,
     );
 
-    expect(await manual.pendingUploadCount(), 1);
+    expect(await manual.pendingUploadCount(), 0);
   });
 
-  test('上传只推送较新记录，并把服务器回填落库', () async {
+  test('上传不再推送联系人（PC 为唯一写者）', () async {
     final DateTime since = DateTime.utc(2026, 12, 5);
-    final _FakeGateway gateway = _FakeGateway(
-      push: PcHubPushResult(
-        adopt: <CustomerSyncRecord>[
-          CustomerSyncRecord.fromJson(
-            _recordJson(uid: 'a', name: '服务器更新', version: 5),
-          ),
-        ],
-        savedCount: 1,
-        ackedUids: <String>{'a'},
-      ),
-    );
+    final _FakeGateway gateway = _FakeGateway();
     final List<Customer> saved = <Customer>[];
     bool changed = false;
     final PcHubManualSync manual = PcHubManualSync(
@@ -140,10 +130,10 @@ void main() {
 
     final PcHubManualSyncResult result = await manual.upload();
 
-    expect(result.pushed, 1);
-    expect(result.pulled, 1);
-    expect(gateway.pushed.single.single.uid, 'a');
-    expect(saved.single.name, '服务器更新');
+    expect(result.pushed, 0);
+    expect(result.pulled, 0);
+    expect(gateway.pushed, isEmpty);
+    expect(saved, isEmpty);
     expect(changed, isTrue);
   });
 

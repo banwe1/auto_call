@@ -323,7 +323,13 @@ class PcHubLiveSync {
         type == SyncProtocol.msgDialControl ||
         type == SyncProtocol.msgBatchQuery) {
       final Future<void> Function(Map<String, dynamic>)? command = onCommand;
-      if (command != null) unawaited(command(body));
+      if (command != null) {
+        unawaited(
+          command(body).catchError((Object error, StackTrace stack) {
+            debugPrint('PcHub command failed: $error');
+          }),
+        );
+      }
       return;
     }
     if (type != 'changes') return;

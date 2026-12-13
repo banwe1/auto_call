@@ -160,7 +160,8 @@ class PcHubAutoSync {
     _liveTimer = Timer(liveDebounce, () => unawaited(syncNow()));
   }
 
-  /// PC 远程请求立即同步：执行一次并返回 ok 与推/拉条数，用于回执。
+  /// PC 远程请求立即同步：执行一次并返回 ok 与本次推/拉实体数，用于回执。
+  /// 推/拉数包含联系人、通话记录与拨号批次三个通道，便于 PC 端如实提示。
   Future<({bool ok, int pushed, int pulled})> forceSync() async {
     if (_disposed) return (ok: false, pushed: 0, pulled: 0);
     await syncNow();
@@ -171,8 +172,12 @@ class PcHubAutoSync {
         phase.value != PcHubAutoSyncPhase.unpaired;
     return (
       ok: ok,
-      pushed: outcome?.pushed ?? 0,
-      pulled: outcome?.pulled ?? 0,
+      pushed: (outcome?.pushed ?? 0) +
+          (outcome?.batchesPushed ?? 0) +
+          (outcome?.callsPushed ?? 0),
+      pulled: (outcome?.pulled ?? 0) +
+          (outcome?.batchesPulled ?? 0) +
+          (outcome?.callsPulled ?? 0),
     );
   }
 
