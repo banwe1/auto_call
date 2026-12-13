@@ -5,8 +5,8 @@ import 'package:archive/archive.dart';
 import 'package:auto_call_contract/auto_call_contract.dart';
 import 'package:excel/excel.dart';
 
-/// 读取固定模板，按表头定位 A–U 列；R–U 隐藏列保存同步元数据。
-/// 旧模板（类型在 M、标签在 N）仍能按表头名解析。
+/// 读取固定模板：优先按表头名定位列；没有表头时按导出模板的固定列顺序解析。
+/// R–U 隐藏列保存同步元数据；旧模板（类型在 M、标签在 N）仍能按表头名解析。
 class PcXlsxParser {
   PcXlsxParser._();
 
@@ -93,12 +93,15 @@ class PcXlsxParser {
     final List<List<Data?>> rows = sheet.rows;
     if (rows.isEmpty) return <CustomerContact>[];
     final int headerIndex = _findHeader(rows);
-    if (headerIndex < 0) return <CustomerContact>[];
-    final Map<String, int> columns = _headerMap(rows[headerIndex]);
+    // 无表头时按固定模板列顺序解析：数据从第一行开始，列位置与导出模板一致。
+    final Map<String, int> columns = headerIndex >= 0
+        ? _headerMap(rows[headerIndex])
+        : _templateColumnMap;
+    final int dataStart = headerIndex >= 0 ? headerIndex + 1 : 0;
     final bool hasTagColumn = columns.containsKey('tag');
     final String inferred = _sheetName(name);
     final List<CustomerContact> result = <CustomerContact>[];
-    for (int r = headerIndex + 1; r < rows.length; r++) {
+    for (int r = dataStart; r < rows.length; r++) {
       final List<Data?> row = rows[r];
       if (_rowEmpty(row)) continue;
       final CustomerContact? contact = _parseRow(row, columns);
@@ -139,6 +142,26 @@ class PcXlsxParser {
     }
     return result;
   }
+
+  /// 无表头时使用的固定模板列顺序，必须与 [PcXlsxSheet.headers] 保持一致。
+  static const Map<String, int> _templateColumnMap = <String, int>{
+    'contactAt': 0,
+    'interval': 1,
+    'name': 4,
+    'phone1': 5,
+    'records': 6,
+    'phone2': 7,
+    'records2': 8,
+    'phone3': 9,
+    'records3': 10,
+    'type': 11,
+    'updatedAt': 15,
+    'remark': 16,
+    'uid': 17,
+    'version': 18,
+    'deletedAt': 19,
+    'createdAt': 20,
+  };
 
   static String? _canonicalHeader(String input) {
     final String header = input.replaceAll(RegExp(r'\s'), '');

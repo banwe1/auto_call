@@ -182,4 +182,71 @@ void main() {
     expect(parsed.single.phone, '13800138000');
     expect(parsed.single.name, '金地801张三88');
   });
+
+  test('兼容无表头、按固定模板列顺序排列的数据行', () {
+    final Uint8List original = PcXlsxFixedTemplate.build(
+      contacts: <CustomerContact>[_contact()],
+      now: DateTime(2026, 12, 9),
+    );
+    final Archive source = ZipDecoder().decodeBytes(original);
+    final Archive rebuilt = Archive();
+    for (final ArchiveFile file in source.files) {
+      if (file.name != 'xl/worksheets/sheet1.xml') {
+        rebuilt.addFile(ArchiveFile(file.name, file.size, file.content));
+        continue;
+      }
+      final String xml = utf8.decode(file.content as List<int>);
+      final String withoutHeader = xml.replaceFirst(
+        RegExp(r'<row r="1"[^>]*>[\s\S]*?</row>'),
+        '',
+      );
+      expect(withoutHeader, isNot(contains('姓名')));
+      final List<int> bytes = utf8.encode(withoutHeader);
+      rebuilt.addFile(ArchiveFile(file.name, bytes.length, bytes));
+    }
+    final Uint8List patchedBytes = Uint8List.fromList(
+      ZipEncoder().encode(rebuilt)!,
+    );
+    final List<CustomerContact> parsed = PcXlsxFixedTemplate.parse(
+      patchedBytes,
+    );
+    expect(parsed, hasLength(1));
+    expect(parsed.single.name, '金地801张三88');
+    expect(parsed.single.phone, '13800138000');
+    expect(parsed.single.phone2, '13900139000');
+    expect(parsed.single.tag, '微信');
+  });
+
+  test('无表头且多工作表时逐表解析并按表名推断标签', () {
+    final Uint8List original = PcXlsxFixedTemplate.build(
+      contacts: <CustomerContact>[_contact(), _tagged('3', 'VIP')],
+      now: DateTime(2026, 12, 9),
+    );
+    final Archive source = ZipDecoder().decodeBytes(original);
+    final Archive rebuilt = Archive();
+    for (final ArchiveFile file in source.files) {
+      if (!file.name.startsWith('xl/worksheets/sheet')) {
+        rebuilt.addFile(ArchiveFile(file.name, file.size, file.content));
+        continue;
+      }
+      final String xml = utf8.decode(file.content as List<int>);
+      final String withoutHeader = xml.replaceFirst(
+        RegExp(r'<row r="1"[^>]*>[\s\S]*?</row>'),
+        '',
+      );
+      final List<int> bytes = utf8.encode(withoutHeader);
+      rebuilt.addFile(ArchiveFile(file.name, bytes.length, bytes));
+    }
+    final Uint8List patchedBytes = Uint8List.fromList(
+      ZipEncoder().encode(rebuilt)!,
+    );
+    final List<CustomerContact> parsed = PcXlsxFixedTemplate.parse(
+      patchedBytes,
+    );
+    expect(parsed, hasLength(2));
+    expect(
+      parsed.map((CustomerContact contact) => contact.tag).toSet(),
+      <String>{'VIP', '微信'},
+    );
+  });
 }
