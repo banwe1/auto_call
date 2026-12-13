@@ -12,6 +12,7 @@ import 'PcHubAutoSync.dart';
 import 'PcHubClient.dart';
 import 'PcHubCommandHandler.dart';
 import 'PcHubLiveSync.dart';
+import 'PcHubManualSync.dart';
 import 'PcHubOutbox.dart';
 import 'PcHubSettingsStore.dart';
 import 'PcHubSyncService.dart';
@@ -23,6 +24,34 @@ final pcHubSettingsStoreProvider = Provider<PcHubSettingsStore>(
 
 /// 待推送队列单例。
 final pcHubOutboxProvider = Provider<PcHubOutbox>((ref) => PcHubOutbox());
+
+/// 手动「上传 / 拉取」编排：只触发单次 Push 或 Pull，与自动同步解耦。
+final pcHubManualSyncProvider = Provider<PcHubManualSync>((ref) {
+  final StorageService storage = ref.watch(storageServiceProvider);
+  final PcHubSettingsStore store = ref.watch(pcHubSettingsStoreProvider);
+  return PcHubManualSync(
+    clientBuilder: () async {
+      final PcHubSettings settings = await store.load();
+      final Uri? base = settings.baseUri;
+      final String? token = settings.token;
+      if (base == null || token == null || token.isEmpty) return null;
+      final PcHubDeviceIdentity identity = await store.loadIdentity();
+      return PcHubClient(
+        baseUri: base,
+        token: token,
+        deviceId: identity.deviceId,
+        deviceName: identity.name,
+      );
+    },
+    loadAll: storage.getAllCustomers,
+    saveAll: storage.saveCustomers,
+    lastSyncedAt: () async => (await store.load()).lastSyncAt,
+    onChanged: () async {
+      await store.saveLastSyncAt(DateTime.now());
+      await ref.read(customerListProvider.notifier).loadCustomers();
+    },
+  );
+});
 
 /// 自动同步编排：WebSocket 实时触发 + 定时兜底 + 失败退避与离线队列。
 final pcHubAutoSyncProvider = Provider<PcHubAutoSync>((ref) {

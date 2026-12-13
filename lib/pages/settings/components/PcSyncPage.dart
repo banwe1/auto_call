@@ -15,6 +15,7 @@ import '../../../services/PcHubAutoSyncProvider.dart';
 import '../../../services/PcHubClient.dart';
 import '../../../services/PcHubDiscovery.dart';
 import '../../../services/PcHubLiveSync.dart';
+import '../../../services/PcHubManualSync.dart';
 import '../../../services/PcHubSettingsStore.dart';
 import 'PairingScannerPage.dart';
 import 'PcPairingCodeField.dart';
@@ -33,6 +34,7 @@ class _PcSyncPageState extends ConsumerState<PcSyncPage> {
   final PcHubDiscovery _discovery = PcHubDiscovery();
   late final PcHubSettingsStore _store;
   late final PcHubAutoSync _autoSync;
+  late final PcHubManualSync _manualSync;
   final TextEditingController _addressController = TextEditingController();
   final TextEditingController _codeController = TextEditingController();
   final FocusNode _addressFocus = FocusNode();
@@ -43,6 +45,9 @@ class _PcSyncPageState extends ConsumerState<PcSyncPage> {
   List<PcHubRecentServer> _recent = <PcHubRecentServer>[];
   List<PcHubBlacklistedServer> _blacklist = <PcHubBlacklistedServer>[];
   bool _busy = false;
+  bool _uploading = false;
+  bool _pulling = false;
+  int _pendingUpload = 0;
   bool _searching = false;
   bool _searched = false;
   bool _showRecent = false;
@@ -58,6 +63,7 @@ class _PcSyncPageState extends ConsumerState<PcSyncPage> {
     super.initState();
     _store = ref.read(pcHubSettingsStoreProvider);
     _autoSync = ref.read(pcHubAutoSyncProvider);
+    _manualSync = ref.read(pcHubManualSyncProvider);
     _addressFocus.addListener(_onAddressFocusChanged);
     _codeFocus.addListener(_onCodeFocusChanged);
     _reload();
@@ -109,8 +115,76 @@ class _PcSyncPageState extends ConsumerState<PcSyncPage> {
           _addressController.text = settings.baseUrl!;
         }
       });
+      await _refreshPending();
     } catch (error) {
       _fail('读取本地配置失败：$error');
+    }
+  }
+
+  /// 刷新「待上传」角标数量。
+  Future<void> _refreshPending() async {
+    try {
+      final int count = await _manualSync.pendingUploadCount();
+      if (!mounted) return;
+      setState(() => _pendingUpload = count);
+    } catch (_) {
+      // 统计失败不阻塞页面，角标保持上次值。
+    }
+  }
+
+  /// 上传数据：把本地较新记录推给电脑，按 ACK 出队。
+  Future<void> _upload() async {
+    if (_uploading || _busy) return;
+    setState(() {
+      _uploading = true;
+      _error = null;
+      _info = null;
+    });
+    try {
+      final PcHubManualSyncResult result = await _manualSync.upload();
+      await _refreshPending();
+      await _reload();
+      if (!mounted) return;
+      final String summary = result.pushed == 0
+          ? '已全部同步'
+          : '成功上传 ${result.pushed} 条数据';
+      final String extra = result.pulled > 0
+          ? '，并回填 ${result.pulled} 条电脑较新记录'
+          : '';
+      setState(() => _info = '$summary$extra');
+      CommonToast.success(summary, context: context);
+    } on PcHubException catch (error) {
+      _fail(error.message);
+    } catch (error) {
+      _fail('上传失败：$error');
+    } finally {
+      if (mounted) setState(() => _uploading = false);
+    }
+  }
+
+  /// 获取最新汇总：从电脑拉取增量并写回本地。
+  Future<void> _pull() async {
+    if (_pulling || _busy) return;
+    setState(() {
+      _pulling = true;
+      _error = null;
+      _info = null;
+    });
+    try {
+      final PcHubManualSyncResult result = await _manualSync.pull();
+      await _reload();
+      if (!mounted) return;
+      final String summary = result.pulled == 0
+          ? '已是最新数据'
+          : '发现 ${result.pulled} 条新数据，已更新本地';
+      setState(() => _info = summary);
+      CommonToast.success(summary, context: context);
+    } on PcHubException catch (error) {
+      _fail(error.message);
+    } catch (error) {
+      _fail('获取失败：$error');
+    } finally {
+      if (mounted) setState(() => _pulling = false);
     }
   }
 
@@ -240,39 +314,6 @@ class _PcSyncPageState extends ConsumerState<PcSyncPage> {
       _fail(error.message);
     } catch (error) {
       _fail('配对失败：$error');
-    } finally {
-      if (mounted) setState(() => _busy = false);
-    }
-  }
-
-  Future<void> _sync() async {
-    setState(() {
-      _busy = true;
-      _error = null;
-      _info = null;
-    });
-    try {
-      final PcHubSettings settings = await _store.load();
-      if (!settings.paired) {
-        throw const PcHubException('尚未配对，请先填写配对码并配对');
-      }
-      await _autoSync.syncNow();
-      final String? failure = _autoSync.lastError.value;
-      if (failure != null) {
-        _fail(failure);
-        return;
-      }
-      await _reload();
-      if (mounted) {
-        final int pending = _autoSync.pendingCount.value;
-        final String summary = pending > 0 ? '同步完成，仍有 $pending 条待推送' : '同步完成';
-        setState(() => _info = summary);
-        CommonToast.success(summary, context: context);
-      }
-    } on PcHubException catch (error) {
-      _fail(error.message);
-    } catch (error) {
-      _fail('同步失败：$error');
     } finally {
       if (mounted) setState(() => _busy = false);
     }
@@ -844,16 +885,38 @@ class _PcSyncPageState extends ConsumerState<PcSyncPage> {
               children: <Widget>[
                 Expanded(
                   child: FilledButton.icon(
-                    onPressed: _busy ? null : _sync,
-                    icon: const Icon(Icons.sync),
-                    label: const Text('立即同步'),
+                    onPressed:
+                        (_busy || _uploading || _pendingUpload == 0)
+                            ? null
+                            : _upload,
+                    icon: _uploading
+                        ? const SizedBox(
+                            width: 16,
+                            height: 16,
+                            child: CircularProgressIndicator(
+                              strokeWidth: 2,
+                              color: Colors.white,
+                            ),
+                          )
+                        : const Icon(Icons.cloud_upload_outlined),
+                    label: Text(
+                      _pendingUpload > 0 ? '上传数据 ($_pendingUpload)' : '已全部同步',
+                    ),
                   ),
                 ),
                 const SizedBox(width: 12),
-                OutlinedButton.icon(
-                  onPressed: _busy ? null : () => _pair(),
-                  icon: const Icon(Icons.link),
-                  label: const Text('重新配对'),
+                Expanded(
+                  child: OutlinedButton.icon(
+                    onPressed: (_busy || _pulling) ? null : _pull,
+                    icon: _pulling
+                        ? const SizedBox(
+                            width: 16,
+                            height: 16,
+                            child: CircularProgressIndicator(strokeWidth: 2),
+                          )
+                        : const Icon(Icons.cloud_download_outlined),
+                    label: const Text('获取最新汇总'),
+                  ),
                 ),
               ],
             )
@@ -869,9 +932,18 @@ class _PcSyncPageState extends ConsumerState<PcSyncPage> {
           if (paired)
             Align(
               alignment: Alignment.centerRight,
-              child: TextButton(
-                onPressed: _busy ? null : _unpair,
-                child: const Text('解除配对'),
+              child: Row(
+                mainAxisSize: MainAxisSize.min,
+                children: <Widget>[
+                  TextButton(
+                    onPressed: _busy ? null : () => _pair(),
+                    child: const Text('重新配对'),
+                  ),
+                  TextButton(
+                    onPressed: _busy ? null : _unpair,
+                    child: const Text('解除配对'),
+                  ),
+                ],
               ),
             ),
           if (_busy)

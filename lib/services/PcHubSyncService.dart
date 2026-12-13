@@ -57,28 +57,13 @@ class PcHubSyncService {
 
     int pushed = 0;
     if (merged.toPush.isNotEmpty) {
-      final List<String> pushUids = merged.toPush
-          .map((CustomerSyncRecord record) => record.uid)
-          .toList(growable: false);
-      // 先登记再推：中途失败时 UID 留在队列里，下次同步继续补推。
-      await outbox?.add(pushUids);
-      final PcHubPushResult result = await gateway.push(merged.toPush);
       pushed = merged.toPush.length;
-      // 只有 PC 明确 ACK 的记录才出队；未确认的留在队列等下次重试。
-      // 旧版 PC 不返回 acked 时，回退为“落库条数大于 0 视为全部确认”。
-      final Set<String> acked = result.ackedUids.isNotEmpty
-          ? result.ackedUids
-          : (result.savedCount > 0 ? pushUids.toSet() : const <String>{});
-      final List<String> confirmed =
-          pushUids.where(acked.contains).toList(growable: false);
-      if (confirmed.isNotEmpty) await outbox?.removeAll(confirmed);
-      if (result.adopt.isNotEmpty) {
-        final List<Customer> adopt = result.adopt
-            .map((CustomerSyncRecord record) => record.toCustomer())
-            .toList(growable: false);
-        await saveAll(adopt);
-        pulled += adopt.length;
-      }
+      pulled += await pushWithAck(
+        gateway: gateway,
+        records: merged.toPush,
+        saveAll: saveAll,
+        outbox: outbox,
+      );
     }
 
     return PcHubSyncOutcome(
@@ -87,6 +72,38 @@ class PcHubSyncService {
       remoteNewer: merged.remoteNewer,
       localNewer: merged.localNewer,
     );
+  }
+
+  /// 推送一组记录并按 ACK 出队，同时把 PC 较新记录写回本地。
+  ///
+  /// 返回回填本地的条数。只有 PC 明确 ACK 的记录才离开待推送队列。
+  static Future<int> pushWithAck({
+    required PcHubGateway gateway,
+    required List<CustomerSyncRecord> records,
+    required Future<void> Function(List<Customer>) saveAll,
+    PcHubOutbox? outbox,
+  }) async {
+    if (records.isEmpty) return 0;
+    final List<String> uids = records
+        .map((CustomerSyncRecord record) => record.uid)
+        .toList(growable: false);
+    // 先登记再推：中途失败时 UID 留在队列里，下次同步继续补推。
+    await outbox?.add(uids);
+    final PcHubPushResult result = await gateway.push(records);
+    // 只有 PC 明确 ACK 的记录才出队；未确认的留在队列等下次重试。
+    // 旧版 PC 不返回 acked 时，回退为“落库条数大于 0 视为全部确认”。
+    final Set<String> acked = result.ackedUids.isNotEmpty
+        ? result.ackedUids
+        : (result.savedCount > 0 ? uids.toSet() : const <String>{});
+    final List<String> confirmed =
+        uids.where(acked.contains).toList(growable: false);
+    if (confirmed.isNotEmpty) await outbox?.removeAll(confirmed);
+    if (result.adopt.isEmpty) return 0;
+    final List<Customer> adopt = result.adopt
+        .map((CustomerSyncRecord record) => record.toCustomer())
+        .toList(growable: false);
+    await saveAll(adopt);
+    return adopt.length;
   }
 
   /// 加载全部客户（含软删除，tombstone 也要参与合并），
