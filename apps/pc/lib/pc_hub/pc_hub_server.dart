@@ -117,6 +117,7 @@ class _PcMergeOutcome {
     required this.updated,
     required this.unchanged,
     required this.ackedIds,
+    required this.persisted,
   });
 
   final CustomerMergeResult result;
@@ -124,6 +125,9 @@ class _PcMergeOutcome {
   final int updated;
   final int unchanged;
   final List<String> ackedIds;
+
+  /// 本次变更是否已成功落盘；false 时端点返回 `storage_error`、不 ACK。
+  final bool persisted;
 }
 
 class _BatchMergeOutcome {
@@ -133,6 +137,7 @@ class _BatchMergeOutcome {
     required this.unchanged,
     required this.ackedIds,
     required this.toAdopt,
+    required this.persisted,
   });
 
   final int inserted;
@@ -142,6 +147,9 @@ class _BatchMergeOutcome {
 
   /// PC 端版本更新、需要手机写回本地的批次。
   final List<CallBatch> toAdopt;
+
+  /// 本次变更是否已成功落盘；false 时端点返回 `storage_error`、不 ACK。
+  final bool persisted;
 }
 
 /// 通话记录事件合并结果。
@@ -155,12 +163,16 @@ class _CallMergeOutcome {
     required this.unchanged,
     required this.merged,
     required this.ackedIds,
+    required this.persisted,
   });
 
   final int inserted;
   final int unchanged;
   final int merged;
   final List<String> ackedIds;
+
+  /// 本次变更是否已成功落盘；false 时端点返回 `storage_error`、不 ACK。
+  final bool persisted;
 }
 
 /// PC Hub 的最小可运行服务端。
@@ -270,6 +282,7 @@ class PcHubServer {
   HttpServer? _server;
   StreamSubscription<HttpRequest>? _subscription;
   Timer? _latencyTimer;
+  Timer? _tombstoneTimer;
   String? _persistenceError;
 
   int get port => _server?.port ?? _port;
@@ -402,6 +415,12 @@ class PcHubServer {
     if (latencyInterval > Duration.zero) {
       _latencyTimer = Timer.periodic(latencyInterval, (_) => requestLatency());
     }
+    // 启动即清理过期墓碑（同步完成，避免与测试/退出期的删除竞态），随后每 24h 复查。
+    await purgeExpiredTombstones();
+    _tombstoneTimer?.cancel();
+    _tombstoneTimer = Timer.periodic(const Duration(hours: 24), (_) {
+      unawaited(purgeExpiredTombstones());
+    });
   }
 
   Future<void> _loadPersisted() async {
@@ -433,6 +452,15 @@ class PcHubServer {
     final Future<void> next = _persistChain.then((_) => _persistOnce());
     _persistChain = next;
     return next;
+  }
+
+  /// 等待落盘队列清空，并返回本次写入是否成功。
+  ///
+  /// [_persistOnce] 把失败记录到 [_persistenceError] 而不抛出，因此 push 端点
+  /// 需要显式取回结果：失败时不回 ACK，让手机保留 outbox 重试（plan §16.15.7）。
+  Future<bool> _persistAndVerify() async {
+    await _persist();
+    return _persistenceError == null;
   }
 
   Future<void> _persistOnce() async {
@@ -482,6 +510,8 @@ class PcHubServer {
   Future<void> stop() async {
     _latencyTimer?.cancel();
     _latencyTimer = null;
+    _tombstoneTimer?.cancel();
+    _tombstoneTimer = null;
     for (final WebSocket socket in List<WebSocket>.of(_sockets)) {
       await socket.close(WebSocketStatus.goingAway, 'server stopping');
     }
@@ -734,10 +764,18 @@ class PcHubServer {
   Future<void> _push(HttpRequest request, PcHubAuthContext auth) async {
     final Map<String, dynamic> body = await _readJson(request);
     final List<CustomerContact> incoming = _contactsOf(body['records']);
-    final _PcMergeOutcome outcome = _applyIncoming(
+    final _PcMergeOutcome outcome = await _applyIncoming(
       incoming,
       deviceId: auth.deviceId,
     );
+    if (!outcome.persisted) {
+      await _json(
+        request.response,
+        HttpStatus.serviceUnavailable,
+        <String, dynamic>{'error': 'storage_error'},
+      );
+      return;
+    }
     final SyncAck ack = SyncAck(
       acked: <String, List<String>>{
         SyncProtocol.entityContact: outcome.ackedIds,
@@ -756,10 +794,10 @@ class PcHubServer {
     await _json(request.response, HttpStatus.ok, payload);
   }
 
-  _PcMergeOutcome _applyIncoming(
+  Future<_PcMergeOutcome> _applyIncoming(
     List<CustomerContact> incoming, {
     String deviceId = '',
-  }) {
+  }) async {
     final List<String> ackedIds = <String>[];
     final Set<String> seen = <String>{};
     for (final CustomerContact contact in incoming) {
@@ -776,6 +814,7 @@ class PcHubServer {
     int updated = 0;
     int unchanged = 0;
     final List<CustomerContact> persisted = <CustomerContact>[];
+    bool storageOk = true;
     for (final CustomerContact contact in result.toSave) {
       final CustomerContact? existing = _store[contact.uid];
       final CustomerContact stored = _withPcExtras(
@@ -797,11 +836,12 @@ class PcHubServer {
     }
     if (persisted.isNotEmpty) {
       _invalidateRecords();
-      unawaited(_persist());
       _broadcast(<String, dynamic>{
         'type': SyncProtocol.msgChanges,
         'records': _toWireList(persisted),
       });
+      // 先落盘再返回 outcome：端点据此决定是否 ACK。
+      storageOk = await _persistAndVerify();
     }
     if (deviceId.isNotEmpty && inserted + updated > 0) {
       _lastRecordsReceivedAt = DateTime.now();
@@ -823,11 +863,9 @@ class PcHubServer {
       updated: updated,
       unchanged: unchanged,
       ackedIds: ackedIds,
+      persisted: storageOk,
     );
   }
-
-  CustomerMergeResult _mergeIncoming(List<CustomerContact> incoming) =>
-      _applyIncoming(incoming).result;
 
   static bool _sameRevision(CustomerContact a, CustomerContact b) =>
       a.updatedAt == b.updatedAt &&
@@ -862,9 +900,9 @@ class PcHubServer {
   Future<CustomerMergeResult> importContacts(
     List<CustomerContact> contacts,
   ) async {
-    final CustomerMergeResult result = _mergeIncoming(contacts);
-    await _persist();
-    return result;
+    // `_applyIncoming` 内部已等待落盘完成，这里不再重复写一次。
+    final _PcMergeOutcome outcome = await _applyIncoming(contacts);
+    return outcome.result;
   }
 
   /// 软删除：写入 deletedAt、版本+1、更新时间，保留 tombstone 供同步。
@@ -919,6 +957,76 @@ class PcHubServer {
     await _persist();
   }
 
+  /// 墓碑保留期：超过该时长后，软删除记录由维护任务清理（plan §16.15.7）。
+  ///
+  /// 墓碑只在同步窗口内需要（让另一端感知删除）；长期保留只会让库无限增长。
+  static const Duration kTombstoneRetention = Duration(days: 30);
+
+  /// 清理超过 [retention] 的墓碑（联系人 + 批次），返回清理条数。
+  ///
+  /// 先落盘删除、成功后才从内存移除，避免内存与磁盘出现“看到旧数据”的分歧；
+  /// 落盘失败时记录 [persistenceError] 并返回 0，下次维护周期重试。
+  Future<int> purgeExpiredTombstones({
+    Duration retention = kTombstoneRetention,
+  }) async {
+    final DateTime cutoff = DateTime.now().toUtc().subtract(retention);
+    final List<String> contactUids = <String>[
+      for (final CustomerContact contact in _store.values)
+        if (contact.deletedAt != null &&
+            contact.deletedAt!.toUtc().isBefore(cutoff))
+          contact.uid,
+    ];
+    final List<String> batchIds = <String>[
+      for (final CallBatch batch in _batchStore.values)
+        if (batch.deletedAt != null &&
+            batch.deletedAt!.toUtc().isBefore(cutoff))
+          batch.recordId,
+    ];
+    if (contactUids.isEmpty && batchIds.isEmpty) return 0;
+
+    final Set<String> removingContacts = contactUids.toSet();
+    final Set<String> removingBatches = batchIds.toSet();
+    final PcHubStorage storage = _storage;
+    try {
+      if (storage is PcHubIncrementalStorage) {
+        final PcHubIncrementalStorage incremental =
+            storage as PcHubIncrementalStorage;
+        if (contactUids.isNotEmpty) {
+          await incremental.deleteContacts(contactUids);
+        }
+        if (batchIds.isNotEmpty) await incremental.deleteBatches(batchIds);
+      } else {
+        await storage.save(<CustomerContact>[
+          for (final CustomerContact contact in _store.values)
+            if (!removingContacts.contains(contact.uid)) contact,
+        ]);
+        if (batchIds.isNotEmpty) {
+          await storage.saveBatches(<CallBatch>[
+            for (final CallBatch batch in _batchStore.values)
+              if (!removingBatches.contains(batch.recordId)) batch,
+          ]);
+        }
+      }
+      _persistenceError = null;
+    } catch (error) {
+      _persistenceError = error.toString();
+      return 0;
+    }
+
+    for (final String uid in contactUids) {
+      _store.remove(uid);
+      _serverChangedAt.remove(uid);
+      _dirtyContacts.remove(uid);
+    }
+    for (final String id in batchIds) {
+      _batchStore.remove(id);
+      _serverBatchChangedAt.remove(id);
+      _dirtyBatches.remove(id);
+    }
+    if (contactUids.isNotEmpty) _invalidateRecords();
+    return contactUids.length + batchIds.length;
+  }
+
   void _onSocketMessage(WebSocket socket, dynamic data) async {
     if (data is! String) return;
     Map<String, dynamic> body;
@@ -954,10 +1062,19 @@ class PcHubServer {
       return;
     }
     if (type == SyncProtocol.msgPush) {
-      final _PcMergeOutcome outcome = _applyIncoming(
+      final _PcMergeOutcome outcome = await _applyIncoming(
         _contactsOf(body['records']),
         deviceId: auth.deviceId,
       );
+      if (!outcome.persisted) {
+        socket.add(
+          jsonEncode(<String, dynamic>{
+            'type': 'error',
+            'error': 'storage_error',
+          }),
+        );
+        return;
+      }
       final SyncAck ack = SyncAck(
         acked: <String, List<String>>{
           SyncProtocol.entityContact: outcome.ackedIds,
@@ -1507,10 +1624,18 @@ class PcHubServer {
   Future<void> _batchPush(HttpRequest request, PcHubAuthContext auth) async {
     final Map<String, dynamic> body = await _readJson(request);
     final List<CallBatch> incoming = _batchesOf(body['batches']);
-    final _BatchMergeOutcome outcome = _applyIncomingBatches(
+    final _BatchMergeOutcome outcome = await _applyIncomingBatches(
       incoming,
       deviceId: auth.deviceId,
     );
+    if (!outcome.persisted) {
+      await _json(
+        request.response,
+        HttpStatus.serviceUnavailable,
+        <String, dynamic>{'error': 'storage_error'},
+      );
+      return;
+    }
     await _json(request.response, HttpStatus.ok, <String, dynamic>{
       'protocol': SyncProtocol.version,
       'serverTime': DateTime.now().toUtc().toIso8601String(),
@@ -1528,10 +1653,10 @@ class PcHubServer {
     });
   }
 
-  _BatchMergeOutcome _applyIncomingBatches(
+  Future<_BatchMergeOutcome> _applyIncomingBatches(
     List<CallBatch> incoming, {
     String deviceId = '',
-  }) {
+  }) async {
     // 同一请求内按 recordId 去重，保留 updatedAt 最新的一条。
     final Map<String, CallBatch> byId = <String, CallBatch>{};
     for (final CallBatch batch in incoming) {
@@ -1547,6 +1672,7 @@ class PcHubServer {
     int inserted = 0;
     int updated = 0;
     int unchanged = 0;
+    bool storageOk = true;
     final DateTime changedAt = DateTime.now().toUtc();
     for (final MapEntry<String, CallBatch> entry in byId.entries) {
       ackedIds.add(entry.key);
@@ -1572,13 +1698,13 @@ class PcHubServer {
     }
 
     if (changed.isNotEmpty) {
-      unawaited(_persist());
       _broadcast(<String, dynamic>{
         'type': SyncProtocol.msgChanges,
         'batches': changed
             .map((CallBatch b) => b.toJson())
             .toList(growable: false),
       });
+      storageOk = await _persistAndVerify();
     }
     if (deviceId.isNotEmpty && inserted + updated > 0) {
       _lastRecordsReceivedAt = DateTime.now();
@@ -1600,6 +1726,7 @@ class PcHubServer {
       unchanged: unchanged,
       ackedIds: ackedIds,
       toAdopt: toAdopt,
+      persisted: storageOk,
     );
   }
 
@@ -1627,10 +1754,18 @@ class PcHubServer {
   Future<void> _callPush(HttpRequest request, PcHubAuthContext auth) async {
     final Map<String, dynamic> body = await _readJson(request);
     final List<CallLog> incoming = _callsOf(body['calls']);
-    final _CallMergeOutcome outcome = _applyIncomingCalls(
+    final _CallMergeOutcome outcome = await _applyIncomingCalls(
       incoming,
       deviceId: auth.deviceId,
     );
+    if (!outcome.persisted) {
+      await _json(
+        request.response,
+        HttpStatus.serviceUnavailable,
+        <String, dynamic>{'error': 'storage_error'},
+      );
+      return;
+    }
     await _json(request.response, HttpStatus.ok, <String, dynamic>{
       'protocol': SyncProtocol.version,
       'serverTime': DateTime.now().toUtc().toIso8601String(),
@@ -1646,10 +1781,10 @@ class PcHubServer {
   }
 
   /// 事件合并：并集 + 同 recordId 幂等 + 跨来源指纹去重，永不覆盖事实。
-  _CallMergeOutcome _applyIncomingCalls(
+  Future<_CallMergeOutcome> _applyIncomingCalls(
     List<CallLog> incoming, {
     String deviceId = '',
-  }) {
+  }) async {
     // 同一请求内按 recordId 去重；事件事实不可覆盖，保留先到者。
     final Map<String, CallLog> byId = <String, CallLog>{};
     for (final CallLog call in incoming) {
@@ -1662,6 +1797,7 @@ class PcHubServer {
     int inserted = 0;
     int unchanged = 0;
     int merged = 0;
+    bool storageOk = true;
     final DateTime changedAt = DateTime.now().toUtc();
     for (final CallLog candidate in byId.values) {
       ackedIds.add(candidate.recordId);
@@ -1693,13 +1829,13 @@ class PcHubServer {
     }
 
     if (changed.isNotEmpty) {
-      unawaited(_persist());
       _broadcast(<String, dynamic>{
         'type': SyncProtocol.msgChanges,
         'calls': changed
             .map((CallLog call) => call.toJson())
             .toList(growable: false),
       });
+      storageOk = await _persistAndVerify();
     }
     if (deviceId.isNotEmpty && inserted + merged > 0) {
       _lastRecordsReceivedAt = DateTime.now();
@@ -1720,6 +1856,7 @@ class PcHubServer {
       unchanged: unchanged,
       merged: merged,
       ackedIds: ackedIds,
+      persisted: storageOk,
     );
   }
 

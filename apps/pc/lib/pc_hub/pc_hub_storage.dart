@@ -38,6 +38,12 @@ abstract class PcHubIncrementalStorage {
 
   /// 写入或更新一批通话记录（含作废标记）。
   Future<void> upsertCallLogs(Iterable<CallLog> callLogs);
+
+  /// 删除指定 uid 的联系人行（墓碑过期清理用，同时清掉其记录行）。
+  Future<void> deleteContacts(Iterable<String> uids);
+
+  /// 删除指定 recordId 的批次行（墓碑过期清理用）。
+  Future<void> deleteBatches(Iterable<String> recordIds);
 }
 
 /// 内存实现：测试与无持久化场景使用，不做任何磁盘写入。

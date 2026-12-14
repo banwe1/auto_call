@@ -441,6 +441,49 @@ class SqlitePcHubStorage implements PcHubStorage, PcHubIncrementalStorage {
   }
 
   @override
+  Future<void> deleteContacts(Iterable<String> uids) async {
+    final List<String> list = uids.toList(growable: false);
+    if (list.isEmpty) return;
+    final Database db = database;
+    _inTransaction(db, () {
+      final PreparedStatement deleteRecords = db.prepare(
+        'DELETE FROM contact_records WHERE contact_uid = ?',
+      );
+      final PreparedStatement deleteContact = db.prepare(
+        'DELETE FROM contacts WHERE uid = ?',
+      );
+      try {
+        for (final String uid in list) {
+          deleteRecords.execute(<Object?>[uid]);
+          deleteContact.execute(<Object?>[uid]);
+        }
+      } finally {
+        deleteRecords.close();
+        deleteContact.close();
+      }
+    });
+  }
+
+  @override
+  Future<void> deleteBatches(Iterable<String> recordIds) async {
+    final List<String> list = recordIds.toList(growable: false);
+    if (list.isEmpty) return;
+    final Database db = database;
+    _inTransaction(db, () {
+      final PreparedStatement stmt = db.prepare(
+        'DELETE FROM call_batches WHERE record_id = ?',
+      );
+      try {
+        for (final String id in list) {
+          stmt.execute(<Object?>[id]);
+        }
+      } finally {
+        stmt.close();
+      }
+    });
+  }
+
+  @override
   Future<List<CallLog>> loadCallLogs() async {
     final ResultSet rows = database.select('SELECT payload FROM call_logs');
     return rows

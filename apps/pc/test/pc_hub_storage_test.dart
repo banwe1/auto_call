@@ -87,7 +87,8 @@ void main() {
       File('${dir.path}/s.json'),
     );
 
-    final DateTime t = DateTime.utc(2026, 10, 8);
+    // 用相对当前时间：墓碑保留期是 30 天，固定日期会随时间推移变成“过期墓碑”。
+    final DateTime t = DateTime.now().subtract(const Duration(days: 2));
     await storage.saveBatches(<CallBatch>[
       CallBatch(
         recordId: 'b1',
