@@ -40,6 +40,11 @@ void main() {
       expect(ack.ackedCount, 3);
       expect(ack.rejected.single.entityType, 'contact');
       expect(ack.rejected.single.reason, 'invalid_payload');
+      expect(
+        ack.rejected.single.reason,
+        SyncRejection.reasonInvalidPayload,
+      );
+      expect(SyncRejection.reasonMissingRecordId, 'missing_record_id');
       expect(ack.toAdopt.single.name, 'PC 版本');
       expect(ack.serverTime, DateTime.utc(2026, 12, 13, 10, 0, 1));
       expect(ack.inserted, 1);

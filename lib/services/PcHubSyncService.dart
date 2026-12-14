@@ -1,4 +1,5 @@
 import 'package:auto_call_contract/auto_call_contract.dart';
+import 'package:flutter/foundation.dart';
 
 import '../viewmodels/Customer.dart';
 import 'BatchService.dart';
@@ -130,7 +131,9 @@ class PcHubSyncService {
     );
     if (dirty.isNotEmpty) {
       final PcHubBatchPushResult result = await gateway.pushBatches(dirty);
-      pushed = dirty.length;
+      // PC 明确 ACK 的才算推送成功；旧版 PC 不回 acked 时退回“提交条数”。
+      pushed = result.ackedIds.isEmpty ? dirty.length : result.ackedIds.length;
+      _logRejected('拨号批次', result.rejected);
       final Future<void> Function(List<DialBatch>)? merge = mergeBatches;
       if (result.adopt.isNotEmpty && merge != null) {
         await merge(
@@ -171,8 +174,11 @@ class PcHubSyncService {
     final List<CallLog> outgoing =
         CallLogSyncService.dirty(local, since: since);
     if (outgoing.isNotEmpty) {
-      await gateway.pushCallLogs(outgoing);
-      pushed = outgoing.length;
+      final PcHubCallLogPushResult result =
+          await gateway.pushCallLogs(outgoing);
+      pushed =
+          result.ackedIds.isEmpty ? outgoing.length : result.ackedIds.length;
+      _logRejected('通话记录', result.rejected);
     }
 
     int pulled = 0;
@@ -209,15 +215,34 @@ class PcHubSyncService {
     final Set<String> acked = result.ackedUids.isNotEmpty
         ? result.ackedUids
         : (result.savedCount > 0 ? uids.toSet() : const <String>{});
-    final List<String> confirmed =
-        uids.where(acked.contains).toList(growable: false);
+    // 被拒（rejected）的条目也必须出队：PC 已明确不再接收，留在队列只会无限重推。
+    final Set<String> rejectedIds = result.rejected
+        .map((SyncRejection item) => item.recordId.trim())
+        .where((String id) => id.isNotEmpty)
+        .toSet();
+    final List<String> confirmed = uids
+        .where(
+          (String uid) => acked.contains(uid) || rejectedIds.contains(uid),
+        )
+        .toList(growable: false);
     if (confirmed.isNotEmpty) await outbox?.removeAll(confirmed);
+    _logRejected('联系人', result.rejected);
     if (result.adopt.isEmpty) return 0;
     final List<Customer> adopt = result.adopt
         .map((CustomerSyncRecord record) => record.toCustomer())
         .toList(growable: false);
     await saveAll(adopt);
     return adopt.length;
+  }
+
+  /// 记录一次推送中被 PC 拒收的条目；只输出条数与原因集合，不打印载荷。
+  static void _logRejected(String channel, List<SyncRejection> rejected) {
+    if (rejected.isEmpty) return;
+    final String reasons =
+        rejected.map((SyncRejection item) => item.reason).toSet().join('、');
+    debugPrint(
+      'PcHub $channel 推送：${rejected.length} 条被拒（$reasons），已出队/跳过',
+    );
   }
 
   /// 加载全部客户（含软删除，tombstone 也要参与合并），

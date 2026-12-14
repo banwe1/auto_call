@@ -141,6 +141,7 @@ class PcHubPushResult {
     required this.adopt,
     required this.savedCount,
     this.ackedUids = const <String>{},
+    this.rejected = const <SyncRejection>[],
     this.serverTime,
   });
 
@@ -152,6 +153,9 @@ class PcHubPushResult {
 
   /// PC 已确认接收的记录 UID；只有这些才能从待推送队列清除。
   final Set<String> ackedUids;
+
+  /// PC 收到但未能入库的条目；这些同样必须离开待推送队列，否则会无限重推。
+  final List<SyncRejection> rejected;
   final DateTime? serverTime;
 }
 
@@ -168,6 +172,7 @@ class PcHubBatchPushResult {
   const PcHubBatchPushResult({
     required this.savedCount,
     this.ackedIds = const <String>{},
+    this.rejected = const <SyncRejection>[],
     this.adopt = const <CallBatch>[],
     this.serverTime,
   });
@@ -177,6 +182,9 @@ class PcHubBatchPushResult {
 
   /// PC 已确认接收的 recordId。
   final Set<String> ackedIds;
+
+  /// PC 收到但未能入库的条目。
+  final List<SyncRejection> rejected;
 
   /// PC 端版本更新、手机应写回本地的批次。
   final List<CallBatch> adopt;
@@ -196,6 +204,7 @@ class PcHubCallLogPushResult {
   const PcHubCallLogPushResult({
     required this.savedCount,
     this.ackedIds = const <String>{},
+    this.rejected = const <SyncRejection>[],
     this.serverTime,
   });
 
@@ -204,6 +213,9 @@ class PcHubCallLogPushResult {
 
   /// PC 已确认接收的 recordId。
   final Set<String> ackedIds;
+
+  /// PC 收到但未能入库的条目。
+  final List<SyncRejection> rejected;
   final DateTime? serverTime;
 }
 
@@ -387,6 +399,7 @@ class PcHubClient
         savedCount: _recordsOf(body['saved']).length,
         ackedUids:
             (ack.acked[SyncProtocol.entityContact] ?? const <String>[]).toSet(),
+        rejected: ack.rejected,
         serverTime: DateTime.tryParse('${body['serverTime'] ?? ''}'),
       );
     } on DioException catch (error) {
@@ -416,6 +429,7 @@ class PcHubClient
             ((stats['updated'] as num?)?.toInt() ?? 0),
         ackedIds: (ack.acked[SyncProtocol.entityCallBatch] ?? const <String>[])
             .toSet(),
+        rejected: ack.rejected,
         adopt: _batchesOf(body['toAdopt']),
         serverTime: DateTime.tryParse('${body['serverTime'] ?? ''}'),
       );
@@ -467,6 +481,7 @@ class PcHubClient
         savedCount: (stats['inserted'] as num?)?.toInt() ?? 0,
         ackedIds:
             (ack.acked[SyncProtocol.entityCallLog] ?? const <String>[]).toSet(),
+        rejected: ack.rejected,
         serverTime: DateTime.tryParse('${body['serverTime'] ?? ''}'),
       );
     } on DioException catch (error) {

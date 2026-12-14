@@ -8,6 +8,12 @@ class SyncRejection {
     required this.reason,
   });
 
+  /// 载荷不是合法的实体对象（无法解析 / 结构损坏）。
+  static const String reasonInvalidPayload = 'invalid_payload';
+
+  /// 载荷可解析但缺少主键（recordId 为空），无法按幂等键入库。
+  static const String reasonMissingRecordId = 'missing_record_id';
+
   final String entityType;
   final String recordId;
   final String reason;

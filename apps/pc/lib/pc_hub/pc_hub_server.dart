@@ -118,6 +118,7 @@ class _PcMergeOutcome {
     required this.unchanged,
     required this.ackedIds,
     required this.persisted,
+    this.rejected = const <SyncRejection>[],
   });
 
   final CustomerMergeResult result;
@@ -125,6 +126,9 @@ class _PcMergeOutcome {
   final int updated;
   final int unchanged;
   final List<String> ackedIds;
+
+  /// 收到但未能入库的条目及原因，端点原样回传给手机，避免其无限重推。
+  final List<SyncRejection> rejected;
 
   /// 本次变更是否已成功落盘；false 时端点返回 `storage_error`、不 ACK。
   final bool persisted;
@@ -138,12 +142,16 @@ class _BatchMergeOutcome {
     required this.ackedIds,
     required this.toAdopt,
     required this.persisted,
+    this.rejected = const <SyncRejection>[],
   });
 
   final int inserted;
   final int updated;
   final int unchanged;
   final List<String> ackedIds;
+
+  /// 收到但未能入库的条目及原因。
+  final List<SyncRejection> rejected;
 
   /// PC 端版本更新、需要手机写回本地的批次。
   final List<CallBatch> toAdopt;
@@ -164,6 +172,7 @@ class _CallMergeOutcome {
     required this.merged,
     required this.ackedIds,
     required this.persisted,
+    this.rejected = const <SyncRejection>[],
   });
 
   final int inserted;
@@ -171,8 +180,22 @@ class _CallMergeOutcome {
   final int merged;
   final List<String> ackedIds;
 
+  /// 收到但未能入库的条目及原因。
+  final List<SyncRejection> rejected;
+
   /// 本次变更是否已成功落盘；false 时端点返回 `storage_error`、不 ACK。
   final bool persisted;
+}
+
+/// 解析请求体列表的结果：可用条目 + 被拒条目。
+class _ParsedItems<T> {
+  const _ParsedItems({
+    required this.items,
+    this.rejected = const <SyncRejection>[],
+  });
+
+  final List<T> items;
+  final List<SyncRejection> rejected;
 }
 
 /// PC Hub 的最小可运行服务端。
@@ -763,10 +786,11 @@ class PcHubServer {
 
   Future<void> _push(HttpRequest request, PcHubAuthContext auth) async {
     final Map<String, dynamic> body = await _readJson(request);
-    final List<CustomerContact> incoming = _contactsOf(body['records']);
+    final _ParsedItems<CustomerContact> parsed = _contactsOf(body['records']);
     final _PcMergeOutcome outcome = await _applyIncoming(
-      incoming,
+      parsed.items,
       deviceId: auth.deviceId,
+      rejected: parsed.rejected,
     );
     if (!outcome.persisted) {
       await _json(
@@ -780,6 +804,7 @@ class PcHubServer {
       acked: <String, List<String>>{
         SyncProtocol.entityContact: outcome.ackedIds,
       },
+      rejected: outcome.rejected,
       toAdopt: outcome.result.toPush,
       serverTime: DateTime.now().toUtc(),
       inserted: outcome.inserted,
@@ -797,12 +822,24 @@ class PcHubServer {
   Future<_PcMergeOutcome> _applyIncoming(
     List<CustomerContact> incoming, {
     String deviceId = '',
+    List<SyncRejection> rejected = const <SyncRejection>[],
   }) async {
     final List<String> ackedIds = <String>[];
+    final List<SyncRejection> rejections = List<SyncRejection>.of(rejected);
     final Set<String> seen = <String>{};
     for (final CustomerContact contact in incoming) {
       final String id = contact.recordId.trim();
-      if (id.isEmpty || !seen.add(id)) continue;
+      if (id.isEmpty) {
+        rejections.add(
+          const SyncRejection(
+            entityType: SyncProtocol.entityContact,
+            recordId: '',
+            reason: SyncRejection.reasonMissingRecordId,
+          ),
+        );
+        continue;
+      }
+      if (!seen.add(id)) continue;
       ackedIds.add(id);
     }
 
@@ -863,6 +900,7 @@ class PcHubServer {
       updated: updated,
       unchanged: unchanged,
       ackedIds: ackedIds,
+      rejected: rejections,
       persisted: storageOk,
     );
   }
@@ -1062,9 +1100,11 @@ class PcHubServer {
       return;
     }
     if (type == SyncProtocol.msgPush) {
+      final _ParsedItems<CustomerContact> parsed = _contactsOf(body['records']);
       final _PcMergeOutcome outcome = await _applyIncoming(
-        _contactsOf(body['records']),
+        parsed.items,
         deviceId: auth.deviceId,
+        rejected: parsed.rejected,
       );
       if (!outcome.persisted) {
         socket.add(
@@ -1079,6 +1119,7 @@ class PcHubServer {
         acked: <String, List<String>>{
           SyncProtocol.entityContact: outcome.ackedIds,
         },
+        rejected: outcome.rejected,
         toAdopt: outcome.result.toPush,
         serverTime: DateTime.now().toUtc(),
         inserted: outcome.inserted,
@@ -1537,22 +1578,39 @@ class PcHubServer {
     );
   }
 
-  List<CustomerContact> _contactsOf(dynamic raw) {
-    if (raw is! List) return <CustomerContact>[];
+  _ParsedItems<CustomerContact> _contactsOf(dynamic raw) {
     final List<CustomerContact> contacts = <CustomerContact>[];
-    for (final dynamic item in raw) {
-      if (item is! Map) continue;
-      contacts.add(
-        CustomerContact.fromJson(
-          item.map(
-            (dynamic key, dynamic value) =>
-                MapEntry<String, dynamic>(key.toString(), value),
-          ),
-        ),
-      );
+    final List<SyncRejection> rejected = <SyncRejection>[];
+    if (raw is! List) {
+      return _ParsedItems<CustomerContact>(items: contacts, rejected: rejected);
     }
-    return contacts;
+    for (final dynamic item in raw) {
+      if (item is! Map) {
+        rejected.add(_invalidPayload(SyncProtocol.entityContact));
+        continue;
+      }
+      try {
+        contacts.add(
+          CustomerContact.fromJson(
+            item.map(
+              (dynamic key, dynamic value) =>
+                  MapEntry<String, dynamic>(key.toString(), value),
+            ),
+          ),
+        );
+      } catch (_) {
+        rejected.add(_invalidPayload(SyncProtocol.entityContact));
+      }
+    }
+    return _ParsedItems<CustomerContact>(items: contacts, rejected: rejected);
   }
+
+  /// 载荷无法解析时统一的拒绝项（recordId 未知，留空）。
+  static SyncRejection _invalidPayload(String entityType) => SyncRejection(
+    entityType: entityType,
+    recordId: '',
+    reason: SyncRejection.reasonInvalidPayload,
+  );
 
   void _applyCors(HttpResponse response) {
     response.headers.set('Access-Control-Allow-Origin', '*');
@@ -1623,10 +1681,11 @@ class PcHubServer {
 
   Future<void> _batchPush(HttpRequest request, PcHubAuthContext auth) async {
     final Map<String, dynamic> body = await _readJson(request);
-    final List<CallBatch> incoming = _batchesOf(body['batches']);
+    final _ParsedItems<CallBatch> parsed = _batchesOf(body['batches']);
     final _BatchMergeOutcome outcome = await _applyIncomingBatches(
-      incoming,
+      parsed.items,
       deviceId: auth.deviceId,
+      rejected: parsed.rejected,
     );
     if (!outcome.persisted) {
       await _json(
@@ -1642,6 +1701,9 @@ class PcHubServer {
       'acked': <String, List<String>>{
         SyncProtocol.entityCallBatch: outcome.ackedIds,
       },
+      'rejected': outcome.rejected
+          .map((SyncRejection item) => item.toJson())
+          .toList(growable: false),
       'toAdopt': outcome.toAdopt
           .map((CallBatch b) => b.toJson())
           .toList(growable: false),
@@ -1656,12 +1718,23 @@ class PcHubServer {
   Future<_BatchMergeOutcome> _applyIncomingBatches(
     List<CallBatch> incoming, {
     String deviceId = '',
+    List<SyncRejection> rejected = const <SyncRejection>[],
   }) async {
     // 同一请求内按 recordId 去重，保留 updatedAt 最新的一条。
     final Map<String, CallBatch> byId = <String, CallBatch>{};
+    final List<SyncRejection> rejections = List<SyncRejection>.of(rejected);
     for (final CallBatch batch in incoming) {
       final String id = batch.recordId;
-      if (id.isEmpty) continue;
+      if (id.isEmpty) {
+        rejections.add(
+          const SyncRejection(
+            entityType: SyncProtocol.entityCallBatch,
+            recordId: '',
+            reason: SyncRejection.reasonMissingRecordId,
+          ),
+        );
+        continue;
+      }
       final CallBatch? existing = byId[id];
       if (existing == null || batch.isNewerThan(existing)) byId[id] = batch;
     }
@@ -1726,6 +1799,7 @@ class PcHubServer {
       unchanged: unchanged,
       ackedIds: ackedIds,
       toAdopt: toAdopt,
+      rejected: rejections,
       persisted: storageOk,
     );
   }
@@ -1753,10 +1827,11 @@ class PcHubServer {
 
   Future<void> _callPush(HttpRequest request, PcHubAuthContext auth) async {
     final Map<String, dynamic> body = await _readJson(request);
-    final List<CallLog> incoming = _callsOf(body['calls']);
+    final _ParsedItems<CallLog> parsed = _callsOf(body['calls']);
     final _CallMergeOutcome outcome = await _applyIncomingCalls(
-      incoming,
+      parsed.items,
       deviceId: auth.deviceId,
+      rejected: parsed.rejected,
     );
     if (!outcome.persisted) {
       await _json(
@@ -1772,6 +1847,9 @@ class PcHubServer {
       'acked': <String, List<String>>{
         SyncProtocol.entityCallLog: outcome.ackedIds,
       },
+      'rejected': outcome.rejected
+          .map((SyncRejection item) => item.toJson())
+          .toList(growable: false),
       'stats': <String, dynamic>{
         'inserted': outcome.inserted,
         'unchanged': outcome.unchanged,
@@ -1784,11 +1862,22 @@ class PcHubServer {
   Future<_CallMergeOutcome> _applyIncomingCalls(
     List<CallLog> incoming, {
     String deviceId = '',
+    List<SyncRejection> rejected = const <SyncRejection>[],
   }) async {
     // 同一请求内按 recordId 去重；事件事实不可覆盖，保留先到者。
     final Map<String, CallLog> byId = <String, CallLog>{};
+    final List<SyncRejection> rejections = List<SyncRejection>.of(rejected);
     for (final CallLog call in incoming) {
-      if (call.recordId.isEmpty) continue;
+      if (call.recordId.isEmpty) {
+        rejections.add(
+          const SyncRejection(
+            entityType: SyncProtocol.entityCallLog,
+            recordId: '',
+            reason: SyncRejection.reasonMissingRecordId,
+          ),
+        );
+        continue;
+      }
       byId.putIfAbsent(call.recordId, () => call);
     }
 
@@ -1856,6 +1945,7 @@ class PcHubServer {
       unchanged: unchanged,
       merged: merged,
       ackedIds: ackedIds,
+      rejected: rejections,
       persisted: storageOk,
     );
   }
@@ -1883,21 +1973,31 @@ class PcHubServer {
     voidedAt: voidedAt,
   );
 
-  List<CallLog> _callsOf(dynamic raw) {
-    if (raw is! List) return <CallLog>[];
+  _ParsedItems<CallLog> _callsOf(dynamic raw) {
     final List<CallLog> result = <CallLog>[];
-    for (final dynamic item in raw) {
-      if (item is! Map) continue;
-      result.add(
-        CallLog.fromJson(
-          item.map(
-            (dynamic key, dynamic value) =>
-                MapEntry<String, dynamic>(key.toString(), value),
-          ),
-        ),
-      );
+    final List<SyncRejection> rejected = <SyncRejection>[];
+    if (raw is! List) {
+      return _ParsedItems<CallLog>(items: result, rejected: rejected);
     }
-    return result;
+    for (final dynamic item in raw) {
+      if (item is! Map) {
+        rejected.add(_invalidPayload(SyncProtocol.entityCallLog));
+        continue;
+      }
+      try {
+        result.add(
+          CallLog.fromJson(
+            item.map(
+              (dynamic key, dynamic value) =>
+                  MapEntry<String, dynamic>(key.toString(), value),
+            ),
+          ),
+        );
+      } catch (_) {
+        rejected.add(_invalidPayload(SyncProtocol.entityCallLog));
+      }
+    }
+    return _ParsedItems<CallLog>(items: result, rejected: rejected);
   }
 
   static bool _sameBatchRevision(CallBatch a, CallBatch b) =>
@@ -1905,18 +2005,30 @@ class PcHubServer {
       a.version == b.version &&
       a.deletedAt == b.deletedAt;
 
-  List<CallBatch> _batchesOf(dynamic raw) {
-    if (raw is! List) return <CallBatch>[];
-    return raw
-        .whereType<Map<dynamic, dynamic>>()
-        .map(
-          (Map<dynamic, dynamic> item) => CallBatch.fromJson(
+  _ParsedItems<CallBatch> _batchesOf(dynamic raw) {
+    final List<CallBatch> result = <CallBatch>[];
+    final List<SyncRejection> rejected = <SyncRejection>[];
+    if (raw is! List) {
+      return _ParsedItems<CallBatch>(items: result, rejected: rejected);
+    }
+    for (final dynamic item in raw) {
+      if (item is! Map) {
+        rejected.add(_invalidPayload(SyncProtocol.entityCallBatch));
+        continue;
+      }
+      try {
+        result.add(
+          CallBatch.fromJson(
             item.map(
               (dynamic key, dynamic value) =>
                   MapEntry<String, dynamic>(key.toString(), value),
             ),
           ),
-        )
-        .toList(growable: false);
+        );
+      } catch (_) {
+        rejected.add(_invalidPayload(SyncProtocol.entityCallBatch));
+      }
+    }
+    return _ParsedItems<CallBatch>(items: result, rejected: rejected);
   }
 }

@@ -127,6 +127,12 @@ class PhoneClient {
     },
   );
 
+  /// 发送任意 JSON 载荷到指定路径（测试脏数据 / 边界用）。
+  Future<(int, Map<String, dynamic>)> postRaw(
+    String path,
+    Map<String, dynamic> body,
+  ) => _send('POST', path, body: body);
+
   /// `GET /api/sync/calls/changes`；传入 [since] 时只取之后变更的通话记录。
   Future<(int, Map<String, dynamic>)> pullCalls({DateTime? since}) => _send(
     'GET',

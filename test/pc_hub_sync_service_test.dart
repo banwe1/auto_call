@@ -2,9 +2,12 @@ import 'dart:convert';
 
 import 'package:auto_call/services/CustomerSyncService.dart';
 import 'package:auto_call/services/PcHubClient.dart';
+import 'package:auto_call/services/PcHubOutbox.dart';
 import 'package:auto_call/services/PcHubSyncService.dart';
 import 'package:auto_call/viewmodels/Customer.dart';
+import 'package:auto_call_contract/auto_call_contract.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 
 Map<String, dynamic> _recordJson({
   String uid = 'u1',
@@ -210,5 +213,40 @@ void main() {
     final Map<String, dynamic> note =
         jsonDecode(saved.first.note ?? '{}') as Map<String, dynamic>;
     expect((note['uid'] as String).isNotEmpty, isTrue);
+  });
+
+  test('被拒条目也离开待推送队列，避免无限重推', () async {
+    SharedPreferences.setMockInitialValues(<String, Object>{});
+    final PcHubOutbox outbox = PcHubOutbox();
+    await outbox.add(<String>['ok', 'bad']);
+    expect(outbox.uids, <String>{'ok', 'bad'});
+
+    final _FakeGateway gateway = _FakeGateway(
+      adoptResult: const PcHubPushResult(
+        adopt: <CustomerSyncRecord>[],
+        savedCount: 0,
+        ackedUids: <String>{'ok'},
+        rejected: <SyncRejection>[
+          SyncRejection(
+            entityType: SyncProtocol.entityContact,
+            recordId: 'bad',
+            reason: SyncRejection.reasonMissingRecordId,
+          ),
+        ],
+      ),
+    );
+
+    await PcHubSyncService.pushWithAck(
+      gateway: gateway,
+      records: <CustomerSyncRecord>[
+        CustomerSyncRecord.fromJson(_recordJson(uid: 'ok')),
+        CustomerSyncRecord.fromJson(_recordJson(uid: 'bad')),
+      ],
+      saveAll: (List<Customer> _) async {},
+      outbox: outbox,
+    );
+
+    // ACK 的与 rejected 的都已出队，队列清空后不会再重推。
+    expect(outbox.uids, isEmpty);
   });
 }
