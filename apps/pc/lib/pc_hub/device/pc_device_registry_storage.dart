@@ -7,8 +7,7 @@ import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'pc_device_registry.dart';
 
 /// 内存实现：测试默认使用。
-class InMemoryPcHubDeviceRegistryStorage
-    implements PcHubDeviceRegistryStorage {
+class InMemoryPcHubDeviceRegistryStorage implements PcHubDeviceRegistryStorage {
   PcHubDeviceRegistrySnapshot? snapshot;
   int saves = 0;
 

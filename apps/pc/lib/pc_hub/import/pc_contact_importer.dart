@@ -91,9 +91,10 @@ class PcContactImporter {
     int unparsed = 0;
     int invalidCall = 0;
     final Iterable<_SheetTable> chosen =
-        (sheetName != null && sheets.any((_SheetTable s) => s.name == sheetName))
-            ? sheets.where((_SheetTable s) => s.name == sheetName)
-            : sheets;
+        (sheetName != null &&
+            sheets.any((_SheetTable s) => s.name == sheetName))
+        ? sheets.where((_SheetTable s) => s.name == sheetName)
+        : sheets;
     for (final _SheetTable sheet in chosen) {
       if (sheet.rows.isEmpty) continue;
       final int headerIndex = _findHeader(sheet.rows);
@@ -110,11 +111,13 @@ class PcContactImporter {
         try {
           final _Built b = _buildRow(row, columns);
           if (b.contact == null) {
-            skipped.add(PcSkippedRow(
-              sheet: sheet.name,
-              row: r + 1,
-              reason: b.reason ?? '无法解析',
-            ));
+            skipped.add(
+              PcSkippedRow(
+                sheet: sheet.name,
+                row: r + 1,
+                reason: b.reason ?? '无法解析',
+              ),
+            );
             continue;
           }
           autoYear += b.autoYear;
@@ -128,11 +131,9 @@ class PcContactImporter {
           valid++;
           sheetValid++;
         } catch (e) {
-          skipped.add(PcSkippedRow(
-            sheet: sheet.name,
-            row: r + 1,
-            reason: '$e',
-          ));
+          skipped.add(
+            PcSkippedRow(sheet: sheet.name, row: r + 1, reason: '$e'),
+          );
         }
       }
       perSheet[sheet.name] = sheetValid;
@@ -165,12 +166,15 @@ class PcContactImporter {
     if (phone3 == phone || phone3 == phone2) phone3 = null;
 
     final DateTime now = DateTime.now();
-    final DateTime? contactAt =
-        PcDateParser.parse(_at(row, columns, 'contactAt'));
-    final DateTime? createdAt =
-        PcDateParser.parse(_at(row, columns, 'createdAt'));
-    final DateTime? deletedAt =
-        PcDateParser.parse(_at(row, columns, 'deletedAt'));
+    final DateTime? contactAt = PcDateParser.parse(
+      _at(row, columns, 'contactAt'),
+    );
+    final DateTime? createdAt = PcDateParser.parse(
+      _at(row, columns, 'createdAt'),
+    );
+    final DateTime? deletedAt = PcDateParser.parse(
+      _at(row, columns, 'deletedAt'),
+    );
     final DateTime fallback = createdAt ?? contactAt ?? now;
     final DateTime updatedAt =
         PcDateParser.parse(_at(row, columns, 'updatedAt')) ?? fallback;
@@ -182,12 +186,18 @@ class PcContactImporter {
     final String remark = _at(row, columns, 'remark').trim();
 
     final DateTime recBase = contactAt ?? createdAt ?? now;
-    final PcFollowUpParseResult r1 =
-        PcFollowUpParser.parse(_at(row, columns, 'records'), baseDate: recBase);
-    final PcFollowUpParseResult r2 =
-        PcFollowUpParser.parse(_at(row, columns, 'records2'), baseDate: recBase);
-    final PcFollowUpParseResult r3 =
-        PcFollowUpParser.parse(_at(row, columns, 'records3'), baseDate: recBase);
+    final PcFollowUpParseResult r1 = PcFollowUpParser.parse(
+      _at(row, columns, 'records'),
+      baseDate: recBase,
+    );
+    final PcFollowUpParseResult r2 = PcFollowUpParser.parse(
+      _at(row, columns, 'records2'),
+      baseDate: recBase,
+    );
+    final PcFollowUpParseResult r3 = PcFollowUpParser.parse(
+      _at(row, columns, 'records3'),
+      baseDate: recBase,
+    );
 
     int invalidCall = 0;
     final Map<String, List<Map<String, dynamic>>> callLogs =
@@ -204,11 +214,13 @@ class PcContactImporter {
       if (bad > 0) invalidCall += bad;
       if (parsed.isNotEmpty) {
         callLogs[key] = parsed
-            .map((PcCallLogLine e) => <String, dynamic>{
-                  'dialedAt': e.dialedAt.toIso8601String(),
-                  'durationSec': e.durationSec,
-                  'connected': e.connected,
-                })
+            .map(
+              (PcCallLogLine e) => <String, dynamic>{
+                'dialedAt': e.dialedAt.toIso8601String(),
+                'durationSec': e.durationSec,
+                'connected': e.connected,
+              },
+            )
             .toList();
       }
     }
@@ -246,12 +258,12 @@ class PcContactImporter {
     );
     return _Built(
       contact: contact,
-      autoYear: r1.autoFilledYearCount +
+      autoYear:
+          r1.autoFilledYearCount +
           r2.autoFilledYearCount +
           r3.autoFilledYearCount,
-      unparsedRec: r1.unparsedLineCount +
-          r2.unparsedLineCount +
-          r3.unparsedLineCount,
+      unparsedRec:
+          r1.unparsedLineCount + r2.unparsedLineCount + r3.unparsedLineCount,
       invalidCall: invalidCall,
     );
   }

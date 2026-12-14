@@ -170,9 +170,7 @@ class _EditableCellState extends State<EditableCell> {
               fontSize: widget.fontSize,
               height: 1.35,
               color: widget.foreground ?? _text,
-              fontFamily: widget.fontFamily.isEmpty
-                  ? null
-                  : widget.fontFamily,
+              fontFamily: widget.fontFamily.isEmpty ? null : widget.fontFamily,
             ),
             decoration: InputDecoration(
               isDense: true,

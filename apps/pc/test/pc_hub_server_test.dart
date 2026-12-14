@@ -640,4 +640,21 @@ void main() {
     expect(session.lastDialAccepted, isFalse);
     expect(session.lastDialReason, '没有拨号权限');
   });
+  test('records 缓存：重复读取复用同一列表，写入后版本递增', () async {
+    final PcHubServer server = _newServer();
+    final List<CustomerContact> first = server.records;
+    final List<CustomerContact> second = server.records;
+    expect(identical(first, second), isTrue);
+    expect(server.recordsRevision, 0);
+
+    await server.upsert(_contact(uid: 'cache-1', name: '缓存客户'));
+    expect(server.recordsRevision, greaterThan(0));
+    final List<CustomerContact> after = server.records;
+    expect(after, isNot(same(first)));
+    expect(after.single.uid, 'cache-1');
+
+    await server.delete('cache-1');
+    expect(server.records, isEmpty);
+    expect(server.recordsRevision, greaterThan(1));
+  });
 }

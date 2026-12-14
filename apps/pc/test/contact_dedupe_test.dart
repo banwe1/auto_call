@@ -143,10 +143,11 @@ void main() {
       );
 
       final CustomerContact merged = ContactDedupe.merge(group);
-      expect(
-        merged.note['records'],
-        <dynamic>['2026-01-02 已拨', '2026-01-05 未接', '2026-01-09 已接通'],
-      );
+      expect(merged.note['records'], <dynamic>[
+        '2026-01-02 已拨',
+        '2026-01-05 未接',
+        '2026-01-09 已接通',
+      ]);
     });
   });
 

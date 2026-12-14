@@ -9,6 +9,7 @@ import 'device/pc_device_registry_storage.dart';
 import 'device/pc_device_token_store.dart';
 import 'pc_hub_credentials.dart';
 import 'pc_hub_storage.dart';
+import 'storage/pc_hub_sqlite_storage.dart';
 
 /// 已通过 Bearer token 解析出的设备身份。
 class PcHubAuthContext {
@@ -170,6 +171,7 @@ class PcHubServer {
     PcHubStorage? storage,
     PcHubDeviceRegistry? deviceRegistry,
     PcHubDeviceTokenStore? tokenStore,
+    this.credentialStore,
     this.autoApprovePairing = false,
     this.authorizationTimeout = const Duration(seconds: 30),
     this.latencyInterval = const Duration(seconds: 60),
@@ -185,10 +187,13 @@ class PcHubServer {
        tokenStore = tokenStore ?? InMemoryPcHubDeviceTokenStore();
 
   final int _port;
-  final String _pairingCode;
+  String _pairingCode;
   final PcHubStorage _storage;
   final PcHubDeviceRegistry deviceRegistry;
   final PcHubDeviceTokenStore tokenStore;
+
+  /// 配对码持久化存储；为空时刷新仅内存生效（测试/嵌入场景）。
+  final PcHubCredentialStore? credentialStore;
   final bool autoApprovePairing;
   final Duration authorizationTimeout;
 
@@ -196,8 +201,30 @@ class PcHubServer {
   final Duration latencyInterval;
   final String _discoveryToken = generateDeviceToken();
   final Map<String, CustomerContact> _store = <String, CustomerContact>{};
+
+  /// 未删除联系人的展示快照缓存：`records` 被 UI 多处高频读取，
+  /// 不能每次调用都过滤 + 排序上万条（见 plan.md §22.2）。
+  List<CustomerContact>? _recordsCache;
+  int _recordsRevision = 0;
+
+  /// 联系人数据版本号；每次 `_store` 变更递增，供 UI 派生缓存失效。
+  int get recordsRevision => _recordsRevision;
+
+  void _invalidateRecords() {
+    _recordsCache = null;
+    _recordsRevision++;
+  }
+
   final Map<String, CallBatch> _batchStore = <String, CallBatch>{};
   final Map<String, CallLog> _callLogStore = <String, CallLog>{};
+
+  /// 待增量写盘的脏行；SQLite 只写这些行（plan.md §21.17）。
+  final Set<String> _dirtyContacts = <String>{};
+  final Set<String> _dirtyBatches = <String>{};
+  final Set<String> _dirtyCalls = <String>{};
+
+  /// 串行化落盘，避免并发 `_persist` 事务交错。
+  Future<void> _persistChain = Future<void>.value();
   final List<WebSocket> _sockets = <WebSocket>[];
   final Map<WebSocket, PcDeviceSession> _sessions =
       <WebSocket, PcDeviceSession>{};
@@ -225,6 +252,9 @@ class PcHubServer {
   void Function(String deviceId, String taskId, bool accepted, String reason)?
   onDialAck;
 
+  /// 配对码被手动刷新时通知 UI（参数为新配对码）。
+  void Function(String pairingCode)? onPairingCodeChanged;
+
   DateTime? _lastRecordsReceivedAt;
 
   /// 首次连接时请求 UI 授权；返回 true 表示同意并信任。
@@ -249,6 +279,21 @@ class PcHubServer {
   String get serverName => deviceRegistry.localIdentity.name;
   bool get running => _server != null;
   int get recordCount => _store.length;
+
+  /// 手动刷新配对码：生成全新 6 位码，尽力持久化并通知 UI。
+  ///
+  /// 旧配对码立即失效；已配对设备各持独立令牌，不受影响。
+  Future<String> rotatePairingCode() async {
+    final String next = PcHubCredentials.generatePairingCode();
+    _pairingCode = next;
+    try {
+      await credentialStore?.save(PcHubCredentials(pairingCode: next));
+    } catch (_) {
+      // 持久化失败不影响本次运行，内存值仍生效。
+    }
+    onPairingCodeChanged?.call(next);
+    return next;
+  }
 
   /// 未删除、按创建时间倒序的拨号批次快照。
   List<CallBatch> get batches {
@@ -284,7 +329,11 @@ class PcHubServer {
   int get callLogCount => _callLogStore.length;
 
   /// 未删除、按更新时间倒序的联系人快照（供桌面 UI 展示）。
+  ///
+  /// 结果缓存到下一次 `_store` 变更；返回的列表按约定只读，调用方不得修改。
   List<CustomerContact> get records {
+    final List<CustomerContact>? cached = _recordsCache;
+    if (cached != null) return cached;
     final List<CustomerContact> result = _store.values
         .where((CustomerContact contact) => !contact.deleted)
         .toList();
@@ -292,6 +341,7 @@ class PcHubServer {
       (CustomerContact a, CustomerContact b) =>
           b.updatedAt.compareTo(a.updatedAt),
     );
+    _recordsCache = result;
     return result;
   }
 
@@ -309,6 +359,21 @@ class PcHubServer {
 
   /// 最近一次落盘失败信息；正常时为 null。
   String? get persistenceError => _persistenceError;
+
+  /// 当前 SQLite 库路径；非 SQLite 存储时为 null。
+  String? get storagePath {
+    final PcHubStorage storage = _storage;
+    return storage is SqlitePcHubStorage ? storage.path : null;
+  }
+
+  /// 生成一致性备份，返回实际备份文件路径。
+  Future<String> backupStorage(String targetPath) async {
+    final PcHubStorage storage = _storage;
+    if (storage is! SqlitePcHubStorage) {
+      throw StateError('当前存储不支持数据库备份');
+    }
+    return storage.backupTo(targetPath);
+  }
 
   /// 最近一次从手机接收到有效变更的时间。
   DateTime? get lastRecordsReceivedAt => _lastRecordsReceivedAt;
@@ -347,6 +412,7 @@ class PcHubServer {
         _store[contact.uid] = contact;
         _serverChangedAt[contact.uid] = loadedAt;
       }
+      _invalidateRecords();
       final List<CallBatch> loadedBatches = await _storage.loadBatches();
       for (final CallBatch batch in loadedBatches) {
         _batchStore[batch.recordId] = batch;
@@ -363,11 +429,50 @@ class PcHubServer {
     }
   }
 
-  Future<void> _persist() async {
+  Future<void> _persist() {
+    final Future<void> next = _persistChain.then((_) => _persistOnce());
+    _persistChain = next;
+    return next;
+  }
+
+  Future<void> _persistOnce() async {
     try {
-      await _storage.save(_store.values);
-      await _storage.saveBatches(_batchStore.values);
-      await _storage.saveCallLogs(_callLogStore.values);
+      final PcHubStorage storage = _storage;
+      if (storage is PcHubIncrementalStorage) {
+        final PcHubIncrementalStorage incremental =
+            storage as PcHubIncrementalStorage;
+        final List<String> contactUids = _dirtyContacts.toList(growable: false);
+        final List<String> batchIds = _dirtyBatches.toList(growable: false);
+        final List<String> callIds = _dirtyCalls.toList(growable: false);
+        final List<CustomerContact> contacts = <CustomerContact>[
+          for (final String uid in contactUids)
+            if (_store[uid] != null) _store[uid]!,
+        ];
+        final List<CallBatch> batches = <CallBatch>[
+          for (final String id in batchIds)
+            if (_batchStore[id] != null) _batchStore[id]!,
+        ];
+        final List<CallLog> calls = <CallLog>[
+          for (final String id in callIds)
+            if (_callLogStore[id] != null) _callLogStore[id]!,
+        ];
+        if (contacts.isNotEmpty) await incremental.upsertContacts(contacts);
+        if (batches.isNotEmpty) await incremental.upsertBatches(batches);
+        if (calls.isNotEmpty) await incremental.upsertCallLogs(calls);
+        // 只移除已成功写入的键；期间新增的脏行保留。
+        _dirtyContacts.removeAll(contactUids);
+        _dirtyBatches.removeAll(batchIds);
+        _dirtyCalls.removeAll(callIds);
+      } else {
+        await storage.save(_store.values.toList(growable: false));
+        await storage.saveBatches(_batchStore.values.toList(growable: false));
+        await storage.saveCallLogs(
+          _callLogStore.values.toList(growable: false),
+        );
+        _dirtyContacts.clear();
+        _dirtyBatches.clear();
+        _dirtyCalls.clear();
+      }
       _persistenceError = null;
     } catch (error) {
       _persistenceError = error.toString();
@@ -687,9 +792,11 @@ class PcHubServer {
       }
       _store[contact.uid] = stored;
       _serverChangedAt[contact.uid] = DateTime.now().toUtc();
+      _dirtyContacts.add(contact.uid);
       persisted.add(stored);
     }
     if (persisted.isNotEmpty) {
+      _invalidateRecords();
       unawaited(_persist());
       _broadcast(<String, dynamic>{
         'type': SyncProtocol.msgChanges,
@@ -741,7 +848,9 @@ class PcHubServer {
     for (final CustomerContact contact in list) {
       _store[contact.uid] = contact;
       _serverChangedAt[contact.uid] = changedAt;
+      _dirtyContacts.add(contact.uid);
     }
+    _invalidateRecords();
     _broadcast(<String, dynamic>{
       'type': SyncProtocol.msgChanges,
       'records': _toWireList(list),
@@ -770,6 +879,8 @@ class PcHubServer {
     );
     _store[uid] = tombstone;
     _serverChangedAt[uid] = now.toUtc();
+    _dirtyContacts.add(uid);
+    _invalidateRecords();
     _broadcast(<String, dynamic>{
       'type': SyncProtocol.msgChanges,
       'records': _toWireList(<CustomerContact>[tombstone]),
@@ -799,6 +910,8 @@ class PcHubServer {
     );
     _store[uid] = restored;
     _serverChangedAt[uid] = now.toUtc();
+    _dirtyContacts.add(uid);
+    _invalidateRecords();
     _broadcast(<String, dynamic>{
       'type': SyncProtocol.msgChanges,
       'records': _toWireList(<CustomerContact>[restored]),
@@ -1442,12 +1555,14 @@ class PcHubServer {
       if (existing == null) {
         inserted++;
         _batchStore[entry.key] = candidate;
+        _dirtyBatches.add(entry.key);
         changed.add(candidate);
       } else if (_sameBatchRevision(existing, candidate)) {
         unchanged++;
       } else if (candidate.isNewerThan(existing)) {
         updated++;
         _batchStore[entry.key] = candidate;
+        _dirtyBatches.add(entry.key);
         changed.add(candidate);
       } else {
         // PC 端版本更新，回传给手机写回本地。
@@ -1557,6 +1672,7 @@ class PcHubServer {
           final CallLog voided = _withVoided(existing, candidate.voidedAt!);
           _callLogStore[candidate.recordId] = voided;
           _serverCallChangedAt[candidate.recordId] = changedAt;
+          _dirtyCalls.add(candidate.recordId);
           changed.add(voided);
           merged++;
         } else {
@@ -1571,6 +1687,7 @@ class PcHubServer {
       }
       _callLogStore[candidate.recordId] = candidate;
       _serverCallChangedAt[candidate.recordId] = changedAt;
+      _dirtyCalls.add(candidate.recordId);
       changed.add(candidate);
       inserted++;
     }

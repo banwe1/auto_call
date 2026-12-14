@@ -1,5 +1,6 @@
 import 'package:auto_call_contract/auto_call_contract.dart';
 import 'package:auto_call_pc/pc_hub/contact_grid_adapter.dart';
+import 'package:auto_call_pc/pc_hub/table/contact_records_view_model.dart';
 import 'package:material_ui/material_ui.dart';
 
 /// 联系人表格的列定义。
@@ -235,12 +236,17 @@ double contactRowHeight(
   Map<String, double>? widths,
   double fontSize = 12.5,
   String fontFamily = '',
+  int recordsMaxLines = kRecordsMaxVisibleLines,
 }) {
   double maxText = 0;
   final String? family = fontFamily.isEmpty ? null : fontFamily;
   for (final ContactTableColumn column in columns) {
     final String text = contactCellText(column, contact);
     if (text.isEmpty) continue;
+    final bool isRecordsColumn =
+        column.key == 'records' ||
+        column.key == 'records2' ||
+        column.key == 'records3';
     final double width =
         (widths?[column.key] ?? column.width) - kCellHorizontalPadding * 2;
     if (width <= 0) continue;
@@ -250,9 +256,17 @@ double contactRowHeight(
         style: TextStyle(fontSize: fontSize, height: 1.35, fontFamily: family),
       ),
       textDirection: TextDirection.ltr,
-      maxLines: null,
+      maxLines: isRecordsColumn ? recordsMaxLines : null,
     )..layout(maxWidth: width);
-    if (painter.height > maxText) maxText = painter.height;
+    double cellHeight = painter.height;
+    if (isRecordsColumn) {
+      final double cap = recordsViewportMaxHeight(
+        fontSize,
+        maxLines: recordsMaxLines,
+      );
+      if (cellHeight > cap) cellHeight = cap;
+    }
+    if (cellHeight > maxText) maxText = cellHeight;
     painter.dispose();
   }
   final double content = maxText + kCellVerticalPadding * 2;

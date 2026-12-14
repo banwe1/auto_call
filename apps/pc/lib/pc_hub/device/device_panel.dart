@@ -21,9 +21,7 @@ class DevicePanel extends StatelessWidget {
         width: 560,
         height: 420,
         child: devices.isEmpty
-            ? const Center(
-                child: Text('暂无在线手机，请让手机端在「同步」页连接本机'),
-              )
+            ? const Center(child: Text('暂无在线手机，请让手机端在「同步」页连接本机'))
             : ListView.separated(
                 itemCount: devices.length,
                 separatorBuilder: (BuildContext _, int _) =>
@@ -79,10 +77,7 @@ class DevicePanel extends StatelessWidget {
               ),
       ),
       actions: <Widget>[
-        TextButton(
-          onPressed: onRequestBatches,
-          child: const Text('刷新批次'),
-        ),
+        TextButton(onPressed: onRequestBatches, child: const Text('刷新批次')),
         TextButton(
           onPressed: () => Navigator.of(context).pop(),
           child: const Text('关闭'),

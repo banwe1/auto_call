@@ -27,6 +27,19 @@ abstract class PcHubStorage {
   Future<void> saveCallLogs(Iterable<CallLog> calls) async {}
 }
 
+/// 增量持久化能力：SQLite 等实现只为变更行写盘，避免每次编辑全量重写。
+/// 仅实现 [PcHubStorage] 的存储（如 JSON）会走全量覆盖路径。
+abstract class PcHubIncrementalStorage {
+  /// 写入或更新一批联系人（含 tombstone）。
+  Future<void> upsertContacts(Iterable<CustomerContact> contacts);
+
+  /// 写入或更新一批拨号批次（含 tombstone）。
+  Future<void> upsertBatches(Iterable<CallBatch> batches);
+
+  /// 写入或更新一批通话记录（含作废标记）。
+  Future<void> upsertCallLogs(Iterable<CallLog> callLogs);
+}
+
 /// 内存实现：测试与无持久化场景使用，不做任何磁盘写入。
 class InMemoryPcHubStorage implements PcHubStorage {
   InMemoryPcHubStorage([

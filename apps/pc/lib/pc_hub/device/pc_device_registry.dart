@@ -169,6 +169,7 @@ String _defaultLocalName() {
   }
   return '我的电脑';
 }
+
 /// 注册表存储接口（便于测试替换）。
 abstract class PcHubDeviceRegistryStorage {
   Future<PcHubDeviceRegistrySnapshot?> load();
@@ -207,7 +208,8 @@ class PcHubDeviceRegistry {
 
   PcHubLocalIdentity get localIdentity =>
       _localIdentity ??
-      (_localIdentity = initialIdentity ??
+      (_localIdentity =
+          initialIdentity ??
           PcHubLocalIdentity(
             deviceId: generateDeviceUuidV4(),
             name: _defaultLocalName(),
@@ -316,7 +318,9 @@ class PcHubDeviceRegistry {
     final PcDeviceRecord next =
         (existing ?? PcDeviceRecord(deviceId: deviceId, alias: safeAlias))
             .copyWith(
-              alias: existing?.nameIsCustom == true ? existing!.alias : safeAlias,
+              alias: existing?.nameIsCustom == true
+                  ? existing!.alias
+                  : safeAlias,
               lastIp: ip,
               lastConnectedAt: DateTime.now().toUtc(),
               isTrusted: true,
@@ -331,7 +335,10 @@ class PcHubDeviceRegistry {
   Future<void> rename(String deviceId, String alias) async {
     final PcDeviceRecord? record = _records[deviceId];
     if (record == null) return;
-    final String safeAlias = sanitizeAlias(alias, fallback: record.displayAlias);
+    final String safeAlias = sanitizeAlias(
+      alias,
+      fallback: record.displayAlias,
+    );
     _records[deviceId] = record.copyWith(
       alias: safeAlias,
       isTrusted: true,
@@ -355,10 +362,7 @@ class PcHubDeviceRegistry {
   Future<void> addToBlacklist(String deviceId) async {
     final PcDeviceRecord? record = _records[deviceId];
     if (record == null) return;
-    _records[deviceId] = record.copyWith(
-      isBlacklisted: true,
-      isTrusted: false,
-    );
+    _records[deviceId] = record.copyWith(isBlacklisted: true, isTrusted: false);
     _bump();
     await saveNow();
   }

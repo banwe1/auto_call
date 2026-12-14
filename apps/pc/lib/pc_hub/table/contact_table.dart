@@ -37,6 +37,9 @@ class ContactTable extends StatefulWidget {
     this.hiddenColumns = const <String>{},
     this.dataFontFamily = '',
     this.dataFontSize = 12.5,
+    this.recordsMaxLines = 10,
+    this.showGridBorders = false,
+    this.dataAreaBackground,
   });
 
   final List<CustomerContact> rows;
@@ -92,6 +95,15 @@ class ContactTable extends StatefulWidget {
   /// 数据字号。
   final double dataFontSize;
 
+  /// 跟进记录单元格最多显示行数。
+  final int recordsMaxLines;
+
+  /// 是否显示网格边框（1px #E0E0E0）。
+  final bool showGridBorders;
+
+  /// 数据区底色（护眼模式）；为空用白/斑马纹。
+  final Color? dataAreaBackground;
+
   @override
   State<ContactTable> createState() => _ContactTableState();
 }
@@ -112,6 +124,7 @@ class _ContactTableState extends State<ContactTable> {
   static const Color _headerRule = Color(0xFFF0F2F5);
   static const Color _cellRule = Color(0xFFF0F2F5);
   static const Color _zebra = Color(0xFFF7F9FC);
+  static const Color _gridLine = Color(0xFFE0E0E0);
 
   @override
   void initState() {
@@ -163,23 +176,21 @@ class _ContactTableState extends State<ContactTable> {
   }
 
   /// 允许鼠标/触控板/触控笔拖拽横向滚动（桌面默认只认触摸）。
-  static const Set<PointerDeviceKind> _horizontalDragDevices = <
-    PointerDeviceKind
-  >{
-    PointerDeviceKind.touch,
-    PointerDeviceKind.mouse,
-    PointerDeviceKind.trackpad,
-    PointerDeviceKind.stylus,
-  };
+  static const Set<PointerDeviceKind> _horizontalDragDevices =
+      <PointerDeviceKind>{
+        PointerDeviceKind.touch,
+        PointerDeviceKind.mouse,
+        PointerDeviceKind.trackpad,
+        PointerDeviceKind.stylus,
+      };
 
   Widget _horizontalScrollView({
     required ScrollController controller,
     required Widget child,
   }) {
     return ScrollConfiguration(
-      behavior: ScrollConfiguration.of(
-        context,
-      ).copyWith(dragDevices: _horizontalDragDevices),
+      behavior: ScrollConfiguration.of(context)
+          .copyWith(dragDevices: _horizontalDragDevices),
       child: SingleChildScrollView(
         controller: controller,
         scrollDirection: Axis.horizontal,
@@ -222,10 +233,9 @@ class _ContactTableState extends State<ContactTable> {
 
   /// 按保存的列顺序排序后的全部列。
   List<ContactTableColumn> get _orderedColumns {
-    final Map<String, ContactTableColumn> byKey =
-        <String, ContactTableColumn>{
-          for (final ContactTableColumn c in kContactTableColumns) c.key: c,
-        };
+    final Map<String, ContactTableColumn> byKey = <String, ContactTableColumn>{
+      for (final ContactTableColumn c in kContactTableColumns) c.key: c,
+    };
     final List<ContactTableColumn> result = <ContactTableColumn>[];
     final Set<String> used = <String>{};
     for (final String key in widget.columnOrder) {
@@ -258,11 +268,24 @@ class _ContactTableState extends State<ContactTable> {
       widget.columnWidths[column.key] ??
       column.width;
 
+  /// 列间距：开网格边框时归零，形成连续 Excel 网格；否则用默认间距。
+  double get _effectiveGap => widget.showGridBorders ? 0.0 : kColumnGap;
+
+  /// 开网格边框时给单元格右侧补一条 1px 竖线（行底边框由行容器提供）。
+  Widget _withRightBorder(Widget child) => widget.showGridBorders
+      ? Container(
+          decoration: const BoxDecoration(
+            border: Border(right: BorderSide(color: _gridLine)),
+          ),
+          child: child,
+        )
+      : child;
+
   /// 左侧冻结区宽度：复选框 + 列间距 + 每个冻结列 + 列间距（含末尾边界间距）。
   double get _frozenAreaWidth {
-    double width = kCheckboxColumnWidth + kColumnGap;
+    double width = kCheckboxColumnWidth + _effectiveGap;
     for (final ContactTableColumn c in _frozenColumns) {
-      width += _widthOf(c) + kColumnGap;
+      width += _widthOf(c) + _effectiveGap;
     }
     return width;
   }
@@ -275,7 +298,7 @@ class _ContactTableState extends State<ContactTable> {
     for (final ContactTableColumn c in cols) {
       width += _widthOf(c);
     }
-    return width + kColumnGap * (cols.length - 1);
+    return width + _effectiveGap * (cols.length - 1);
   }
 
   Alignment _alignmentOf(ContactTableColumn column) =>
@@ -291,7 +314,7 @@ class _ContactTableState extends State<ContactTable> {
     final Map<String, double> widths = <String, double>{
       for (final ContactTableColumn c in columns) c.key: _widthOf(c),
     };
-    // 记录列底部常驻“添加记录”一行，需额外预留高度，避免渲染溢出。
+    // 记录列底部常驻“添加记录”一行（含 4px 间距，合计约 22px），需额外预留高度。
     final bool hasRecordsColumn = columns.any(
       (ContactTableColumn c) =>
           c.key == 'records' || c.key == 'records2' || c.key == 'records3',
@@ -305,8 +328,9 @@ class _ContactTableState extends State<ContactTable> {
                 widths: widths,
                 fontSize: widget.dataFontSize,
                 fontFamily: widget.dataFontFamily,
+                recordsMaxLines: widget.recordsMaxLines,
               ) +
-              (hasRecordsColumn ? 18 : 0),
+              (hasRecordsColumn ? 22 : 0),
         )
         .toList(growable: false);
     final double headerHeight = 36 + (widget.showFilterRow ? 36 : 0);
@@ -342,34 +366,37 @@ class _ContactTableState extends State<ContactTable> {
                               child: ListView.builder(
                                 controller: _rightV,
                                 itemCount: widget.rows.length,
-                                itemBuilder:
-                                    (BuildContext context, int index) {
-                                      final CustomerContact contact =
-                                          widget.rows[index];
-                                      return ContactTableRow(
-                                        key: ValueKey<String>(contact.uid),
-                                        contact: contact,
-                                        height: heights[index],
-                                        zebra: index.isOdd,
-                                        today: widget.today,
-                                        onEdit: widget.onEditRequested,
-                                        onCellCommit: widget.onCellCommit,
-                                        onRecordAppend: widget.onRecordAppend,
-                                        onRecordDelete: widget.onRecordDelete,
-                                        autoEditKey:
-                                            widget.autoEditUid == contact.uid
-                                            ? 'name'
-                                            : null,
-                                        columns: _scrollColumns,
-                                        dataFontFamily: widget.dataFontFamily,
-                                        dataFontSize: widget.dataFontSize,
-                                        widths: <String, double>{
-                                          for (final ContactTableColumn c
-                                              in _scrollColumns)
-                                            c.key: widths[c.key] ?? c.width,
-                                        },
-                                      );
+                                itemBuilder: (BuildContext context, int index) {
+                                  final CustomerContact contact =
+                                      widget.rows[index];
+                                  return ContactTableRow(
+                                    key: ValueKey<String>(contact.uid),
+                                    contact: contact,
+                                    height: heights[index],
+                                    zebra: index.isOdd,
+                                    today: widget.today,
+                                    onEdit: widget.onEditRequested,
+                                    onCellCommit: widget.onCellCommit,
+                                    onRecordAppend: widget.onRecordAppend,
+                                    onRecordDelete: widget.onRecordDelete,
+                                    autoEditKey:
+                                        widget.autoEditUid == contact.uid
+                                        ? 'name'
+                                        : null,
+                                    columns: _scrollColumns,
+                                    dataFontFamily: widget.dataFontFamily,
+                                    dataFontSize: widget.dataFontSize,
+                                    recordsMaxLines: widget.recordsMaxLines,
+                                    showGridBorders: widget.showGridBorders,
+                                    dataAreaBackground:
+                                        widget.dataAreaBackground,
+                                    widths: <String, double>{
+                                      for (final ContactTableColumn c
+                                          in _scrollColumns)
+                                        c.key: widths[c.key] ?? c.width,
                                     },
+                                  );
+                                },
                               ),
                             ),
                           ),
@@ -396,12 +423,12 @@ class _ContactTableState extends State<ContactTable> {
                   children: <Widget>[
                     SizedBox(
                       width: kCheckboxColumnWidth,
-                      child: _checkboxHeaderCell(),
+                      child: _withRightBorder(_checkboxHeaderCell()),
                     ),
-                    const SizedBox(width: kColumnGap),
+                    SizedBox(width: _effectiveGap),
                     for (final ContactTableColumn column in _frozenColumns) ...[
-                      _headerCell(column),
-                      const SizedBox(width: kColumnGap),
+                      _withRightBorder(_headerCell(column)),
+                      SizedBox(width: _effectiveGap),
                     ],
                   ],
                 ),
@@ -420,11 +447,11 @@ class _ContactTableState extends State<ContactTable> {
                           ),
                         ),
                       ),
-                      const SizedBox(width: kColumnGap),
+                      SizedBox(width: _effectiveGap),
                       for (final ContactTableColumn column
                           in _frozenColumns) ...[
-                        _filterCell(column),
-                        const SizedBox(width: kColumnGap),
+                        _withRightBorder(_filterCell(column)),
+                        SizedBox(width: _effectiveGap),
                       ],
                     ],
                   ),
@@ -464,8 +491,8 @@ class _ContactTableState extends State<ContactTable> {
     final List<ContactTableColumn> cols = _scrollColumns;
     final List<Widget> children = <Widget>[];
     for (int i = 0; i < cols.length; i++) {
-      children.add(_headerCell(cols[i]));
-      if (i < cols.length - 1) children.add(const SizedBox(width: kColumnGap));
+      children.add(_withRightBorder(_headerCell(cols[i])));
+      if (i < cols.length - 1) children.add(SizedBox(width: _effectiveGap));
     }
     return children;
   }
@@ -475,7 +502,7 @@ class _ContactTableState extends State<ContactTable> {
     final List<Widget> children = <Widget>[];
     for (int i = 0; i < cols.length; i++) {
       children.add(_filterCell(cols[i]));
-      if (i < cols.length - 1) children.add(const SizedBox(width: kColumnGap));
+      if (i < cols.length - 1) children.add(SizedBox(width: _effectiveGap));
     }
     return children;
   }
@@ -519,12 +546,20 @@ class _ContactTableState extends State<ContactTable> {
       itemCount: widget.rows.length,
       itemBuilder: (BuildContext context, int index) {
         final CustomerContact contact = widget.rows[index];
-        final Color background = index.isOdd ? _zebra : Colors.white;
+        final Color base = widget.dataAreaBackground ?? Colors.white;
+        final Color zebraColor = widget.dataAreaBackground == null
+            ? _zebra
+            : Color.alphaBlend(_zebra.withValues(alpha: 0.45), base);
+        final Color background = index.isOdd ? zebraColor : base;
         return Container(
           height: heights[index],
           decoration: BoxDecoration(
             color: background,
-            border: const Border(bottom: BorderSide(color: _cellRule)),
+            border: Border(
+              bottom: BorderSide(
+                color: widget.showGridBorders ? _gridLine : _cellRule,
+              ),
+            ),
           ),
           child: Row(
             children: <Widget>[
@@ -543,13 +578,15 @@ class _ContactTableState extends State<ContactTable> {
                   ),
                 ),
               ),
-              const SizedBox(width: kColumnGap),
+              SizedBox(width: _effectiveGap),
               for (final ContactTableColumn column in _frozenColumns) ...[
-                SizedBox(
-                  width: widths[column.key] ?? column.width,
-                  child: _frozenCell(column, contact),
+                _withRightBorder(
+                  SizedBox(
+                    width: widths[column.key] ?? column.width,
+                    child: _frozenCell(column, contact),
+                  ),
                 ),
-                const SizedBox(width: kColumnGap),
+                SizedBox(width: _effectiveGap),
               ],
             ],
           ),
@@ -562,7 +599,8 @@ class _ContactTableState extends State<ContactTable> {
     if (contactCellEditable(column) && widget.onCellCommit != null) {
       return EditableCell(
         text: contactCellEditText(column, contact),
-        onCommit: (String value) => widget.onCellCommit!(contact, column, value),
+        onCommit: (String value) =>
+            widget.onCellCommit!(contact, column, value),
         align: column.align,
         foreground: contactStatusForeground(contact, today: widget.today),
         startEditing: widget.autoEditUid == contact.uid,
@@ -802,9 +840,7 @@ class _ColumnResizeHandleState extends State<_ColumnResizeHandle> {
           child: Container(
             width: 2,
             height: 18,
-            color: _hovered
-                ? const Color(0xFF98A2B3)
-                : const Color(0x00000000),
+            color: _hovered ? const Color(0xFF98A2B3) : const Color(0x00000000),
           ),
         ),
       ),

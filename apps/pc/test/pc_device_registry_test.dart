@@ -9,8 +9,7 @@ void main() {
     test('首次加载生成本机 UUID，重启后复用', () async {
       final InMemoryPcHubDeviceRegistryStorage storage =
           InMemoryPcHubDeviceRegistryStorage();
-      final InMemoryPcHubIdentityMirror mirror =
-          InMemoryPcHubIdentityMirror();
+      final InMemoryPcHubIdentityMirror mirror = InMemoryPcHubIdentityMirror();
 
       final PcHubDeviceRegistry first = PcHubDeviceRegistry(
         storage: storage,
@@ -39,11 +38,7 @@ void main() {
       await registry.load();
       final String deviceId = generateDeviceUuidV4();
 
-      await registry.approve(
-        deviceId,
-        alias: '小明的手机',
-        ip: '192.168.2.31',
-      );
+      await registry.approve(deviceId, alias: '小明的手机', ip: '192.168.2.31');
       expect(registry.isTrusted(deviceId), isTrue);
       expect(registry.byDeviceId(deviceId)!.lastIp, '192.168.2.31');
 

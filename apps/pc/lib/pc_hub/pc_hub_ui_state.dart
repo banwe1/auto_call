@@ -20,6 +20,11 @@ class PcHubUiState {
     this.dataFontSize = 12.5,
     this.uiScale = 1.0,
     this.customFontPath,
+    this.showGridBorders = false,
+    this.eyeCareEnabled = false,
+    this.eyeCareColor = 0xFFC7EDCC,
+    this.autoLockMinutes = 5,
+    this.recordsMaxLines = 10,
   });
 
   /// 列字段 → 列宽（逻辑像素）。
@@ -64,6 +69,21 @@ class PcHubUiState {
   /// 自定义字体文件绝对路径（ttf/otf），仅本地使用。
   final String? customFontPath;
 
+  /// 是否显示表格网格边框（1px #E0E0E0，接近 Excel）；默认关闭（极简）。
+  final bool showGridBorders;
+
+  /// 是否开启护眼模式（页面与表格数据区使用 [eyeCareColor] 背景）。
+  final bool eyeCareEnabled;
+
+  /// 护眼背景色（ARGB），默认豆沙绿 #C7EDCC。
+  final int eyeCareColor;
+
+  /// 闲置自动锁定分钟数；0 表示永不自动锁定。
+  final int autoLockMinutes;
+
+  /// 跟进记录单元格最大显示行数（5/10/15/20/30，默认 10）。
+  final int recordsMaxLines;
+
   /// 默认状态（首次启动或状态文件损坏时使用）。
   static const PcHubUiState empty = PcHubUiState();
 
@@ -82,6 +102,11 @@ class PcHubUiState {
     double? dataFontSize,
     double? uiScale,
     String? customFontPath,
+    bool? showGridBorders,
+    bool? eyeCareEnabled,
+    int? eyeCareColor,
+    int? autoLockMinutes,
+    int? recordsMaxLines,
   }) {
     return PcHubUiState(
       columnWidths: columnWidths ?? this.columnWidths,
@@ -98,12 +123,17 @@ class PcHubUiState {
       dataFontSize: dataFontSize ?? this.dataFontSize,
       uiScale: uiScale ?? this.uiScale,
       customFontPath: customFontPath ?? this.customFontPath,
+      showGridBorders: showGridBorders ?? this.showGridBorders,
+      eyeCareEnabled: eyeCareEnabled ?? this.eyeCareEnabled,
+      eyeCareColor: eyeCareColor ?? this.eyeCareColor,
+      autoLockMinutes: autoLockMinutes ?? this.autoLockMinutes,
+      recordsMaxLines: recordsMaxLines ?? this.recordsMaxLines,
     );
   }
 
   Map<String, dynamic> toJson() {
     return <String, dynamic>{
-      'version': 4,
+      'version': 6,
       'columnWidths': columnWidths,
       'columnOrder': columnOrder,
       'sortKeys': sortKeys,
@@ -118,6 +148,11 @@ class PcHubUiState {
       'dataFontSize': dataFontSize,
       'uiScale': uiScale,
       'customFontPath': customFontPath,
+      'showGridBorders': showGridBorders,
+      'eyeCareEnabled': eyeCareEnabled,
+      'eyeCareColor': eyeCareColor,
+      'autoLockMinutes': autoLockMinutes,
+      'recordsMaxLines': recordsMaxLines,
     };
   }
 
@@ -209,6 +244,23 @@ class PcHubUiState {
         ? (json['customFontPath'] as String).trim()
         : null;
 
+    final bool showGridBorders = json['showGridBorders'] == true;
+    final bool eyeCareEnabled = json['eyeCareEnabled'] == true;
+    final int eyeCareColor = switch (json['eyeCareColor']) {
+      final num value when value >= 0 && value <= 0xFFFFFFFF => value.toInt(),
+      _ => 0xFFC7EDCC,
+    };
+    final int autoLockMinutes = switch (json['autoLockMinutes']) {
+      final num value when value >= 0 && value <= 1440 => value.toInt(),
+      _ => 5,
+    };
+    const Set<int> recordLinePresets = <int>{5, 10, 15, 20, 30};
+    final int recordsMaxLines = switch (json['recordsMaxLines']) {
+      final num value when recordLinePresets.contains(value.toInt()) =>
+        value.toInt(),
+      _ => 10,
+    };
+
     return PcHubUiState(
       columnWidths: widths,
       columnOrder: order,
@@ -228,6 +280,11 @@ class PcHubUiState {
       dataFontSize: dataFontSize,
       uiScale: uiScale,
       customFontPath: customFontPath,
+      showGridBorders: showGridBorders,
+      eyeCareEnabled: eyeCareEnabled,
+      eyeCareColor: eyeCareColor,
+      autoLockMinutes: autoLockMinutes,
+      recordsMaxLines: recordsMaxLines,
     );
   }
 
@@ -245,6 +302,11 @@ class PcHubUiState {
         dataFontSize == other.dataFontSize &&
         uiScale == other.uiScale &&
         customFontPath == other.customFontPath &&
+        showGridBorders == other.showGridBorders &&
+        eyeCareEnabled == other.eyeCareEnabled &&
+        eyeCareColor == other.eyeCareColor &&
+        autoLockMinutes == other.autoLockMinutes &&
+        recordsMaxLines == other.recordsMaxLines &&
         _mapEquals(columnWidths, other.columnWidths) &&
         _listEquals(columnOrder, other.columnOrder) &&
         _listEquals(sortKeys, other.sortKeys) &&
@@ -263,6 +325,11 @@ class PcHubUiState {
     dataFontSize,
     uiScale,
     customFontPath,
+    showGridBorders,
+    eyeCareEnabled,
+    eyeCareColor,
+    autoLockMinutes,
+    recordsMaxLines,
     Object.hashAll(columnOrder),
     Object.hashAll(sortKeys),
     Object.hashAll(hiddenColumns),

@@ -80,7 +80,10 @@ void main() {
 
   test('默认生成 6 位数字配对码且保留前导 0', () {
     for (int i = 0; i < 100; i++) {
-      expect(PcHubCredentials.generate().pairingCode, matches(RegExp(r'^\d{6}$')));
+      expect(
+        PcHubCredentials.generate().pairingCode,
+        matches(RegExp(r'^\d{6}$')),
+      );
     }
   });
 
@@ -90,4 +93,3 @@ void main() {
     expect(server.pairingCode, '654321');
   });
 }
-

@@ -22,6 +22,9 @@ class ContactTableRow extends StatefulWidget {
     this.today,
     this.dataFontFamily = '',
     this.dataFontSize = 12.5,
+    this.recordsMaxLines = 10,
+    this.showGridBorders = false,
+    this.dataAreaBackground,
   });
 
   final CustomerContact contact;
@@ -61,6 +64,15 @@ class ContactTableRow extends StatefulWidget {
   /// 数据字号。
   final double dataFontSize;
 
+  /// 跟进记录单元格最多显示行数。
+  final int recordsMaxLines;
+
+  /// 是否显示网格边框（1px #E0E0E0）。
+  final bool showGridBorders;
+
+  /// 数据区底色（护眼模式）；为空用白/斑马纹。
+  final Color? dataAreaBackground;
+
   @override
   State<ContactTableRow> createState() => _ContactTableRowState();
 }
@@ -69,15 +81,23 @@ class _ContactTableRowState extends State<ContactTableRow> {
   bool _hovered = false;
 
   static const Color _rule = Color(0xFFF0F2F5);
+  static const Color _gridLine = Color(0xFFE0E0E0);
   static const Color _text = Color(0xFF1F2937);
   static const Color _hover = Color(0xFFF7FAFF);
   static const Color _zebra = Color(0xFFF7F9FC);
 
   @override
   Widget build(BuildContext context) {
-    final Color background = _hovered
+    final Color base = widget.dataAreaBackground ?? Colors.white;
+    final Color zebraColor = widget.dataAreaBackground == null
+        ? _zebra
+        : Color.alphaBlend(_zebra.withValues(alpha: 0.45), base);
+    final Color hoverColor = widget.dataAreaBackground == null
         ? _hover
-        : (widget.zebra ? _zebra : Colors.white);
+        : Color.alphaBlend(_hover.withValues(alpha: 0.7), base);
+    final Color background = _hovered
+        ? hoverColor
+        : (widget.zebra ? zebraColor : base);
     return MouseRegion(
       onEnter: (_) => setState(() => _hovered = true),
       onExit: (_) => setState(() => _hovered = false),
@@ -88,7 +108,11 @@ class _ContactTableRowState extends State<ContactTableRow> {
           height: widget.height,
           decoration: BoxDecoration(
             color: background,
-            border: const Border(bottom: BorderSide(color: _rule)),
+            border: Border(
+              bottom: BorderSide(
+                color: widget.showGridBorders ? _gridLine : _rule,
+              ),
+            ),
           ),
           child: Row(children: _cells()),
         ),
@@ -98,10 +122,21 @@ class _ContactTableRowState extends State<ContactTableRow> {
 
   List<Widget> _cells() {
     final List<Widget> children = <Widget>[];
+    final double gap = widget.showGridBorders ? 0.0 : kColumnGap;
     for (int i = 0; i < widget.columns.length; i++) {
-      children.add(_buildCell(widget.columns[i]));
+      final Widget cell = _buildCell(widget.columns[i]);
+      children.add(
+        widget.showGridBorders
+            ? Container(
+                decoration: const BoxDecoration(
+                  border: Border(right: BorderSide(color: _gridLine)),
+                ),
+                child: cell,
+              )
+            : cell,
+      );
       if (i < widget.columns.length - 1) {
-        children.add(const SizedBox(width: kColumnGap));
+        children.add(SizedBox(width: gap));
       }
     }
     return children;
@@ -137,6 +172,7 @@ class _ContactTableRowState extends State<ContactTableRow> {
           width: width,
           fontFamily: widget.dataFontFamily,
           fontSize: widget.dataFontSize,
+          maxLines: widget.recordsMaxLines,
           foreground: rowForeground,
           onAppend: (String text) =>
               widget.onRecordAppend?.call(widget.contact, column.key, text),
@@ -167,11 +203,7 @@ class _ContactTableRowState extends State<ContactTableRow> {
                   foreground: rowForeground,
                   background: bg,
                 )
-              : _tooltipText(
-                  text,
-                  column.align,
-                  rowForeground ?? _text,
-                ),
+              : _tooltipText(text, column.align, rowForeground ?? _text),
         ),
       );
     }

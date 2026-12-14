@@ -543,9 +543,9 @@ void main() {
         .toList();
 
     // 等价点击“姓名”表头：按姓名升序。
-    tester
-        .widget<ContactTable>(find.byType(ContactTable))
-        .onSortRequested!('name');
+    tester.widget<ContactTable>(find.byType(ContactTable)).onSortRequested!(
+      'name',
+    );
     await tester.pumpAndSettle();
     expect(rowNames(), <String>['A', 'B']);
 
@@ -561,7 +561,6 @@ void main() {
 
     expect(rowNames(), <String>['A', 'A0']);
   });
-
 
   testWidgets('导入 Excel 通过文件对话框网关（取消则不落库）', (WidgetTester tester) async {
     final Directory dir = makeTempDir('pc_hub_import');

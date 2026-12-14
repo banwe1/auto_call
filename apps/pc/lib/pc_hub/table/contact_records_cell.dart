@@ -1,4 +1,5 @@
 import 'package:auto_call_pc/pc_hub/contact_grid_adapter.dart';
+import 'package:auto_call_pc/pc_hub/table/contact_records_view_model.dart';
 import 'package:auto_call_pc/pc_hub/table/contact_table_columns.dart';
 import 'package:material_ui/material_ui.dart';
 
@@ -12,6 +13,7 @@ class RecordsCell extends StatefulWidget {
     required this.width,
     this.fontFamily = '',
     this.fontSize = 12.5,
+    this.maxLines = kRecordsMaxVisibleLines,
     this.foreground,
     this.canEdit = true,
     required this.onAppend,
@@ -23,6 +25,9 @@ class RecordsCell extends StatefulWidget {
   final double width;
   final String fontFamily;
   final double fontSize;
+
+  /// 最多显示行数；超出后可悬停滚动。
+  final int maxLines;
   final Color? foreground;
   final bool canEdit;
   final ValueChanged<String> onAppend;
@@ -43,14 +48,88 @@ class _RecordsCellState extends State<RecordsCell> {
   final OverlayPortalController _portal = OverlayPortalController();
   final FocusNode _focus = FocusNode();
   final TextEditingController _controller = TextEditingController();
+  final ScrollController _scroll = ScrollController();
 
   bool _editing = false;
   int? _hoverIndex;
+  bool _hovered = false;
+  bool _overflow = false;
+  bool _atTop = true;
+  bool _atBottom = true;
+  bool _wasAtBottom = true;
+
+  @override
+  void initState() {
+    super.initState();
+    _scroll.addListener(_onScroll);
+    _scheduleMetrics(anchorBottom: true);
+  }
+
+  @override
+  void didUpdateWidget(covariant RecordsCell oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    final bool grown =
+        widget.items.length != oldWidget.items.length ||
+        widget.maxLines != oldWidget.maxLines;
+    _scheduleMetrics(anchorBottom: grown && _wasAtBottom);
+  }
+
+  void _scheduleMetrics({bool anchorBottom = false}) {
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted) _refreshMetrics(anchorBottom: anchorBottom);
+    });
+  }
+
+  void _refreshMetrics({bool anchorBottom = false}) {
+    if (!_scroll.hasClients) return;
+    final ScrollPosition position = _scroll.position;
+    final double max = position.maxScrollExtent;
+    final bool overflow = max > 0.5;
+    final bool atTop = position.pixels <= 0.5;
+    final bool atBottom = max - position.pixels <= 0.5;
+    if (overflow != _overflow || atTop != _atTop || atBottom != _atBottom) {
+      setState(() {
+        _overflow = overflow;
+        _atTop = atTop;
+        _atBottom = atBottom;
+        _wasAtBottom = atBottom;
+      });
+    } else {
+      _wasAtBottom = atBottom;
+    }
+    if (anchorBottom && max > 0) {
+      _wasAtBottom = true;
+      _scroll.jumpTo(max);
+      if (mounted) {
+        setState(() {
+          _overflow = true;
+          _atTop = false;
+          _atBottom = true;
+        });
+      }
+    }
+  }
+
+  void _onScroll() {
+    if (!mounted || !_scroll.hasClients) return;
+    final ScrollPosition position = _scroll.position;
+    final double max = position.maxScrollExtent;
+    final bool atTop = position.pixels <= 0.5;
+    final bool atBottom = max - position.pixels <= 0.5;
+    _wasAtBottom = atBottom;
+    if (atTop != _atTop || atBottom != _atBottom) {
+      setState(() {
+        _atTop = atTop;
+        _atBottom = atBottom;
+      });
+    }
+  }
 
   @override
   void dispose() {
     _focus.dispose();
     _controller.dispose();
+    _scroll.dispose();
     super.dispose();
   }
 
@@ -81,9 +160,10 @@ class _RecordsCellState extends State<RecordsCell> {
 
   @override
   Widget build(BuildContext context) {
+    final List<PcRecordEntry> entries = buildRecordView(widget.items);
     final List<Widget> lines = <Widget>[];
-    for (int i = 0; i < widget.items.length; i++) {
-      final Map<String, dynamic> item = widget.items[i];
+    for (int i = 0; i < entries.length; i++) {
+      final PcRecordEntry entry = entries[i];
       final bool hovered = _hoverIndex == i;
       lines.add(
         MouseRegion(
@@ -98,7 +178,7 @@ class _RecordsCellState extends State<RecordsCell> {
               children: <Widget>[
                 Expanded(
                   child: Text(
-                    ContactGridAdapter.formatRecordLine(item),
+                    ContactGridAdapter.formatRecordLine(entry.item),
                     maxLines: null,
                     softWrap: true,
                     style: _textStyle,
@@ -111,7 +191,9 @@ class _RecordsCellState extends State<RecordsCell> {
                   child: MouseRegion(
                     cursor: SystemMouseCursors.click,
                     child: GestureDetector(
-                      onTap: widget.canEdit ? () => widget.onDelete(i) : null,
+                      onTap: widget.canEdit
+                          ? () => widget.onDelete(entry.sourceIndex)
+                          : null,
                       child: Icon(
                         Icons.remove_circle_outline,
                         size: 16,
@@ -127,24 +209,128 @@ class _RecordsCellState extends State<RecordsCell> {
       );
     }
     final Widget addHint = Padding(
-      padding: EdgeInsets.only(top: lines.isEmpty ? 0 : 4),
-      child: Row(
-        children: <Widget>[
-          Icon(Icons.add, size: 14, color: _muted),
-          const SizedBox(width: 2),
-          Text(
-            widget.items.isEmpty ? '点击添加记录' : '添加记录',
-            style: TextStyle(
-              fontSize: widget.fontSize - 0.5,
-              color: _muted,
+      padding: EdgeInsets.only(top: entries.isEmpty ? 0 : 4),
+      child: SizedBox(
+        height: 18,
+        child: Row(
+          children: <Widget>[
+            Icon(Icons.add, size: 14, color: _muted),
+            const SizedBox(width: 2),
+            Text(
+              entries.isEmpty ? '点击添加记录' : '添加记录',
+              style: TextStyle(fontSize: widget.fontSize - 0.5, color: _muted),
             ),
+          ],
+        ),
+      ),
+    );
+
+    final double viewportMax = recordsViewportMaxHeight(
+      widget.fontSize,
+      maxLines: widget.maxLines,
+    );
+    final Widget scrollBody = SingleChildScrollView(
+      controller: _scroll,
+      physics: _hovered && _overflow
+          ? const _EdgeAwareClamp()
+          : const NeverScrollableScrollPhysics(),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        mainAxisSize: MainAxisSize.min,
+        children: lines,
+      ),
+    );
+    final Widget recordsArea = ConstrainedBox(
+      constraints: BoxConstraints(maxHeight: viewportMax),
+      child: Stack(
+        children: <Widget>[
+          Scrollbar(
+            controller: _scroll,
+            thumbVisibility: _hovered && _overflow,
+            thickness: 3,
+            radius: const Radius.circular(2),
+            child: scrollBody,
           ),
+          if (_overflow && !_atTop)
+            Positioned(
+              top: 0,
+              left: 0,
+              right: 0,
+              child: IgnorePointer(
+                child: AnimatedOpacity(
+                  opacity: _hovered ? 0 : 1,
+                  duration: const Duration(milliseconds: 140),
+                  child: Container(
+                    height: 18,
+                    alignment: Alignment.center,
+                    decoration: BoxDecoration(
+                      gradient: LinearGradient(
+                        begin: Alignment.topCenter,
+                        end: Alignment.bottomCenter,
+                        colors: <Color>[
+                          Colors.white,
+                          Colors.white.withValues(alpha: 0),
+                        ],
+                      ),
+                    ),
+                    child: const Icon(
+                      Icons.keyboard_arrow_up,
+                      size: 14,
+                      color: _muted,
+                    ),
+                  ),
+                ),
+              ),
+            ),
+          if (_overflow && !_atBottom)
+            Positioned(
+              right: 0,
+              bottom: 0,
+              child: IgnorePointer(
+                child: AnimatedOpacity(
+                  opacity: _hovered ? 0 : 1,
+                  duration: const Duration(milliseconds: 140),
+                  child: Container(
+                    width: 28,
+                    height: 18,
+                    alignment: Alignment.center,
+                    decoration: BoxDecoration(
+                      gradient: LinearGradient(
+                        begin: Alignment.bottomCenter,
+                        end: Alignment.topCenter,
+                        colors: <Color>[
+                          Colors.white,
+                          Colors.white.withValues(alpha: 0),
+                        ],
+                      ),
+                    ),
+                    child: const Text(
+                      '…',
+                      style: TextStyle(
+                        color: _muted,
+                        fontSize: 14,
+                        height: 0.9,
+                      ),
+                    ),
+                  ),
+                ),
+              ),
+            ),
         ],
       ),
     );
 
     final Widget target = MouseRegion(
-      cursor: widget.canEdit ? SystemMouseCursors.text : SystemMouseCursors.basic,
+      cursor: widget.canEdit
+          ? SystemMouseCursors.text
+          : SystemMouseCursors.basic,
+      onEnter: (_) {
+        if (!_hovered) setState(() => _hovered = true);
+        _scheduleMetrics();
+      },
+      onExit: (_) {
+        if (_hovered) setState(() => _hovered = false);
+      },
       child: GestureDetector(
         behavior: HitTestBehavior.opaque,
         onTap: widget.canEdit ? _start : null,
@@ -158,7 +344,7 @@ class _RecordsCellState extends State<RecordsCell> {
             crossAxisAlignment: CrossAxisAlignment.start,
             mainAxisSize: MainAxisSize.min,
             children: <Widget>[
-              ...lines,
+              if (entries.isNotEmpty) recordsArea,
               if (widget.canEdit) addHint,
             ],
           ),
@@ -267,5 +453,22 @@ class _RecordsCellState extends State<RecordsCell> {
         child: target,
       ),
     );
+  }
+}
+
+/// 悬停且溢出时接管滚轮，但到顶/到底时主动放弃，让外层页面继续滚动。
+class _EdgeAwareClamp extends ClampingScrollPhysics {
+  const _EdgeAwareClamp({super.parent});
+
+  @override
+  _EdgeAwareClamp applyTo(ScrollPhysics? ancestor) =>
+      _EdgeAwareClamp(parent: buildParent(ancestor));
+
+  @override
+  bool shouldAcceptUserOffset(ScrollMetrics position) {
+    final double min = position.minScrollExtent;
+    final double max = position.maxScrollExtent;
+    if (max - min <= 0.5) return false;
+    return position.pixels > min + 0.5 && position.pixels < max - 0.5;
   }
 }

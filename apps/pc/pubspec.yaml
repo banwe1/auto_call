@@ -43,6 +43,12 @@ dependencies:
   qr_flutter: ^4.1.0
   # 导入/导出改为系统文件对话框（打开 / 另存为），不再写死路径
   file_selector: ^1.1.0
+  # PBKDF2-HMAC-SHA256 派生密钥（登录密码/锁屏）；原为传递依赖，提升为直接依赖
+  crypto: ^3.0.8
+
+  # PC 端本地数据库：sqlite3 3.x 通过 build hooks 自动打包 Windows 原生库。
+  # 选择 B（明文 SQLite）为后续 SQLCipher 铺路，见 plan.md §21.17。
+  sqlite3: ^3.9.3
 
   # The following adds the Cupertino Icons font to your application.
   # Use with the CupertinoIcons class for iOS style icons.

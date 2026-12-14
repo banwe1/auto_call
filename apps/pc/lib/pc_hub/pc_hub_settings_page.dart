@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:io';
 
 import 'package:auto_call_contract/auto_call_contract.dart';
 import 'package:auto_call_pc/pc_hub/device/pc_device_registry.dart';
@@ -6,8 +7,10 @@ import 'package:auto_call_pc/pc_hub/device/pc_network_info.dart';
 import 'package:auto_call_pc/pc_hub/device/pc_pairing_qr_panel.dart';
 import 'package:auto_call_pc/pc_hub/pc_font_loader.dart';
 import 'package:auto_call_pc/pc_hub/pc_hub_mdns.dart';
+import 'package:auto_call_pc/pc_hub/pc_eye_care_color_picker.dart';
 import 'package:auto_call_pc/pc_hub/pc_hub_server.dart';
 import 'package:auto_call_pc/pc_hub/pc_hub_ui_state.dart';
+import 'package:auto_call_pc/pc_hub/storage/pc_hub_config.dart';
 import 'package:file_selector/file_selector.dart';
 import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
@@ -52,6 +55,8 @@ class _PcHubSettingsPageState extends State<PcHubSettingsPage> {
   late final TextEditingController _nameController;
   String? _fontError;
   String? _lanIp;
+  bool _rotatingPairingCode = false;
+  bool _backingUp = false;
 
   @override
   void initState() {
@@ -73,6 +78,16 @@ class _PcHubSettingsPageState extends State<PcHubSettingsPage> {
   void _update(PcHubUiState next) {
     setState(() => _ui = next);
     widget.onUiStateChanged?.call(next);
+  }
+
+  /// 打开自绘取色器选择护眼背景色；选中后自动开启护眼。
+  Future<void> _pickEyeCareColor() async {
+    final int? picked = await showPcEyeCareColorPicker(
+      context,
+      initialColor: _ui.eyeCareColor,
+    );
+    if (picked == null || !mounted) return;
+    _update(_ui.copyWith(eyeCareColor: picked, eyeCareEnabled: true));
   }
 
   Future<void> _pickFont() async {
@@ -130,6 +145,20 @@ class _PcHubSettingsPageState extends State<PcHubSettingsPage> {
         .showSnackBar(const SnackBar(content: Text('配对码已复制')));
   }
 
+  /// 手动刷新配对码：生成新码并持久化，展示 Loading 与结果提示。
+  Future<void> _rotatePairingCode() async {
+    if (_rotatingPairingCode) return;
+    setState(() => _rotatingPairingCode = true);
+    try {
+      await widget.server.rotatePairingCode();
+      if (!mounted) return;
+      ScaffoldMessenger.of(context)
+          .showSnackBar(const SnackBar(content: Text('配对码已刷新')));
+    } finally {
+      if (mounted) setState(() => _rotatingPairingCode = false);
+    }
+  }
+
   String _pairingPayload() {
     return PairingPayload(
       serverId: widget.server.serverId,
@@ -138,6 +167,95 @@ class _PcHubSettingsPageState extends State<PcHubSettingsPage> {
       port: widget.server.port,
       code: widget.server.pairingCode,
     ).encode();
+  }
+
+  Future<void> _pickStorageLocation() async {
+    final String? dir = await getDirectoryPath(confirmButtonText: '选择此目录');
+    if (dir == null || !mounted) return;
+    final String newPath = <String>[
+      dir,
+      'autocall.db',
+    ].join(Platform.pathSeparator);
+    final String? current = widget.server.storagePath;
+    if (current != null &&
+        File(current).absolute.path == File(newPath).absolute.path) {
+      return;
+    }
+    await PcHubConfig.updateDbPath(newPath);
+    if (!mounted) return;
+    ScaffoldMessenger.of(context).showSnackBar(
+      const SnackBar(content: Text('存储位置已保存，重启 Hub 后生效（旧库不会自动搬移）')),
+    );
+  }
+
+  Future<void> _backupNow() async {
+    if (_backingUp) return;
+    final DateTime now = DateTime.now();
+    String two(int value) => value.toString().padLeft(2, '0');
+    final String stamp =
+        '${now.year}${two(now.month)}${two(now.day)}-${two(now.hour)}${two(now.minute)}';
+    final FileSaveLocation? location = await getSaveLocation(
+      suggestedName: 'AutoCall_Backup_$stamp.db',
+      acceptedTypeGroups: const <XTypeGroup>[
+        XTypeGroup(label: 'SQLite 备份', extensions: <String>['db']),
+      ],
+    );
+    if (location == null || !mounted) return;
+    setState(() => _backingUp = true);
+    try {
+      final String saved = await widget.server.backupStorage(location.path);
+      if (!mounted) return;
+      ScaffoldMessenger.of(context)
+          .showSnackBar(SnackBar(content: Text('备份完成：$saved')));
+    } catch (error) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context)
+          .showSnackBar(SnackBar(content: Text('备份失败：$error')));
+    } finally {
+      if (mounted) setState(() => _backingUp = false);
+    }
+  }
+
+  Widget _buildStorageCard(BuildContext context) {
+    final ThemeData theme = Theme.of(context);
+    final String path = widget.server.storagePath ?? '当前存储不支持数据库备份';
+    return Card(
+      child: Padding(
+        padding: const EdgeInsets.all(16),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: <Widget>[
+            Text('存储与备份', style: theme.textTheme.titleMedium),
+            const SizedBox(height: 8),
+            SelectableText('数据库：$path'),
+            const SizedBox(height: 12),
+            Wrap(
+              spacing: 12,
+              runSpacing: 8,
+              children: <Widget>[
+                OutlinedButton.icon(
+                  onPressed: _pickStorageLocation,
+                  icon: const Icon(Icons.folder_open),
+                  label: const Text('更改位置（重启生效）'),
+                ),
+                FilledButton.icon(
+                  onPressed: _backingUp ? null : _backupNow,
+                  icon: const Icon(Icons.backup_outlined),
+                  label: Text(_backingUp ? '备份中…' : '立即备份'),
+                ),
+              ],
+            ),
+            const SizedBox(height: 8),
+            Text(
+              '本地库为 SQLite 明文文件；备份是一致性快照，含个人信息，请使用 BitLocker 等磁盘加密并妥善保管。',
+              style: theme.textTheme.bodySmall?.copyWith(
+                color: theme.colorScheme.onSurfaceVariant,
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
   }
 
   Widget _buildIdentityCard(BuildContext context) {
@@ -206,6 +324,19 @@ class _PcHubSettingsPageState extends State<PcHubSettingsPage> {
                   tooltip: '复制配对码',
                   onPressed: () => unawaited(_copyPairingCode()),
                   icon: const Icon(Icons.copy, size: 18),
+                ),
+                IconButton(
+                  tooltip: '刷新配对码',
+                  onPressed: _rotatingPairingCode
+                      ? null
+                      : () => unawaited(_rotatePairingCode()),
+                  icon: _rotatingPairingCode
+                      ? const SizedBox(
+                          width: 18,
+                          height: 18,
+                          child: CircularProgressIndicator(strokeWidth: 2),
+                        )
+                      : const Icon(Icons.refresh, size: 18),
                 ),
               ],
             ),
@@ -388,6 +519,52 @@ class _PcHubSettingsPageState extends State<PcHubSettingsPage> {
               ],
             ),
             const SizedBox(height: 12),
+            Row(
+              children: <Widget>[
+                const SizedBox(width: 64, child: Text('记录行数')),
+                const SizedBox(width: 12),
+                Expanded(
+                  child: Container(
+                    padding: const EdgeInsets.symmetric(horizontal: 10),
+                    decoration: BoxDecoration(
+                      border: Border.all(color: const Color(0xFFD0D5DD)),
+                      borderRadius: BorderRadius.circular(6),
+                    ),
+                    child: DropdownButtonHideUnderline(
+                      child: DropdownButton<int>(
+                        value: _ui.recordsMaxLines,
+                        isExpanded: true,
+                        items: <DropdownMenuItem<int>>[
+                          for (final int lines in const <int>[
+                            5,
+                            10,
+                            15,
+                            20,
+                            30,
+                          ])
+                            DropdownMenuItem<int>(
+                              value: lines,
+                              child: Text('$lines 行'),
+                            ),
+                        ],
+                        onChanged: (int? value) {
+                          if (value == null) return;
+                          _update(_ui.copyWith(recordsMaxLines: value));
+                        },
+                      ),
+                    ),
+                  ),
+                ),
+                const SizedBox(width: 8),
+                const Expanded(
+                  child: Text(
+                    '跟进记录单元格最多显示行数，超出可悬停滚动。',
+                    style: TextStyle(fontSize: 12, color: Color(0xFF667085)),
+                  ),
+                ),
+              ],
+            ),
+            const SizedBox(height: 12),
             Container(
               width: double.infinity,
               padding: const EdgeInsets.all(10),
@@ -405,6 +582,49 @@ class _PcHubSettingsPageState extends State<PcHubSettingsPage> {
                   color: const Color(0xFF1F2937),
                 ),
               ),
+            ),
+            const Divider(height: 24),
+            SwitchListTile(
+              contentPadding: EdgeInsets.zero,
+              value: _ui.showGridBorders,
+              onChanged: (bool value) =>
+                  _update(_ui.copyWith(showGridBorders: value)),
+              title: const Text('显示表格边框'),
+              subtitle: const Text('为数据单元格增加 1px 网格线，呈现 Excel 式网格'),
+            ),
+            SwitchListTile(
+              contentPadding: EdgeInsets.zero,
+              value: _ui.eyeCareEnabled,
+              onChanged: (bool value) =>
+                  _update(_ui.copyWith(eyeCareEnabled: value)),
+              title: const Text('护眼模式'),
+              subtitle: const Text('页面与表格数据区使用柔和底色'),
+            ),
+            Row(
+              children: <Widget>[
+                const SizedBox(width: 64, child: Text('护眼底色')),
+                const SizedBox(width: 12),
+                Container(
+                  width: 28,
+                  height: 28,
+                  decoration: BoxDecoration(
+                    color: Color(_ui.eyeCareColor),
+                    borderRadius: BorderRadius.circular(6),
+                    border: Border.all(color: const Color(0xFFD0D5DD)),
+                  ),
+                ),
+                const SizedBox(width: 10),
+                Text(
+                  '#${(_ui.eyeCareColor & 0xFFFFFF).toRadixString(16).padLeft(6, '0').toUpperCase()}',
+                  style: const TextStyle(fontSize: 12.5),
+                ),
+                const SizedBox(width: 12),
+                OutlinedButton.icon(
+                  onPressed: _pickEyeCareColor,
+                  icon: const Icon(Icons.palette_outlined, size: 18),
+                  label: const Text('预设 / 取色'),
+                ),
+              ],
             ),
           ],
         ),
@@ -439,6 +659,8 @@ class _PcHubSettingsPageState extends State<PcHubSettingsPage> {
           _buildIdentityCard(context),
           const SizedBox(height: 16),
           _buildUiSettingsCard(context),
+          const SizedBox(height: 16),
+          _buildStorageCard(context),
           const SizedBox(height: 16),
           Card(
             child: Padding(

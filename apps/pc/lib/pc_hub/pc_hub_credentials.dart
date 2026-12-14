@@ -56,10 +56,7 @@ class SecurePcHubCredentialStore implements PcHubCredentialStore {
 
   @override
   Future<void> save(PcHubCredentials credentials) async {
-    await _storage.write(
-      key: pairingCodeKey,
-      value: credentials.pairingCode,
-    );
+    await _storage.write(key: pairingCodeKey, value: credentials.pairingCode);
   }
 }
 

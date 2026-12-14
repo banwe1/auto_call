@@ -117,8 +117,7 @@ class _ContactRecordsEditorState extends State<ContactRecordsEditor> {
                         final _RecordRow row = _rows[index];
                         final bool hovered = _hoveredIndex == index;
                         return MouseRegion(
-                          onEnter: (_) =>
-                              setState(() => _hoveredIndex = index),
+                          onEnter: (_) => setState(() => _hoveredIndex = index),
                           onExit: (_) => setState(() {
                             if (_hoveredIndex == index) _hoveredIndex = null;
                           }),

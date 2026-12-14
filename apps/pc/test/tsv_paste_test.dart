@@ -57,7 +57,16 @@ void main() {
       final DateTime now = DateTime(2026, 12, 10, 9, 0);
       final TsvPasteResult result = TsvPaste.toContacts(
         <List<String>>[
-          <String>['赵六', '13800000004', '', 'b', '重点', '下周一回访', '2026-12-12', '3'],
+          <String>[
+            '赵六',
+            '13800000004',
+            '',
+            'b',
+            '重点',
+            '下周一回访',
+            '2026-12-12',
+            '3',
+          ],
           <String>['没有电话', '', '', '', '', '', '', ''],
         ],
         existing: const <CustomerContact>[],
@@ -76,7 +85,10 @@ void main() {
       expect(contact.note['type'], 'B');
       expect(contact.note['remark'], '下周一回访');
       expect(contact.note['intervalDays'], 3);
-      expect(contact.note['contactAt'], DateTime(2026, 12, 12).toIso8601String());
+      expect(
+        contact.note['contactAt'],
+        DateTime(2026, 12, 12).toIso8601String(),
+      );
       expect(contact.version, 1);
       expect(contact.updatedAt, now);
     });

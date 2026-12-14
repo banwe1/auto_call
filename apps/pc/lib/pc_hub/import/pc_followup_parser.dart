@@ -151,11 +151,11 @@ class PcFollowUpParser {
     }
 
     // 稳定排序：按 at 升序；相同 at 保持原始顺序。
-    final List<int> order =
-        List<int>.generate(records.length, (int i) => i);
+    final List<int> order = List<int>.generate(records.length, (int i) => i);
     order.sort((int a, int b) {
-      final int cmp =
-          (records[a]['at'] as String).compareTo(records[b]['at'] as String);
+      final int cmp = (records[a]['at'] as String).compareTo(
+        records[b]['at'] as String,
+      );
       return cmp != 0 ? cmp : a.compareTo(b);
     });
     final List<Map<String, dynamic>> sorted = <Map<String, dynamic>>[

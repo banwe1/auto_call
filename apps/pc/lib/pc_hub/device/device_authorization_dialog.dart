@@ -23,7 +23,11 @@ Future<bool> showDeviceAuthorizationDialog(
               children: <Widget>[
                 Row(
                   children: <Widget>[
-                    Icon(Icons.smartphone, size: 36, color: theme.colorScheme.primary),
+                    Icon(
+                      Icons.smartphone,
+                      size: 36,
+                      color: theme.colorScheme.primary,
+                    ),
                     const SizedBox(width: 12),
                     Expanded(
                       child: Text(
@@ -37,7 +41,10 @@ Future<bool> showDeviceAuthorizationDialog(
                 Text('设备 ${request.deviceName}（${request.ip}）请求连接，是否允许？'),
                 const SizedBox(height: 8),
                 if (request.platform.isNotEmpty)
-                  Text('平台：${request.platform}', style: theme.textTheme.bodySmall),
+                  Text(
+                    '平台：${request.platform}',
+                    style: theme.textTheme.bodySmall,
+                  ),
                 if (request.systemVersion.isNotEmpty)
                   Text(
                     '系统：${request.systemVersion}',

@@ -1,4 +1,5 @@
 import 'package:auto_call_contract/auto_call_contract.dart';
+import 'package:auto_call_pc/pc_hub/table/contact_records_view_model.dart';
 import 'package:auto_call_pc/pc_hub/table/contact_table.dart';
 import 'package:auto_call_pc/pc_hub/table/contact_table_columns.dart';
 import 'package:auto_call_pc/pc_hub/table/contact_table_controller.dart';
@@ -110,11 +111,11 @@ void main() {
     expect(contactStatusBackground(later, today: today), isNull);
   });
 
-  test('行高按列宽测高且无上限，最小 44', () {
+  test('行高按列宽测高，记录列截断到最大行数上限', () {
     expect(contactRowHeight(_contact()), greaterThanOrEqualTo(kMinRowHeight));
     final CustomerContact many = _contact(
       records: <Map<String, dynamic>>[
-        for (int i = 0; i < 12; i++)
+        for (int i = 0; i < 50; i++)
           <String, dynamic>{
             'at': '2026-12-09T10:00:00.000',
             'text': '第 $i 条比较长的跟进记录内容，用来触发多行换行与行高增长',
@@ -123,12 +124,15 @@ void main() {
     );
     final double tall = contactRowHeight(many);
     expect(tall, greaterThan(kMinRowHeight));
-    // 列宽越窄，同一内容需要更多行，行高应单调增加（证明没有写死上限）。
+    final double cap =
+        recordsViewportMaxHeight(12.5) + kCellVerticalPadding * 2;
+    expect(tall, lessThanOrEqualTo(cap + 0.5));
+    // 列宽越窄仍可能更高，但同样不能突破记录视口上限。
     final double narrow = contactRowHeight(
       many,
       widths: <String, double>{'records': 120},
     );
-    expect(narrow, greaterThanOrEqualTo(tall));
+    expect(narrow, lessThanOrEqualTo(cap + 0.5));
   });
   test('字号增大时行高随之增大', () {
     final CustomerContact many = _contact(
@@ -297,10 +301,7 @@ void main() {
     expect(sortedKey, 'name');
 
     // 双击只读单元格（下次联系）触发整行编辑弹窗；姓名等可编辑列改为单击内联编辑。
-    final String nextAtText = contactCellText(
-      kContactTableColumns[2],
-      contact,
-    );
+    final String nextAtText = contactCellText(kContactTableColumns[2], contact);
     await tester.tap(find.text(nextAtText));
     await tester.pump(const Duration(milliseconds: 50));
     await tester.tap(find.text(nextAtText));

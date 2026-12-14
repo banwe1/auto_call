@@ -9,7 +9,10 @@ void main() {
   group('PcDateParser', () {
     test('标准与斜杠/点/中文日期', () {
       expect(PcDateParser.parse('2026-12-13'), DateTime(2026, 12, 13));
-      expect(PcDateParser.parse('2026/12/8 09:30'), DateTime(2026, 12, 8, 9, 30));
+      expect(
+        PcDateParser.parse('2026/12/8 09:30'),
+        DateTime(2026, 12, 8, 9, 30),
+      );
       expect(PcDateParser.parse('2026.12.8'), DateTime(2026, 12, 8));
       expect(PcDateParser.parse('2026年12月8日'), DateTime(2026, 12, 8));
     });
@@ -20,8 +23,14 @@ void main() {
 
     test('无年份按基准日推断（未来回退上一年）', () {
       final DateTime base = DateTime(2026, 12, 14);
-      expect(PcDateParser.parse('12/29', baseDate: base), DateTime(2025, 12, 29));
-      expect(PcDateParser.parse('12/08', baseDate: base), DateTime(2026, 12, 8));
+      expect(
+        PcDateParser.parse('12/29', baseDate: base),
+        DateTime(2025, 12, 29),
+      );
+      expect(
+        PcDateParser.parse('12/08', baseDate: base),
+        DateTime(2026, 12, 8),
+      );
     });
 
     test('无法识别返回 null，formatDate 补零', () {
@@ -54,8 +63,9 @@ void main() {
 
   group('PcCallLogParser', () {
     test('25 字符固定行：接通', () {
-      final PcCallLogLine? line =
-          PcCallLogParser.parseLine('2026-12-13-09:30-00/05/42');
+      final PcCallLogLine? line = PcCallLogParser.parseLine(
+        '2026-12-13-09:30-00/05/42',
+      );
       expect(line, isNotNull);
       expect(line!.dialedAt, DateTime(2026, 12, 13, 9, 30));
       expect(line.durationSec, 342);
@@ -63,8 +73,9 @@ void main() {
     });
 
     test('未接 00/00/00 → 计次不计分', () {
-      final PcCallLogLine? line =
-          PcCallLogParser.parseLine('2026-12-13-09:30-00/00/00');
+      final PcCallLogLine? line = PcCallLogParser.parseLine(
+        '2026-12-13-09:30-00/00/00',
+      );
       expect(line!.durationSec, 0);
       expect(line.connected, isFalse);
     });
@@ -89,16 +100,19 @@ void main() {
 
   group('PcFollowUpParser', () {
     test('导出格式 yyyy/MM/dd：内容', () {
-      final PcFollowUpParseResult r =
-          PcFollowUpParser.parse('2026/12/08：电话沟通');
+      final PcFollowUpParseResult r = PcFollowUpParser.parse('2026/12/08：电话沟通');
       expect(r.records.length, 1);
       expect(r.records.first['text'], '电话沟通');
-      expect((r.records.first['at'] as String).startsWith('2026-12-08'), isTrue);
+      expect(
+        (r.records.first['at'] as String).startsWith('2026-12-08'),
+        isTrue,
+      );
     });
 
     test('多行按时间稳定升序', () {
-      final PcFollowUpParseResult r =
-          PcFollowUpParser.parse('2026/12/10：b\n2026/12/08：a');
+      final PcFollowUpParseResult r = PcFollowUpParser.parse(
+        '2026/12/10：b\n2026/12/08：a',
+      );
       expect(
         r.records.map((Map<String, dynamic> e) => e['text']).toList(),
         <String>['a', 'b'],
@@ -106,8 +120,7 @@ void main() {
     });
 
     test('全角标点归一', () {
-      final PcFollowUpParseResult r =
-          PcFollowUpParser.parse('２０２６／１２／０８：全角');
+      final PcFollowUpParseResult r = PcFollowUpParser.parse('２０２６／１２／０８：全角');
       expect(r.records.single['text'], '全角');
     });
 
@@ -141,10 +154,11 @@ void main() {
 
     test('解析→编码→再解析幂等', () {
       const String text = '2026/12/08：a\n2026/12/10：b';
-      final List<Map<String, dynamic>> first =
-          PcFollowUpParser.parse(text).records;
-      final List<Map<String, dynamic>> second =
-          PcFollowUpParser.parse(PcFollowUpParser.encode(first)).records;
+      final List<Map<String, dynamic>> first = PcFollowUpParser.parse(text)
+          .records;
+      final List<Map<String, dynamic>> second = PcFollowUpParser.parse(
+        PcFollowUpParser.encode(first),
+      ).records;
       expect(second.length, first.length);
       expect(
         second.map((Map<String, dynamic> e) => e['text']).toList(),

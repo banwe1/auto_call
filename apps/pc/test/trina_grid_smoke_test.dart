@@ -55,11 +55,7 @@ void main() {
     expect(find.text('姓名'), findsOneWidget);
     expect(find.text('张三'), findsOneWidget);
 
-    stateManager.changeCellValue(
-      rows.first.cells['name']!,
-      '李四',
-      force: true,
-    );
+    stateManager.changeCellValue(rows.first.cells['name']!, '李四', force: true);
     await tester.pumpAndSettle();
 
     expect(changed, isNotNull);

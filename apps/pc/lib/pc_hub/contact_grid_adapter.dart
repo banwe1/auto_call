@@ -1,4 +1,5 @@
 import 'package:auto_call_contract/auto_call_contract.dart';
+import 'package:auto_call_pc/pc_hub/table/contact_records_view_model.dart';
 import 'package:trina_grid/trina_grid.dart';
 
 /// 表格列字段名（与 [TrinaRow.cells] 的 key 对应）。
@@ -337,19 +338,20 @@ class ContactGridAdapter {
       '${value.month.toString().padLeft(2, '0')}-'
       '${value.day.toString().padLeft(2, '0')}';
 
-  /// 网格里的跟进记录摘要：显示最后一条（追加顺序最新），多条时带条数。
+  /// 网格里的跟进记录摘要：显示时间最新的一条（乱序导入也能取对），多条时带条数。
   static String recordsSummary(Object? raw) {
-    final List<Map<String, dynamic>> items = recordItems(raw);
-    if (items.isEmpty) return '';
-    final String line = formatRecordLine(items.last);
-    if (items.length == 1) return line;
-    return '$line（共${items.length}条）';
+    final PcRecordEntry? latest = latestRecordEntry(raw);
+    if (latest == null) return '';
+    final int count = recordItems(raw).length;
+    final String line = formatRecordLine(latest.item);
+    if (count == 1) return line;
+    return '$line（共$count条）';
   }
 
-  /// 单元格全量跟进记录：每条一行，按记录顺序展示（不截断）。
+  /// 单元格全量跟进记录：按时间稳定升序，每条一行（不截断）。
   static String fullRecordsText(Object? raw) {
-    return recordItems(raw)
-        .map((Map<String, dynamic> item) => formatRecordLine(item))
+    return buildRecordView(raw)
+        .map((PcRecordEntry entry) => formatRecordLine(entry.item))
         .join('\n');
   }
 

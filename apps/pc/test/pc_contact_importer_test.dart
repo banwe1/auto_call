@@ -42,8 +42,10 @@ void main() {
       contacts: <CustomerContact>[_contact()],
       now: DateTime(2026, 12, 9),
     );
-    final PcContactImportResult r =
-        PcContactImporter.importBytes(bytes, fileName: 'x.xlsx');
+    final PcContactImportResult r = PcContactImporter.importBytes(
+      bytes,
+      fileName: 'x.xlsx',
+    );
     expect(r.validCount, 1);
     final CustomerContact c = r.contacts.single;
     expect(c.uid, 'u1');
@@ -63,8 +65,10 @@ void main() {
 
   test('CSV：号码清洗 + 坏行跳过不阻断', () {
     const String text = '姓名,电话1,电话2\n张三,138-0013-8000,abc\n李四,123,13900139000';
-    final PcContactImportResult r =
-        PcContactImporter.importBytes(_csv(text), fileName: 'a.csv');
+    final PcContactImportResult r = PcContactImporter.importBytes(
+      _csv(text),
+      fileName: 'a.csv',
+    );
     expect(r.validCount, 1);
     expect(r.skippedCount, 1);
     final CustomerContact c = r.contacts.single;
@@ -75,10 +79,13 @@ void main() {
   });
 
   test('CSV：X/Y/Z 通话记录 + 其他信息 + phone3 清洗', () {
-    const String text = '姓名,电话1,电话3,电话1通话记录,其他信息①\n'
+    const String text =
+        '姓名,电话1,电话3,电话1通话记录,其他信息①\n'
         '王五,13800138000,137-0013-7000,2026-12-13-09:30-00/05/42,备注A';
-    final PcContactImportResult r =
-        PcContactImporter.importBytes(_csv(text), fileName: 'b.csv');
+    final PcContactImportResult r = PcContactImporter.importBytes(
+      _csv(text),
+      fileName: 'b.csv',
+    );
     final CustomerContact c = r.contacts.single;
     expect(c.note['phone3'], '13700137000');
     final List<dynamic> logs = c.note['callLog1'] as List<dynamic>;

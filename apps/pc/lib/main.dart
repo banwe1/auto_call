@@ -14,12 +14,14 @@ import 'package:auto_call_pc/pc_hub/dial/phone_batches_dialog.dart';
 import 'package:auto_call_pc/pc_hub/dial/send_dial_task_dialog.dart';
 import 'package:auto_call_pc/pc_hub/device/pc_discovery_responder.dart';
 import 'package:auto_call_pc/pc_hub/pc_hub_credentials.dart';
+import 'package:auto_call_pc/pc_hub/security/pc_lock_gate.dart';
 import 'package:auto_call_pc/pc_hub/pc_font_loader.dart';
 import 'package:auto_call_pc/pc_hub/pc_hub_mdns.dart';
 import 'package:auto_call_pc/pc_hub/pc_hub_server.dart';
 import 'package:auto_call_pc/pc_hub/call_log_viewer_dialog.dart';
 import 'package:auto_call_pc/pc_hub/pc_hub_settings_page.dart';
-import 'package:auto_call_pc/pc_hub/pc_hub_storage.dart';
+import 'package:auto_call_pc/pc_hub/storage/pc_hub_config.dart';
+import 'package:auto_call_pc/pc_hub/storage/pc_hub_sqlite_storage.dart';
 import 'package:auto_call_pc/pc_hub/pc_hub_ui_state.dart';
 import 'package:auto_call_pc/pc_hub/table/contact_table.dart';
 import 'package:auto_call_pc/pc_hub/table/contact_table_columns.dart';
@@ -96,9 +98,11 @@ class _PcHubAppState extends State<PcHubApp> {
               ),
         );
       },
-      home: PcHubHomePage(
-        credentials: widget.credentials,
-        uiScaleNotifier: _uiScale,
+      home: PcLockGate(
+        child: PcHubHomePage(
+          credentials: widget.credentials,
+          uiScaleNotifier: _uiScale,
+        ),
       ),
     );
   }
@@ -231,6 +235,20 @@ class _PcHubHomePageState extends State<PcHubHomePage> {
   bool _appliedSortAscending = true;
   bool _orderInitialized = false;
 
+  /// 行内草稿版本号：草稿变更时递增，用于派生缓存失效（见 plan.md §22.3）。
+  int _draftsRevision = 0;
+  List<CustomerContact>? _displayRecordsCache;
+  String? _displayRecordsCacheKey;
+
+  /// 可见记录缓存：key 覆盖数据版本、草稿版本、搜索/筛选/页签/排序。
+  String? _visibleCacheKey;
+  List<CustomerContact>? _visibleCache;
+
+  /// 页签与页签计数缓存：避免每个页签都全量扫描联系人。
+  String? _tagsCacheKey;
+  List<String> _tagsCache = const <String>[];
+  Map<String, int> _tagCountsCache = const <String, int>{};
+
   /// 表格底部状态提示（替代 SnackBar，避免遮挡底部页签）。
   String? _statusMessage;
   Timer? _statusTimer;
@@ -256,7 +274,7 @@ class _PcHubHomePageState extends State<PcHubHomePage> {
     <String>['Ctrl + Z', '撤销最近一步：删除 / 恢复 / 查重合并'],
     <String>['双击行', '打开编辑弹窗'],
     <String>['点击列标题', '排序：升序 → 降序 → 取消'],
-    <String>['底部页签', '单击切换；长按 / 右键重命名；+ 新建空页签'],
+    <String>['底部页签', '单击切换；按住约 150ms 拖动排序；右键重命名；+ 新建空页签'],
     <String>['搜索框', '标题栏搜索图标展开，Esc 收起'],
     <String>['筛选', '打开每列下方的筛选行，与搜索叠加'],
     <String>['粘贴表格', '先在 Excel 复制一块区域，再点此按钮导入'],
@@ -266,12 +284,22 @@ class _PcHubHomePageState extends State<PcHubHomePage> {
   void initState() {
     super.initState();
     final String base = _defaultBaseDir();
-    final File store =
+    final String defaultDbPath = _join(base, 'autocall.db');
+    final PcHubConfig config = PcHubConfig.loadSync(
+      defaultDbPath: defaultDbPath,
+    );
+    final File legacyStore =
         widget.storeFile ?? File(_join(base, 'pc_hub_store.json'));
+    final String dbPath = widget.storeFile == null
+        ? config.dbPath
+        : '${widget.storeFile!.path}.db';
     _server =
         widget.server ??
         PcHubServer(
-          storage: FilePcHubStorage(store),
+          storage: SqlitePcHubStorage.atPath(
+            dbPath,
+            legacyStoreFile: legacyStore,
+          ),
           pairingCode: widget.credentials?.pairingCode,
           deviceRegistry: PcHubDeviceRegistry(
             storage: FilePcHubDeviceRegistryStorage(
@@ -280,6 +308,7 @@ class _PcHubHomePageState extends State<PcHubHomePage> {
             identityMirror: SecurePcHubIdentityMirror(),
           ),
           tokenStore: SecurePcHubDeviceTokenStore(),
+          credentialStore: SecurePcHubCredentialStore(),
         );
     _uiStorage = FilePcHubUiStateStorage.atPath(
       widget.uiStateFile ?? File(_join(base, 'pc_hub_ui_state.json')),
@@ -293,6 +322,9 @@ class _PcHubHomePageState extends State<PcHubHomePage> {
     _server.onRecordsReceived = _handleRecordsReceived;
     _server.onSyncRequestAck = _handleSyncRequestAck;
     _server.onDialAck = _handleDialAck;
+    _server.onPairingCodeChanged = (String _) {
+      if (mounted) setState(() {});
+    };
     _server.onAuthorizationRequest = _requestAuthorization;
     _tagScroll.addListener(_updateTagScrollState);
     unawaited(_loadViewState());
@@ -435,12 +467,63 @@ class _PcHubHomePageState extends State<PcHubHomePage> {
       <String>[a, b].join(Platform.pathSeparator);
 
   /// 展示用记录：行内编辑落盘前用 [_inlineDrafts] 覆盖，避免输入后回闪旧值。
+  /// 合并结果按数据版本 + 草稿版本缓存，避免每次 build 复制上万条。
   List<CustomerContact> get _displayRecords {
-    if (_inlineDrafts.isEmpty) return _server.records;
-    return _server.records
-        .map((CustomerContact c) => _inlineDrafts[c.uid] ?? c)
-        .toList();
+    final String key = '${_server.recordsRevision}|$_draftsRevision';
+    final List<CustomerContact>? cached = _displayRecordsCache;
+    if (key == _displayRecordsCacheKey && cached != null) return cached;
+    final List<CustomerContact> result = _inlineDrafts.isEmpty
+        ? _server.records
+        : _server.records
+              .map((CustomerContact c) => _inlineDrafts[c.uid] ?? c)
+              .toList(growable: false);
+    _displayRecordsCacheKey = key;
+    _displayRecordsCache = result;
+    return result;
   }
+
+  /// 可见记录缓存签名：任一影响结果的条件变化都会失效。
+  String _visibleCacheSignature() {
+    final List<String> keys = _filters.keys.toList()..sort();
+    final String filters = keys
+        .map((String key) => '$key=${_filters[key]}')
+        .join('&');
+    return '${_server.recordsRevision}|$_draftsRevision|$_query|$filters|'
+        '$_activeTag|${_viewState.reminderFilter}|$_sortKey|$_sortAscending';
+  }
+
+  List<CustomerContact> _cachedVisibleContacts() {
+    final String key = _visibleCacheSignature();
+    final List<CustomerContact>? cached = _visibleCache;
+    if (key == _visibleCacheKey && cached != null) return cached;
+    final List<CustomerContact> result = _visibleContacts();
+    _visibleCacheKey = key;
+    _visibleCache = result;
+    return result;
+  }
+
+  String _tagsCacheSignature() {
+    final List<String> extra = _extraTags.toList()..sort();
+    return '${_server.recordsRevision}|${extra.join(',')}|${_tagOrder.join(',')}';
+  }
+
+  /// 页签列表 + 每页签数量一次算好；`_buildTagTab` / 弹窗只做 O(1) 查询。
+  List<String> _cachedAllTags() {
+    final String key = _tagsCacheSignature();
+    if (key == _tagsCacheKey) return _tagsCache;
+    final List<String> tags = _allTags();
+    final Map<String, int> counts = <String, int>{};
+    for (final CustomerContact contact in _server.records) {
+      final String tag = contactTagOf(contact);
+      counts[tag] = (counts[tag] ?? 0) + 1;
+    }
+    _tagsCacheKey = key;
+    _tagsCache = tags;
+    _tagCountsCache = counts;
+    return tags;
+  }
+
+  int _tagCount(String tag) => _tagCountsCache[tag] ?? 0;
 
   /// 把草稿行放在当前页首行。
   List<CustomerContact> _withDraftRow(List<CustomerContact> rows) {
@@ -602,9 +685,7 @@ class _PcHubHomePageState extends State<PcHubHomePage> {
     for (final String tag in all) {
       if (tag != '客户' && !_tagOrder.contains(tag)) _tagOrder.add(tag);
     }
-    _tagOrder.removeWhere(
-      (String tag) => tag != '客户' && !all.contains(tag),
-    );
+    _tagOrder.removeWhere((String tag) => tag != '客户' && !all.contains(tag));
     final int fromIndex = _tagOrder.indexOf(from);
     final int toIndex = _tagOrder.indexOf(to);
     if (fromIndex < 0 || toIndex < 0) return;
@@ -805,6 +886,9 @@ class _PcHubHomePageState extends State<PcHubHomePage> {
     await _server.upsertMany(contacts);
     // 落库后清掉即时覆盖，改由真实数据源渲染。
     _inlineDrafts.clear();
+    _draftsRevision++;
+    _displayRecordsCache = null;
+    _visibleCacheKey = null;
     if (mounted) setState(() {});
   }
 
@@ -867,6 +951,9 @@ class _PcHubHomePageState extends State<PcHubHomePage> {
   void _queueContactUpdate(CustomerContact updated) {
     _inlineDrafts[updated.uid] = updated;
     _pendingEdits[updated.uid] = updated;
+    _draftsRevision++;
+    _displayRecordsCache = null;
+    _visibleCacheKey = null;
     _flushTimer?.cancel();
     _flushTimer = Timer(const Duration(milliseconds: 300), () {
       unawaited(_flushPendingEdits());
@@ -875,16 +962,13 @@ class _PcHubHomePageState extends State<PcHubHomePage> {
   }
 
   /// 追加一条跟进记录：在现有记录末尾追加 `{at: now, text}`，防抖落库。
-  void _appendRecord(
-    CustomerContact contact,
-    String groupKey,
-    String text,
-  ) {
+  void _appendRecord(CustomerContact contact, String groupKey, String text) {
     final String value = text.trim();
     if (value.isEmpty) return;
     final CustomerContact current = _inlineDrafts[contact.uid] ?? contact;
-    final List<Map<String, dynamic>> items =
-        ContactGridAdapter.recordItems(current.note[groupKey]).toList();
+    final List<Map<String, dynamic>> items = ContactGridAdapter.recordItems(
+      current.note[groupKey],
+    ).toList();
     items.add(<String, dynamic>{
       'at': DateTime.now().toIso8601String(),
       'text': value,
@@ -893,14 +977,11 @@ class _PcHubHomePageState extends State<PcHubHomePage> {
   }
 
   /// 移除第 index 条跟进记录（清空则删键），防抖落库。
-  void _deleteRecord(
-    CustomerContact contact,
-    String groupKey,
-    int index,
-  ) {
+  void _deleteRecord(CustomerContact contact, String groupKey, int index) {
     final CustomerContact current = _inlineDrafts[contact.uid] ?? contact;
-    final List<Map<String, dynamic>> items =
-        ContactGridAdapter.recordItems(current.note[groupKey]).toList();
+    final List<Map<String, dynamic>> items = ContactGridAdapter.recordItems(
+      current.note[groupKey],
+    ).toList();
     if (index < 0 || index >= items.length) return;
     items.removeAt(index);
     _writeRecords(current, groupKey, items);
@@ -1578,8 +1659,9 @@ class _PcHubHomePageState extends State<PcHubHomePage> {
         _toast('未从所选文件解析到联系人$skippedNote');
         return;
       }
-      final CustomerMergeResult result =
-          await _server.importContacts(imported.contacts);
+      final CustomerMergeResult result = await _server.importContacts(
+        imported.contacts,
+      );
       if (mounted) setState(() {});
       final List<String> extras = <String>[
         if (imported.skippedCount > 0) '跳过 ${imported.skippedCount} 行',
@@ -1679,15 +1761,18 @@ class _PcHubHomePageState extends State<PcHubHomePage> {
 
   @override
   Widget build(BuildContext context) {
-    final List<String> tags = _allTags();
+    final List<String> tags = _cachedAllTags();
     final String activeTag = tags.contains(_activeTag)
         ? _activeTag
         : tags.first;
     _activeTag = activeTag;
-    final List<CustomerContact> visible = _visibleContacts();
+    final List<CustomerContact> visible = _cachedVisibleContacts();
     final List<CustomerContact> pageRows = _withDraftRow(_pageRows(visible));
     final int pages = _pagesFor(visible.length);
     return Scaffold(
+      backgroundColor: _viewState.eyeCareEnabled
+          ? Color(_viewState.eyeCareColor)
+          : null,
       appBar: AppBar(
         toolbarHeight: 44,
         titleSpacing: 8,
@@ -1779,6 +1864,11 @@ class _PcHubHomePageState extends State<PcHubHomePage> {
                       hiddenColumns: _viewState.hiddenColumns.toSet(),
                       dataFontFamily: _viewState.dataFontFamily,
                       dataFontSize: _viewState.dataFontSize,
+                      recordsMaxLines: _viewState.recordsMaxLines,
+                      showGridBorders: _viewState.showGridBorders,
+                      dataAreaBackground: _viewState.eyeCareEnabled
+                          ? Color(_viewState.eyeCareColor)
+                          : null,
                       onColumnResized: _handleColumnResized,
                       onColumnReordered: _handleColumnReordered,
                       emptyText: _query.trim().isEmpty && _filters.isEmpty
@@ -1931,6 +2021,25 @@ class _PcHubHomePageState extends State<PcHubHomePage> {
             icon: Icons.file_download_outlined,
             label: '导出 Excel',
             onPressed: _exportTemplate,
+          ),
+        ]),
+        _toolbarDivider(),
+        _toolbarGroup(<Widget>[
+          _toolbarButton(
+            icon: _viewState.showGridBorders ? Icons.grid_on : Icons.grid_off,
+            label: _viewState.showGridBorders ? '隐藏边框' : '显示边框',
+            onPressed: () => _applyUiState(
+              _viewState.copyWith(showGridBorders: !_viewState.showGridBorders),
+            ),
+          ),
+          _toolbarButton(
+            icon: _viewState.eyeCareEnabled
+                ? Icons.visibility
+                : Icons.remove_red_eye_outlined,
+            label: _viewState.eyeCareEnabled ? '关闭护眼' : '护眼',
+            onPressed: () => _applyUiState(
+              _viewState.copyWith(eyeCareEnabled: !_viewState.eyeCareEnabled),
+            ),
           ),
         ]),
         _toolbarDivider(),
@@ -2457,9 +2566,7 @@ class _PcHubHomePageState extends State<PcHubHomePage> {
   }
 
   Widget _buildTagTab(String tag, bool active) {
-    final int count = _server.records
-        .where((CustomerContact contact) => contactTagOf(contact) == tag)
-        .length;
+    final int count = _tagCount(tag);
     final bool closable = tag != '客户' && count == 0;
     return GestureDetector(
       onSecondaryTapDown: (TapDownDetails d) =>
@@ -2509,7 +2616,11 @@ class _PcHubHomePageState extends State<PcHubHomePage> {
                   onTap: () => _closeTag(tag),
                   child: const Padding(
                     padding: EdgeInsets.only(left: 4),
-                    child: Icon(Icons.close, size: 13, color: Color(0xFF98A2B3)),
+                    child: Icon(
+                      Icons.close,
+                      size: 13,
+                      color: Color(0xFF98A2B3),
+                    ),
                   ),
                 ),
             ],
@@ -2520,37 +2631,47 @@ class _PcHubHomePageState extends State<PcHubHomePage> {
   }
 
   /// 每个页签包一层拖动/接收，实现 WPS 式拖动排序（「客户」固定第一不可拖）。
+  ///
+  /// 采用「长按约 150ms 再拖动」：短拖动仍交给外层横向滚动（保留鼠标拖拽滚动），
+  /// 按住稍等即进入单页签重排，兼顾滚动与排序两种手势。
   Widget _buildDraggableTab(String tag, bool active) {
     final Widget tab = _buildTagTab(tag, active);
     if (tag == '客户') return tab;
-    return LongPressDraggable<String>(
-      data: tag,
-      axis: Axis.horizontal,
-      feedback: Material(
-        color: Colors.transparent,
-        child: Container(
-          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
-          decoration: BoxDecoration(
-            color: Colors.white,
-            borderRadius: BorderRadius.circular(6),
-            boxShadow: const <BoxShadow>[
-              BoxShadow(color: Color(0x22000000), blurRadius: 8),
-            ],
-          ),
-          child: Text(
-            tag,
-            style: const TextStyle(fontSize: 13, color: Color(0xFF175CD3)),
+    return MouseRegion(
+      cursor: SystemMouseCursors.grab,
+      child: LongPressDraggable<String>(
+        data: tag,
+        axis: Axis.horizontal,
+        delay: const Duration(milliseconds: 150),
+        feedback: Material(
+          color: Colors.transparent,
+          child: Container(
+            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+            decoration: BoxDecoration(
+              color: Colors.white,
+              borderRadius: BorderRadius.circular(6),
+              boxShadow: const <BoxShadow>[
+                BoxShadow(color: Color(0x22000000), blurRadius: 8),
+              ],
+            ),
+            child: Text(
+              tag,
+              style: const TextStyle(fontSize: 13, color: Color(0xFF175CD3)),
+            ),
           ),
         ),
-      ),
-      childWhenDragging: Opacity(opacity: 0.4, child: tab),
-      child: DragTarget<String>(
-        onWillAcceptWithDetails: (DragTargetDetails<String> d) => d.data != tag,
-        onAcceptWithDetails: (DragTargetDetails<String> d) =>
-            _reorderTag(d.data, tag),
-        builder:
-            (BuildContext ctx, List<String?> candidates, List<dynamic> rejected) =>
-                tab,
+        childWhenDragging: Opacity(opacity: 0.4, child: tab),
+        child: DragTarget<String>(
+          onWillAcceptWithDetails: (DragTargetDetails<String> d) =>
+              d.data != tag,
+          onAcceptWithDetails: (DragTargetDetails<String> d) =>
+              _reorderTag(d.data, tag),
+          builder: (
+            BuildContext ctx,
+            List<String?> candidates,
+            List<dynamic> rejected,
+          ) => tab,
+        ),
       ),
     );
   }
@@ -2618,11 +2739,7 @@ class _PcHubHomePageState extends State<PcHubHomePage> {
 
   /// 页签右键菜单：重命名 / 删除工作表 / 定位到该表。
   Future<void> _showTabContextMenu(String tag, Offset globalPosition) async {
-    final bool canDelete =
-        tag != '客户' &&
-        _server.records
-            .where((CustomerContact contact) => contactTagOf(contact) == tag)
-            .isEmpty;
+    final bool canDelete = tag != '客户' && _tagCount(tag) == 0;
     final RelativeRect position = RelativeRect.fromLTRB(
       globalPosition.dx,
       globalPosition.dy,
@@ -2639,9 +2756,7 @@ class _PcHubHomePageState extends State<PcHubHomePage> {
           enabled: canDelete,
           child: Text(
             canDelete ? '删除工作表' : '删除工作表（默认/非空不可删）',
-            style: TextStyle(
-              color: canDelete ? null : const Color(0xFFB8C0CC),
-            ),
+            style: TextStyle(color: canDelete ? null : const Color(0xFFB8C0CC)),
           ),
         ),
         const PopupMenuItem<String>(value: 'locate', child: Text('定位到该表')),
@@ -2709,7 +2824,7 @@ class _PcHubHomePageState extends State<PcHubHomePage> {
                             ),
                           ),
                           trailing: Text(
-                            '${_server.records.where((CustomerContact c) => contactTagOf(c) == tag).length}',
+                            '${_tagCount(tag)}',
                             style: const TextStyle(
                               fontSize: 12,
                               color: Color(0xFF98A2B3),
