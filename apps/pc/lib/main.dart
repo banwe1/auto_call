@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:collection';
 import 'dart:io';
 import 'dart:typed_data';
 
@@ -11,6 +12,8 @@ import 'package:auto_call_pc/pc_hub/device/pc_device_registry_storage.dart';
 import 'package:auto_call_pc/pc_hub/device/pc_device_token_store.dart';
 import 'package:auto_call_pc/pc_hub/device/device_management_dialog.dart';
 import 'package:auto_call_pc/pc_hub/dial/phone_batches_dialog.dart';
+import 'package:auto_call_pc/pc_hub/dial/dial_selection.dart';
+import 'package:auto_call_pc/pc_hub/dial/dial_task_distributor.dart';
 import 'package:auto_call_pc/pc_hub/dial/send_dial_task_dialog.dart';
 import 'package:auto_call_pc/pc_hub/device/pc_discovery_responder.dart';
 import 'package:auto_call_pc/pc_hub/pc_hub_credentials.dart';
@@ -264,6 +267,13 @@ class _PcHubHomePageState extends State<PcHubHomePage> {
   PcHubUiState _viewState = PcHubUiState.empty;
   Timer? _viewStateTimer;
   bool _viewStateDirty = false;
+
+  /// 界面偏好是否已从磁盘读取完成；未完成前禁止回写，避免用空状态覆盖磁盘。
+  bool _viewStateLoaded = false;
+
+  /// 行 Hover「📞+」加入的本次拨号队列（按加入顺序去重）。
+  final LinkedHashMap<String, CustomerContact> _quickDialContacts =
+      LinkedHashMap<String, CustomerContact>();
 
   final List<_PendingAuthorization> _pendingAuthorizations =
       <_PendingAuthorization>[];
@@ -674,7 +684,11 @@ class _PcHubHomePageState extends State<PcHubHomePage> {
 
   /// 把当前标签顺序写回界面状态（300ms 防抖持久化）。
   void _persistTagOrder() {
-    _viewState = _viewState.copyWith(tagOrder: List<String>.of(_tagOrder));
+    _viewState = _viewState.copyWith(
+      tagOrder: List<String>.of(_tagOrder),
+      // 空页签不会出现在数据里，必须单独持久化才能重启后恢复。
+      extraTags: _extraTags.toList(growable: false),
+    );
     _markViewStateDirty();
   }
 
@@ -1034,14 +1048,18 @@ class _PcHubHomePageState extends State<PcHubHomePage> {
   Future<void> _loadViewState() async {
     final PcHubUiState state = await _uiStorage.load();
     if (!mounted) return;
+    _viewStateLoaded = true;
     setState(() {
       _viewState = state;
       _filterRowVisible = state.showFilterRow;
       _searchExpanded = state.searchExpanded;
       _activeTag = state.activeTag;
+      _extraTags
+        ..clear()
+        ..addAll(state.extraTags);
       _tagOrder = List<String>.of(state.tagOrder);
       _pageSize = state.pageSize;
-      if (!<int>[0, 20, 50, 100].contains(_pageSize)) _pageSize = 20;
+      if (!<int>[0, 10, 20, 50, 100].contains(_pageSize)) _pageSize = 20;
       if (state.sortKeys.isNotEmpty) {
         final List<String> parts = state.sortKeys.first.split(':');
         if (parts.length == 2) {
@@ -1066,6 +1084,8 @@ class _PcHubHomePageState extends State<PcHubHomePage> {
   }
 
   void _markViewStateDirty() {
+    // 启动早期（磁盘状态尚未读回）不得回写，否则会用默认值覆盖用户偏好。
+    if (!_viewStateLoaded) return;
     _viewStateDirty = true;
     _viewStateTimer?.cancel();
     _viewStateTimer = Timer(const Duration(milliseconds: 300), () {
@@ -1849,37 +1869,60 @@ class _PcHubHomePageState extends State<PcHubHomePage> {
             Expanded(
               child: _starting
                   ? const Center(child: CircularProgressIndicator())
-                  : ContactTable(
-                      rows: pageRows,
-                      controller: _tableController,
-                      onCellCommit: _applyInlineEdit,
-                      onRecordAppend: _appendRecord,
-                      onRecordDelete: _deleteRecord,
-                      autoEditUid: _autoEditUid,
-                      onEditRequested: (CustomerContact contact) =>
-                          _openEditor(existing: contact),
-                      sortKey: _sortKey,
-                      sortAscending: _sortAscending,
-                      onSortRequested: _handleSortRequested,
-                      showFilterRow: _filterRowVisible,
-                      filterValues: _filters,
-                      filterResetToken: _filterResetToken,
-                      onFilterChanged: _handleFilterChanged,
-                      columnOrder: _viewState.columnOrder,
-                      columnWidths: _viewState.columnWidths,
-                      hiddenColumns: _viewState.hiddenColumns.toSet(),
-                      dataFontFamily: _viewState.dataFontFamily,
-                      dataFontSize: _viewState.dataFontSize,
-                      recordsMaxLines: _viewState.recordsMaxLines,
-                      showGridBorders: _viewState.showGridBorders,
-                      dataAreaBackground: _viewState.eyeCareEnabled
-                          ? Color(_viewState.eyeCareColor)
-                          : null,
-                      onColumnResized: _handleColumnResized,
-                      onColumnReordered: _handleColumnReordered,
-                      emptyText: _query.trim().isEmpty && _filters.isEmpty
-                          ? '暂无客户'
-                          : '没有匹配的客户',
+                  : Stack(
+                      children: <Widget>[
+                        Positioned.fill(
+                          child: ContactTable(
+                            rows: pageRows,
+                            controller: _tableController,
+                            onCellCommit: _applyInlineEdit,
+                            onRecordAppend: _appendRecord,
+                            onRecordDelete: _deleteRecord,
+                            autoEditUid: _autoEditUid,
+                            onEditRequested: (CustomerContact contact) =>
+                                _openEditor(existing: contact),
+                            sortKey: _sortKey,
+                            sortAscending: _sortAscending,
+                            onSortRequested: _handleSortRequested,
+                            showFilterRow: _filterRowVisible,
+                            filterValues: _filters,
+                            filterResetToken: _filterResetToken,
+                            onFilterChanged: _handleFilterChanged,
+                            columnOrder: _viewState.columnOrder,
+                            columnWidths: _viewState.columnWidths,
+                            hiddenColumns: _viewState.hiddenColumns.toSet(),
+                            dataFontFamily: _viewState.dataFontFamily,
+                            dataFontSize: _viewState.dataFontSize,
+                            recordsMaxLines: _viewState.recordsMaxLines,
+                            showGridBorders: _viewState.showGridBorders,
+                            dataAreaBackground: _viewState.eyeCareEnabled
+                                ? Color(_viewState.eyeCareColor)
+                                : null,
+                            onColumnResized: _handleColumnResized,
+                            onColumnReordered: _handleColumnReordered,
+                            onSelectAllFiltered: _handleSelectAllFiltered,
+                            onQuickDial: _handleQuickDial,
+                            emptyText: _query.trim().isEmpty && _filters.isEmpty
+                                ? '暂无客户'
+                                : '没有匹配的客户',
+                          ),
+                        ),
+                        Positioned(
+                          left: 0,
+                          right: 0,
+                          bottom: 8,
+                          child: AnimatedBuilder(
+                            animation: _tableController,
+                            builder: (BuildContext ctx, Widget? child) {
+                              if (_tableController.checkedCount == 0 &&
+                                  _quickDialContacts.isEmpty) {
+                                return const SizedBox.shrink();
+                              }
+                              return Center(child: _buildSelectionBar());
+                            },
+                          ),
+                        ),
+                      ],
                     ),
             ),
             if (_statusMessage != null)
@@ -2090,38 +2133,28 @@ class _PcHubHomePageState extends State<PcHubHomePage> {
     );
   }
 
-  /// 把勾选客户作为拨号任务下发到选中的在线手机。
+  /// 发送拨号任务：勾选 / 快捷队列优先；都没有时按当前页签从上往下智能取号。
   Future<void> _sendDialTask() async {
-    final List<CustomerContact> selected = _tableController.checkedContacts(
-      _displayRecords,
-    );
-    if (selected.isEmpty) {
-      _toast('请先勾选要拨号的客户');
-      return;
-    }
     if (_server.onlineDeviceCount == 0) {
       _toast('没有在线的手机，请先在手机端连接本机');
       return;
     }
-    await _flushPendingEdits();
-    if (!mounted) return;
-
-    final List<DialTaskItem> items = <DialTaskItem>[];
-    int skipped = 0;
-    for (final CustomerContact contact in selected) {
-      final String phone = _firstDialPhone(contact);
-      if (phone.isEmpty) {
-        skipped += 1;
-        continue;
-      }
-      items.add(
-        DialTaskItem(uid: contact.uid, phone: phone, name: contact.name),
-      );
-    }
-    if (items.isEmpty) {
-      _toast('勾选的客户都没有有效号码（电话1 / 电话2 / 电话3）');
+    final List<CustomerContact> ordered = _cachedVisibleContacts();
+    final List<CustomerContact> checked = _tableController.checkedContacts(
+      _displayRecords,
+    );
+    final List<CustomerContact> queued =
+        _quickDialContacts.values.toList(growable: false);
+    final bool smartMode = checked.isEmpty && queued.isEmpty;
+    final List<CustomerContact> source = checked.isNotEmpty
+        ? checked
+        : (queued.isNotEmpty ? queued : ordered);
+    if (source.isEmpty) {
+      _toast('当前页签没有可拨号的客户');
       return;
     }
+    await _flushPendingEdits();
+    if (!mounted) return;
 
     final DateTime now = DateTime.now();
     String two(int n) => n.toString().padLeft(2, '0');
@@ -2140,52 +2173,158 @@ class _PcHubHomePageState extends State<PcHubHomePage> {
           builder: (BuildContext ctx) => SendDialTaskDialog(
             devices: _server.devices.toList(growable: false),
             deviceLabels: labels,
-            validCount: items.length,
-            skippedCount: skipped,
+            sourceContacts: source,
+            smartMode: smartMode,
             initialBatchName: defaultBatchName,
+            initialTargetCount: _viewState.dialMaxItems,
+            initialAutoStart: _viewState.dialAutoStart,
+            initialDeviceIds: _viewState.dialLastDeviceIds,
           ),
         );
     if (decision == null || !mounted) return;
+    if (decision.items.isEmpty) {
+      _toast('没有可发送的号码');
+      return;
+    }
 
-    final String taskId = 't_${now.millisecondsSinceEpoch}';
-    final bool sent = _server.sendDialTaskTo(
-      decision.deviceIds,
-      DialTask(
+    final List<String> deviceIds = decision.deviceIds.toList()..sort();
+    final List<List<DialTaskItem>> groups = distributeItems<DialTaskItem>(
+      decision.items,
+      deviceIds.length,
+    );
+    final int stamp = now.millisecondsSinceEpoch;
+    final List<String> sentDevices = <String>[];
+    final List<String> failedDevices = <String>[];
+    for (int i = 0; i < deviceIds.length; i++) {
+      final List<DialTaskItem> items = groups[i];
+      if (items.isEmpty) continue;
+      final String deviceId = deviceIds[i];
+      final String taskId = 't_${stamp}_$i';
+      final bool ok = _server.sendDialTaskTo(<String>[deviceId], DialTask(
         taskId: taskId,
         batchName: decision.batchName,
         items: items,
         autoStart: decision.autoStart,
-      ),
-    );
-    if (!sent) {
+      ));
+      if (ok) {
+        sentDevices.add(deviceId);
+        _lastTaskIds[deviceId] = taskId;
+      } else {
+        failedDevices.add(deviceId);
+      }
+    }
+    if (sentDevices.isEmpty) {
       _toast('发送失败：目标手机已离线');
       return;
     }
     _dialTargetDeviceIds
       ..clear()
-      ..addAll(decision.deviceIds);
-    for (final String deviceId in decision.deviceIds) {
-      _lastTaskIds[deviceId] = taskId;
-    }
+      ..addAll(sentDevices);
+    _quickDialContacts.clear();
+    _viewState = _viewState.copyWith(
+      dialMaxItems: decision.targetCount,
+      dialAutoStart: decision.autoStart,
+      dialLastDeviceIds: deviceIds,
+    );
+    _markViewStateDirty();
     final String mode = decision.autoStart ? '立即拨号' : '只生成批次';
     _toast(
-      '已向 ${decision.deviceIds.length} 台手机发送「$mode」任务'
-      '（${items.length} 条），等待手机确认',
+      '已发送批次「${decision.batchName}」到 ${sentDevices.length} 台手机'
+      '（${decision.items.length} 条 · $mode）',
     );
+    if (failedDevices.isNotEmpty) {
+      _toast('部分手机未送达（离线）：${failedDevices.length} 台');
+    }
+    if (mounted) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text('已发送批次「${decision.batchName}」'),
+          action: SnackBarAction(
+            label: '再发一批',
+            onPressed: () {
+              if (mounted) unawaited(_sendDialTask());
+            },
+          ),
+        ),
+      );
+    }
   }
 
-  /// 电话1 → 电话2 → 备注里的电话3，取第一个非空号码。
-  String _firstDialPhone(CustomerContact contact) {
-    final List<String> candidates = <String>[
-      contact.phone,
-      contact.phone2 ?? '',
-      '${contact.note['phone3'] ?? ''}',
-    ];
-    for (final String candidate in candidates) {
-      final String phone = candidate.trim();
-      if (phone.isNotEmpty) return phone;
+  /// 表头菜单「全选当前筛选结果」：按当前页签从上往下累计有效号码到上限 N。
+  void _handleSelectAllFiltered() {
+    final int limit = _viewState.dialMaxItems.clamp(1, 999);
+    final List<CustomerContact> ordered = _cachedVisibleContacts();
+    final List<String> uids = <String>[];
+    int numbers = 0;
+    for (final CustomerContact contact in ordered) {
+      final int count = buildDialPool(
+        <CustomerContact>[contact],
+        maxItems: 3,
+      ).length;
+      if (count == 0) continue;
+      uids.add(contact.uid);
+      numbers += count;
+      if (numbers >= limit) break;
     }
-    return '';
+    if (uids.isEmpty) {
+      _toast('当前筛选结果没有可拨号的号码');
+      return;
+    }
+    _tableController.setAll(uids, true);
+    _toast('已勾选 ${uids.length} 个客户（约 $numbers 个号码，上限 $limit）');
+  }
+
+  /// 行 Hover「📞+」：把该客户加入本次拨号队列（不改变表格勾选）。
+  void _handleQuickDial(CustomerContact contact) {
+    if (_quickDialContacts.containsKey(contact.uid)) {
+      _toast('已在拨号队列：${contact.name}');
+      return;
+    }
+    setState(() => _quickDialContacts[contact.uid] = contact);
+    _toast('已加入拨号队列：${contact.name}（共 ${_quickDialContacts.length} 个）');
+  }
+
+  void _clearSelection() {
+    setState(() {
+      _tableController.clearChecked();
+      _quickDialContacts.clear();
+    });
+  }
+
+  Widget _buildSelectionBar() {
+    return Material(
+      elevation: 6,
+      borderRadius: BorderRadius.circular(24),
+      color: const Color(0xFF1F2937),
+      child: Padding(
+        padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 4),
+        child: Row(
+          mainAxisSize: MainAxisSize.min,
+          children: <Widget>[
+            Text(
+              '已选 ${_tableController.checkedCount} 条'
+              '${_quickDialContacts.isEmpty ? '' : ' · 队列 ${_quickDialContacts.length}'}',
+              style: const TextStyle(color: Colors.white, fontSize: 13),
+            ),
+            const SizedBox(width: 12),
+            TextButton(
+              onPressed: () => unawaited(_sendDialTask()),
+              child: const Text(
+                '发送拨号任务',
+                style: TextStyle(color: Color(0xFF7CC4FF)),
+              ),
+            ),
+            TextButton(
+              onPressed: _clearSelection,
+              child: const Text(
+                '清空选择',
+                style: TextStyle(color: Color(0xFFD0D5DD)),
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
   }
 
   /// 远程控制目标：优先最近一次发送任务选中的手机，否则全部在线手机。
@@ -2519,6 +2658,7 @@ class _PcHubHomePageState extends State<PcHubHomePage> {
             underline: const SizedBox.shrink(),
             style: const TextStyle(fontSize: 12, color: Color(0xFF344054)),
             items: const <DropdownMenuItem<int>>[
+              DropdownMenuItem<int>(value: 10, child: Text('10/页')),
               DropdownMenuItem<int>(value: 20, child: Text('20/页')),
               DropdownMenuItem<int>(value: 50, child: Text('50/页')),
               DropdownMenuItem<int>(value: 100, child: Text('100/页')),
