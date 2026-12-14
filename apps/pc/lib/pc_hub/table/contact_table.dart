@@ -40,6 +40,8 @@ class ContactTable extends StatefulWidget {
     this.recordsMaxLines = 10,
     this.showGridBorders = false,
     this.dataAreaBackground,
+    this.onSelectAllFiltered,
+    this.onQuickDial,
   });
 
   final List<CustomerContact> rows;
@@ -103,6 +105,12 @@ class ContactTable extends StatefulWidget {
 
   /// 数据区底色（护眼模式）；为空用白/斑马纹。
   final Color? dataAreaBackground;
+
+  /// 表头下拉「全选当前筛选结果（最多 N 个有效号码）」回调。
+  final VoidCallback? onSelectAllFiltered;
+
+  /// 行 Hover 快捷拨号：把该客户加入本次拨号队列。
+  final ValueChanged<CustomerContact>? onQuickDial;
 
   @override
   State<ContactTable> createState() => _ContactTableState();
@@ -334,6 +342,9 @@ class _ContactTableState extends State<ContactTable> {
         )
         .toList(growable: false);
     final double headerHeight = 36 + (widget.showFilterRow ? 36 : 0);
+    final List<String> pageUids = widget.rows
+        .map((CustomerContact contact) => contact.uid)
+        .toList(growable: false);
     return Column(
       children: <Widget>[
         SizedBox(height: headerHeight, child: _buildHeader()),
@@ -349,7 +360,7 @@ class _ContactTableState extends State<ContactTable> {
                   children: <Widget>[
                     SizedBox(
                       width: _frozenAreaWidth,
-                      child: _buildFrozenList(heights, widths),
+                      child: _buildFrozenList(heights, widths, pageUids),
                     ),
                     Expanded(
                       // 纵向滚动条固定贴视口最右侧：由外层 Scrollbar 驱动 _rightV。
@@ -360,6 +371,9 @@ class _ContactTableState extends State<ContactTable> {
                         thumbVisibility: true,
                         interactive: true,
                         scrollbarOrientation: ScrollbarOrientation.right,
+                        // 纵向 ListView 在横向 SingleChildScrollView 内，通知 depth != 0；
+                        // 放开谓词，保证外层滚动条能拿到 metrics 并绘制 thumb。
+                        notificationPredicate: (ScrollNotification _) => true,
                         child: Scrollbar(
                           controller: _bodyH,
                           thumbVisibility: true,
@@ -542,25 +556,71 @@ class _ContactTableState extends State<ContactTable> {
         color: _headerBg,
         border: Border(bottom: BorderSide(color: _headerRule)),
       ),
-      child: Center(
-        child: Checkbox(
-          value: value,
-          tristate: true,
-          visualDensity: VisualDensity.compact,
-          materialTapTargetSize: MaterialTapTargetSize.shrinkWrap,
-          onChanged: (bool? next) {
-            widget.controller.setAll(
-              widget.rows.map((CustomerContact contact) => contact.uid),
-              next ?? false,
-            );
-          },
-        ),
+      child: Row(
+        mainAxisAlignment: MainAxisAlignment.center,
+        children: <Widget>[
+          Checkbox(
+            value: value,
+            tristate: true,
+            visualDensity: VisualDensity.compact,
+            materialTapTargetSize: MaterialTapTargetSize.shrinkWrap,
+            onChanged: (bool? next) {
+              widget.controller.setAll(
+                widget.rows.map((CustomerContact contact) => contact.uid),
+                next ?? false,
+              );
+            },
+          ),
+          PopupMenuButton<String>(
+            key: const ValueKey<String>('contact-checkbox-menu'),
+            tooltip: '批量选择',
+            padding: EdgeInsets.zero,
+            iconSize: 16,
+            constraints: const BoxConstraints(minWidth: 24, minHeight: 24),
+            icon: const Icon(
+              Icons.arrow_drop_down,
+              size: 16,
+              color: Color(0xFF667085),
+            ),
+            onSelected: (String action) {
+              switch (action) {
+                case 'page':
+                  widget.controller.setAll(
+                    widget.rows.map((CustomerContact contact) => contact.uid),
+                    true,
+                  );
+                case 'filtered':
+                  widget.onSelectAllFiltered?.call();
+                case 'clear':
+                  widget.controller.clearChecked();
+              }
+            },
+            itemBuilder: (BuildContext context) => const <PopupMenuEntry<String>>[
+              PopupMenuItem<String>(
+                value: 'page',
+                child: Text('全选当前页'),
+              ),
+              PopupMenuItem<String>(
+                value: 'filtered',
+                child: Text('全选当前筛选结果'),
+              ),
+              PopupMenuItem<String>(
+                value: 'clear',
+                child: Text('清空选择'),
+              ),
+            ],
+          ),
+        ],
       ),
     );
   }
 
   /// 左侧固定区：复选框列 + 冻结列（当前无冻结数据列，仅复选框列固定）。
-  Widget _buildFrozenList(List<double> heights, Map<String, double> widths) {
+  Widget _buildFrozenList(
+    List<double> heights,
+    Map<String, double> widths,
+    List<String> pageUids,
+  ) {
     // 隐藏固定列自身的纵向滚动条，全表只在最右侧保留一条（与 WPS 一致）。
     return ScrollConfiguration(
       behavior: ScrollConfiguration.of(context).copyWith(scrollbars: false),
@@ -588,15 +648,28 @@ class _ContactTableState extends State<ContactTable> {
               children: <Widget>[
                 SizedBox(
                   width: kCheckboxColumnWidth,
-                  child: Center(
-                    child: Checkbox(
-                      key: ValueKey<String>('contact-check-${contact.uid}'),
-                      value: widget.controller.isChecked(contact.uid),
-                      visualDensity: VisualDensity.compact,
-                      materialTapTargetSize: MaterialTapTargetSize.shrinkWrap,
-                      onChanged: (bool? checked) => widget.controller
-                          .setChecked(contact.uid, checked ?? false),
-                    ),
+                  child: Row(
+                    mainAxisAlignment: MainAxisAlignment.center,
+                    children: <Widget>[
+                      Checkbox(
+                        key: ValueKey<String>('contact-check-${contact.uid}'),
+                        value: widget.controller.isChecked(contact.uid),
+                        visualDensity: VisualDensity.compact,
+                        materialTapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                        onChanged: (bool? checked) {
+                          widget.controller.toggleChecked(
+                            contact.uid,
+                            pageUids,
+                            range: HardwareKeyboard.instance.isShiftPressed,
+                          );
+                        },
+                      ),
+                      if (widget.onQuickDial != null)
+                        _QuickDialButton(
+                          uid: contact.uid,
+                          onTap: () => widget.onQuickDial!(contact),
+                        ),
+                    ],
                   ),
                 ),
                 SizedBox(width: _effectiveGap),
@@ -863,6 +936,49 @@ class _ColumnResizeHandleState extends State<_ColumnResizeHandle> {
             width: 2,
             height: 18,
             color: _hovered ? const Color(0xFF98A2B3) : const Color(0x00000000),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+/// 行内 Hover 才显现的快捷拨号按钮（加入本次拨号队列）。
+class _QuickDialButton extends StatefulWidget {
+  const _QuickDialButton({required this.uid, required this.onTap});
+
+  final String uid;
+  final VoidCallback onTap;
+
+  @override
+  State<_QuickDialButton> createState() => _QuickDialButtonState();
+}
+
+class _QuickDialButtonState extends State<_QuickDialButton> {
+  bool _hovered = false;
+
+  @override
+  Widget build(BuildContext context) {
+    return MouseRegion(
+      cursor: SystemMouseCursors.click,
+      onEnter: (_) => setState(() => _hovered = true),
+      onExit: (_) => setState(() => _hovered = false),
+      child: Tooltip(
+        message: '加入拨号队列',
+        child: InkWell(
+          key: ValueKey<String>('contact-quick-dial-${widget.uid}'),
+          onTap: widget.onTap,
+          borderRadius: BorderRadius.circular(4),
+          child: SizedBox(
+            width: 24,
+            height: 24,
+            child: Icon(
+              Icons.phone_callback,
+              size: 15,
+              color: _hovered
+                  ? const Color(0xFF175CD3)
+                  : const Color(0xFFB8C0CC),
+            ),
           ),
         ),
       ),

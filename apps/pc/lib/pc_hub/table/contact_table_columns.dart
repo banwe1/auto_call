@@ -107,8 +107,8 @@ const List<ContactTableColumn> kContactTableColumns = <ContactTableColumn>[
   ),
 ];
 
-/// 固定在最左侧的复选框列宽。
-const double kCheckboxColumnWidth = 40;
+/// 固定在最左侧的复选框列宽（需容纳复选框 + 批量菜单 + 快捷拨号按钮）。
+const double kCheckboxColumnWidth = 80;
 
 /// 相邻列单元格之间的横向留白（列间距），不新增竖线。
 const double kColumnGap = 8;

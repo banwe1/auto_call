@@ -1,3 +1,5 @@
+import 'dart:math' as math;
+
 import 'package:auto_call_contract/auto_call_contract.dart';
 import 'package:flutter/foundation.dart';
 
@@ -17,17 +19,54 @@ class ContactTableController extends ChangeNotifier {
   final Set<String> _checkedUids = <String>{};
   final List<ContactTableUndoEntry> _undoStack = <ContactTableUndoEntry>[];
 
+  /// Shift 范围选择的起点（当前页内的 UID）。
+  String? _anchorUid;
+
   static const int _undoLimit = 50;
 
   bool isChecked(String uid) => _checkedUids.contains(uid);
 
   int get checkedCount => _checkedUids.length;
 
+  String? get anchorUid => _anchorUid;
+
   void setChecked(String uid, bool checked) {
     final bool changed = checked
         ? _checkedUids.add(uid)
         : _checkedUids.remove(uid);
     if (changed) notifyListeners();
+  }
+
+  /// 点击行复选框：普通点击切换单行；[range] 为 true（Shift）时，
+  /// 从上次点击的锚点到当前行整段设为同一状态（仅限当前页）。
+  void toggleChecked(
+    String uid,
+    List<String> pageUids, {
+    bool range = false,
+  }) {
+    final String? anchor = _anchorUid;
+    if (range && anchor != null && anchor != uid) {
+      final int from = pageUids.indexOf(anchor);
+      final int to = pageUids.indexOf(uid);
+      if (from >= 0 && to >= 0) {
+        final bool checked = !isChecked(uid);
+        final int start = math.min(from, to);
+        final int end = math.max(from, to);
+        bool changed = false;
+        for (int i = start; i <= end; i++) {
+          changed =
+              (checked
+                  ? _checkedUids.add(pageUids[i])
+                  : _checkedUids.remove(pageUids[i])) ||
+              changed;
+        }
+        _anchorUid = uid;
+        if (changed) notifyListeners();
+        return;
+      }
+    }
+    _anchorUid = uid;
+    setChecked(uid, !isChecked(uid));
   }
 
   /// 表头全选 / 取消全选。
@@ -42,6 +81,7 @@ class ContactTableController extends ChangeNotifier {
   }
 
   void clearChecked() {
+    _anchorUid = null;
     if (_checkedUids.isEmpty) return;
     _checkedUids.clear();
     notifyListeners();
