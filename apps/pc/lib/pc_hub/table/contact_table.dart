@@ -352,51 +352,71 @@ class _ContactTableState extends State<ContactTable> {
                       child: _buildFrozenList(heights, widths),
                     ),
                     Expanded(
+                      // 纵向滚动条固定贴视口最右侧：由外层 Scrollbar 驱动 _rightV。
+                      // 内部 ListView 的自动滚动条会挂在横向内容右边缘（内容比视口宽时
+                      // 被推到视口外），因此下面用 ScrollConfiguration 关掉它。
                       child: Scrollbar(
-                        controller: _bodyH,
+                        controller: _rightV,
                         thumbVisibility: true,
                         interactive: true,
-                        scrollbarOrientation: ScrollbarOrientation.bottom,
-                        child: Listener(
-                          onPointerSignal: _onBodyPointerSignal,
-                          child: _horizontalScrollView(
-                            controller: _bodyH,
-                            child: SizedBox(
-                              width: _scrollTotalWidth,
-                              child: ListView.builder(
-                                controller: _rightV,
-                                itemCount: widget.rows.length,
-                                itemBuilder: (BuildContext context, int index) {
-                                  final CustomerContact contact =
-                                      widget.rows[index];
-                                  return ContactTableRow(
-                                    key: ValueKey<String>(contact.uid),
-                                    contact: contact,
-                                    height: heights[index],
-                                    zebra: index.isOdd,
-                                    today: widget.today,
-                                    onEdit: widget.onEditRequested,
-                                    onCellCommit: widget.onCellCommit,
-                                    onRecordAppend: widget.onRecordAppend,
-                                    onRecordDelete: widget.onRecordDelete,
-                                    autoEditKey:
-                                        widget.autoEditUid == contact.uid
-                                        ? 'name'
-                                        : null,
-                                    columns: _scrollColumns,
-                                    dataFontFamily: widget.dataFontFamily,
-                                    dataFontSize: widget.dataFontSize,
-                                    recordsMaxLines: widget.recordsMaxLines,
-                                    showGridBorders: widget.showGridBorders,
-                                    dataAreaBackground:
-                                        widget.dataAreaBackground,
-                                    widths: <String, double>{
-                                      for (final ContactTableColumn c
-                                          in _scrollColumns)
-                                        c.key: widths[c.key] ?? c.width,
-                                    },
-                                  );
-                                },
+                        scrollbarOrientation: ScrollbarOrientation.right,
+                        child: Scrollbar(
+                          controller: _bodyH,
+                          thumbVisibility: true,
+                          interactive: true,
+                          scrollbarOrientation: ScrollbarOrientation.bottom,
+                          child: Listener(
+                            onPointerSignal: _onBodyPointerSignal,
+                            child: _horizontalScrollView(
+                              controller: _bodyH,
+                              child: SizedBox(
+                                width: _scrollTotalWidth,
+                                child: ScrollConfiguration(
+                                  behavior: ScrollConfiguration.of(context)
+                                      .copyWith(scrollbars: false),
+                                  child: ListView.builder(
+                                    controller: _rightV,
+                                    itemCount: widget.rows.length,
+                                    itemBuilder:
+                                        (BuildContext context, int index) {
+                                          final CustomerContact contact =
+                                              widget.rows[index];
+                                          return ContactTableRow(
+                                            key: ValueKey<String>(contact.uid),
+                                            contact: contact,
+                                            height: heights[index],
+                                            zebra: index.isOdd,
+                                            today: widget.today,
+                                            onEdit: widget.onEditRequested,
+                                            onCellCommit: widget.onCellCommit,
+                                            onRecordAppend:
+                                                widget.onRecordAppend,
+                                            onRecordDelete:
+                                                widget.onRecordDelete,
+                                            autoEditKey:
+                                                widget.autoEditUid ==
+                                                    contact.uid
+                                                ? 'name'
+                                                : null,
+                                            columns: _scrollColumns,
+                                            dataFontFamily:
+                                                widget.dataFontFamily,
+                                            dataFontSize: widget.dataFontSize,
+                                            recordsMaxLines:
+                                                widget.recordsMaxLines,
+                                            showGridBorders:
+                                                widget.showGridBorders,
+                                            dataAreaBackground:
+                                                widget.dataAreaBackground,
+                                            widths: <String, double>{
+                                              for (final ContactTableColumn c
+                                                  in _scrollColumns)
+                                                c.key: widths[c.key] ?? c.width,
+                                            },
+                                          );
+                                        },
+                                  ),
+                                ),
                               ),
                             ),
                           ),

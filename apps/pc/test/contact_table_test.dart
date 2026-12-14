@@ -229,6 +229,46 @@ void main() {
     expect(find.byType(Scrollbar), findsWidgets);
   });
 
+  testWidgets('竖向滚动条只在视口最右侧且不随横向内容移动', (WidgetTester tester) async {
+    final ContactTableController controller = ContactTableController();
+    addTearDown(controller.dispose);
+    final List<CustomerContact> rows = List<CustomerContact>.generate(
+      30,
+      (int i) => _contact(uid: 'u$i', name: '客户$i'),
+    );
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Scaffold(
+          body: SizedBox(
+            // 远窄于总列宽：必然横向溢出，用来验证滚动条不会被内容带到视口外。
+            width: 700,
+            height: 360,
+            child: ContactTable(
+              rows: rows,
+              controller: controller,
+              onEditRequested: (CustomerContact _) {},
+            ),
+          ),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    final Finder verticalBars = find.byWidgetPredicate(
+      (Widget w) =>
+          w is Scrollbar &&
+          w.scrollbarOrientation == ScrollbarOrientation.right &&
+          w.thumbVisibility == true,
+    );
+    // 全表只保留一条可见的纵向滚动条（左侧固定列的自带滚动条已关闭）。
+    expect(verticalBars, findsOneWidget);
+
+    final Rect tableRect = tester.getRect(find.byType(ContactTable));
+    final Rect barRect = tester.getRect(verticalBars);
+    expect(barRect.right, moreOrLessEquals(tableRect.right, epsilon: 2));
+    expect(barRect.bottom, lessThanOrEqualTo(tableRect.bottom));
+  });
+
   testWidgets('控制器维护勾选与业务撤销栈', (WidgetTester tester) async {
     final ContactTableController controller = ContactTableController();
     addTearDown(controller.dispose);
