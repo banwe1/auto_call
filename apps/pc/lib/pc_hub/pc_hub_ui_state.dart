@@ -25,6 +25,10 @@ class PcHubUiState {
     this.eyeCareColor = 0xFFC7EDCC,
     this.autoLockMinutes = 5,
     this.recordsMaxLines = 10,
+    this.extraTags = const <String>[],
+    this.dialMaxItems = 10,
+    this.dialAutoStart = true,
+    this.dialLastDeviceIds = const <String>[],
   });
 
   /// 列字段 → 列宽（逻辑像素）。
@@ -84,6 +88,18 @@ class PcHubUiState {
   /// 跟进记录单元格最大显示行数（5/10/15/20/30，默认 10）。
   final int recordsMaxLines;
 
+  /// `+` 新建的空工作表页签（无数据也要在重启后恢复并可见）。
+  final List<String> extraTags;
+
+  /// 发送拨号任务默认取号数量（1–999，默认 10）。
+  final int dialMaxItems;
+
+  /// 发送拨号任务默认执行方式：true=立即拨号，false=只生成批次。
+  final bool dialAutoStart;
+
+  /// 上次发送拨号任务选中的目标手机（deviceId），用于下次默认勾选。
+  final List<String> dialLastDeviceIds;
+
   /// 默认状态（首次启动或状态文件损坏时使用）。
   static const PcHubUiState empty = PcHubUiState();
 
@@ -107,6 +123,10 @@ class PcHubUiState {
     int? eyeCareColor,
     int? autoLockMinutes,
     int? recordsMaxLines,
+    List<String>? extraTags,
+    int? dialMaxItems,
+    bool? dialAutoStart,
+    List<String>? dialLastDeviceIds,
   }) {
     return PcHubUiState(
       columnWidths: columnWidths ?? this.columnWidths,
@@ -128,12 +148,16 @@ class PcHubUiState {
       eyeCareColor: eyeCareColor ?? this.eyeCareColor,
       autoLockMinutes: autoLockMinutes ?? this.autoLockMinutes,
       recordsMaxLines: recordsMaxLines ?? this.recordsMaxLines,
+      extraTags: extraTags ?? this.extraTags,
+      dialMaxItems: dialMaxItems ?? this.dialMaxItems,
+      dialAutoStart: dialAutoStart ?? this.dialAutoStart,
+      dialLastDeviceIds: dialLastDeviceIds ?? this.dialLastDeviceIds,
     );
   }
 
   Map<String, dynamic> toJson() {
     return <String, dynamic>{
-      'version': 6,
+      'version': 7,
       'columnWidths': columnWidths,
       'columnOrder': columnOrder,
       'sortKeys': sortKeys,
@@ -153,6 +177,10 @@ class PcHubUiState {
       'eyeCareColor': eyeCareColor,
       'autoLockMinutes': autoLockMinutes,
       'recordsMaxLines': recordsMaxLines,
+      'extraTags': extraTags,
+      'dialMaxItems': dialMaxItems,
+      'dialAutoStart': dialAutoStart,
+      'dialLastDeviceIds': dialLastDeviceIds,
     };
   }
 
@@ -261,6 +289,32 @@ class PcHubUiState {
       _ => 10,
     };
 
+    final List<String> extraTags = <String>[];
+    final Object? rawExtraTags = json['extraTags'];
+    if (rawExtraTags is List) {
+      for (final Object? item in rawExtraTags) {
+        final String tag = item is String ? item.trim() : '';
+        if (tag.isNotEmpty && !extraTags.contains(tag)) extraTags.add(tag);
+      }
+    }
+
+    final int dialMaxItems = switch (json['dialMaxItems']) {
+      final num value when value >= 1 && value <= 999 => value.toInt(),
+      _ => 10,
+    };
+    final bool dialAutoStart = json['dialAutoStart'] != false;
+
+    final List<String> dialLastDeviceIds = <String>[];
+    final Object? rawDialDevices = json['dialLastDeviceIds'];
+    if (rawDialDevices is List) {
+      for (final Object? item in rawDialDevices) {
+        final String id = item is String ? item.trim() : '';
+        if (id.isNotEmpty && !dialLastDeviceIds.contains(id)) {
+          dialLastDeviceIds.add(id);
+        }
+      }
+    }
+
     return PcHubUiState(
       columnWidths: widths,
       columnOrder: order,
@@ -285,6 +339,10 @@ class PcHubUiState {
       eyeCareColor: eyeCareColor,
       autoLockMinutes: autoLockMinutes,
       recordsMaxLines: recordsMaxLines,
+      extraTags: extraTags,
+      dialMaxItems: dialMaxItems,
+      dialAutoStart: dialAutoStart,
+      dialLastDeviceIds: dialLastDeviceIds,
     );
   }
 
@@ -307,6 +365,10 @@ class PcHubUiState {
         eyeCareColor == other.eyeCareColor &&
         autoLockMinutes == other.autoLockMinutes &&
         recordsMaxLines == other.recordsMaxLines &&
+        _listEquals(extraTags, other.extraTags) &&
+        dialMaxItems == other.dialMaxItems &&
+        dialAutoStart == other.dialAutoStart &&
+        _listEquals(dialLastDeviceIds, other.dialLastDeviceIds) &&
         _mapEquals(columnWidths, other.columnWidths) &&
         _listEquals(columnOrder, other.columnOrder) &&
         _listEquals(sortKeys, other.sortKeys) &&
@@ -314,7 +376,7 @@ class PcHubUiState {
   }
 
   @override
-  int get hashCode => Object.hash(
+  int get hashCode => Object.hashAll(<Object?>[
     showFilterRow,
     searchExpanded,
     activeTag,
@@ -330,6 +392,10 @@ class PcHubUiState {
     eyeCareColor,
     autoLockMinutes,
     recordsMaxLines,
+    Object.hashAll(extraTags),
+    dialMaxItems,
+    dialAutoStart,
+    Object.hashAll(dialLastDeviceIds),
     Object.hashAll(columnOrder),
     Object.hashAll(sortKeys),
     Object.hashAll(hiddenColumns),
@@ -338,7 +404,7 @@ class PcHubUiState {
         (MapEntry<String, double> entry) => '${entry.key}=${entry.value}',
       ),
     ),
-  );
+  ]);
 
   static bool _listEquals(List<String> a, List<String> b) {
     if (a.length != b.length) return false;
