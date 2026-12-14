@@ -123,7 +123,9 @@ const double kCellVerticalPadding = 12;
 const double kMinRowHeight = 44;
 
 /// 冻结（固定在最左侧、不随横向滚动）的列 key。
-const Set<String> kFrozenColumnKeys = <String>{'name'};
+///
+/// 与 WPS 表格一致：数据列默认不冻结，仅左侧复选框列固定；姓名随横向滚动。
+const Set<String> kFrozenColumnKeys = <String>{};
 
 /// 冻结列（不含复选框列），按定义顺序。
 final List<ContactTableColumn> kFrozenColumns = kContactTableColumns
@@ -217,6 +219,15 @@ Color? contactStatusForeground(CustomerContact contact, {DateTime? today}) {
   if (diff == 1) return const Color(0xFF8A6D00);
   return null;
 }
+
+/// 状态染色的 4 个列：联系时间 / 间隔 / 下次联系 / 提醒。
+/// 状态色只作用于这些列（不再整行染色），其余列保持默认文字色。
+const Set<String> kContactStatusColumnKeys = <String>{
+  'contactAt',
+  'intervalDays',
+  'nextAt',
+  'reminder',
+};
 
 /// 提醒差值（天）：负数逾期、0 今天、正数未来；无下次联系返回 null。
 int? contactReminderDiff(CustomerContact contact, {DateTime? today}) {

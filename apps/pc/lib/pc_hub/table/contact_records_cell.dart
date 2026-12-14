@@ -1,6 +1,7 @@
 import 'package:auto_call_pc/pc_hub/contact_grid_adapter.dart';
 import 'package:auto_call_pc/pc_hub/table/contact_records_view_model.dart';
 import 'package:auto_call_pc/pc_hub/table/contact_table_columns.dart';
+import 'package:flutter/gestures.dart';
 import 'package:material_ui/material_ui.dart';
 
 /// 跟进记录单元格：逐条展示记录（Hover 才显示单条移除图标），
@@ -125,6 +126,25 @@ class _RecordsCellState extends State<RecordsCell> {
     }
   }
 
+  /// 悬停且溢出时用 [PointerSignalResolver] 把滚轮“截留”在本单元格：
+  /// 只有该方向还能继续滚动时才注册（消费事件）；到顶/到底时不注册，
+  /// 让事件冒泡给外层表格继续滚动，避免“卡在单元格边缘”。
+  void _handlePointerSignal(PointerSignalEvent event) {
+    if (event is! PointerScrollEvent) return;
+    if (!_hovered || !_overflow || !_scroll.hasClients) return;
+    final ScrollPosition position = _scroll.position;
+    final double target = (position.pixels + event.scrollDelta.dy)
+        .clamp(position.minScrollExtent, position.maxScrollExtent)
+        .toDouble();
+    // 该方向已无法移动（顶/底）→ 不消费，交给外层页面。
+    if ((target - position.pixels).abs() < 0.01) return;
+    GestureBinding.instance.pointerSignalResolver.register(event, (
+      PointerSignalEvent _,
+    ) {
+      if (_scroll.hasClients) _scroll.jumpTo(target);
+    });
+  }
+
   @override
   void dispose() {
     _focus.dispose();
@@ -231,26 +251,31 @@ class _RecordsCellState extends State<RecordsCell> {
     );
     final Widget scrollBody = SingleChildScrollView(
       controller: _scroll,
-      physics: _hovered && _overflow
-          ? const _EdgeAwareClamp()
-          : const NeverScrollableScrollPhysics(),
+      // 由外层 Listener + PointerSignalResolver 手动接管滚轮（可判方向），
+      // Scrollable 自身不处理指针信号。
+      physics: const NeverScrollableScrollPhysics(),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         mainAxisSize: MainAxisSize.min,
         children: lines,
       ),
     );
+    final Widget scrollArea = Listener(
+      behavior: HitTestBehavior.translucent,
+      onPointerSignal: _handlePointerSignal,
+      child: Scrollbar(
+        controller: _scroll,
+        thumbVisibility: _hovered && _overflow,
+        thickness: 3,
+        radius: const Radius.circular(2),
+        child: scrollBody,
+      ),
+    );
     final Widget recordsArea = ConstrainedBox(
       constraints: BoxConstraints(maxHeight: viewportMax),
       child: Stack(
         children: <Widget>[
-          Scrollbar(
-            controller: _scroll,
-            thumbVisibility: _hovered && _overflow,
-            thickness: 3,
-            radius: const Radius.circular(2),
-            child: scrollBody,
-          ),
+          scrollArea,
           if (_overflow && !_atTop)
             Positioned(
               top: 0,
@@ -345,7 +370,15 @@ class _RecordsCellState extends State<RecordsCell> {
             mainAxisSize: MainAxisSize.min,
             children: <Widget>[
               if (entries.isNotEmpty) recordsArea,
-              if (widget.canEdit) addHint,
+              if (widget.canEdit)
+                IgnorePointer(
+                  ignoring: !_hovered,
+                  child: AnimatedOpacity(
+                    opacity: _hovered ? 1 : 0,
+                    duration: const Duration(milliseconds: 120),
+                    child: addHint,
+                  ),
+                ),
             ],
           ),
         ),
@@ -453,22 +486,5 @@ class _RecordsCellState extends State<RecordsCell> {
         child: target,
       ),
     );
-  }
-}
-
-/// 悬停且溢出时接管滚轮，但到顶/到底时主动放弃，让外层页面继续滚动。
-class _EdgeAwareClamp extends ClampingScrollPhysics {
-  const _EdgeAwareClamp({super.parent});
-
-  @override
-  _EdgeAwareClamp applyTo(ScrollPhysics? ancestor) =>
-      _EdgeAwareClamp(parent: buildParent(ancestor));
-
-  @override
-  bool shouldAcceptUserOffset(ScrollMetrics position) {
-    final double min = position.minScrollExtent;
-    final double max = position.maxScrollExtent;
-    if (max - min <= 0.5) return false;
-    return position.pixels > min + 0.5 && position.pixels < max - 0.5;
   }
 }

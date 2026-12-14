@@ -848,29 +848,44 @@ class _PcHubHomePageState extends State<PcHubHomePage> {
     return '${value.month}-${value.day} $hh:$mm';
   }
 
-  Widget _buildSyncStatusLine() {
+  /// 右上角连接/同步状态（替代原底部“Hub 运行中·等待手机连接”状态行），
+  /// 把纵向空间还给表格；信息与底部行等价，悬停可看上次接收时间。
+  Widget _buildTopRightStatus() {
     final bool running = _server.running;
     final int online = _server.onlineDeviceCount;
+    final DateTime? last = _server.lastRecordsReceivedAt;
+    final Color color = running
+        ? const Color(0xFF12B76A)
+        : const Color(0xFFB42318);
+    final IconData icon = !running
+        ? Icons.cloud_off
+        : (online > 0 ? Icons.sync : Icons.hourglass_empty);
     final String text;
     if (!running) {
       text = '服务未启动';
     } else if (online == 0) {
-      text = 'Hub 运行中 · 等待手机连接';
+      text = '等待手机连接';
+    } else if (last == null) {
+      text = '在线手机 $online';
     } else {
-      text = '自动同步运行中 · 上次接收数据：${_relativeTime(_server.lastRecordsReceivedAt)}';
+      text = '在线手机 $online · ${_relativeTime(last)}';
     }
-    final Color color = running
-        ? const Color(0xFF12B76A)
-        : const Color(0xFFB42318);
     return Padding(
-      padding: const EdgeInsets.only(top: 4, bottom: 2),
-      child: Row(
-        mainAxisAlignment: MainAxisAlignment.end,
-        children: <Widget>[
-          Icon(running ? Icons.sync : Icons.cloud_off, size: 14, color: color),
-          const SizedBox(width: 6),
-          Text(text, style: TextStyle(fontSize: 12, color: color)),
-        ],
+      padding: const EdgeInsets.only(right: 12),
+      child: Center(
+        child: Tooltip(
+          message: running
+              ? '自动同步运行中 · 上次接收数据：${_relativeTime(last)}'
+              : '服务未启动',
+          child: Row(
+            mainAxisSize: MainAxisSize.min,
+            children: <Widget>[
+              Icon(icon, size: 14, color: color),
+              const SizedBox(width: 5),
+              Text(text, style: TextStyle(fontSize: 12, color: color)),
+            ],
+          ),
+        ),
       ),
     );
   }
@@ -1118,7 +1133,7 @@ class _PcHubHomePageState extends State<PcHubHomePage> {
     return order;
   }
 
-  /// 列顺序调整：仅重排可滚动列，冻结列（姓名）保持固定。
+  /// 列顺序调整：重排可滚动列；当前无冻结数据列（仅左侧复选框列固定）。
   void _handleColumnReordered(int oldIndex, int newIndex) {
     final List<String> order = _currentColumnOrder();
     final List<String> scroll = order
@@ -1770,9 +1785,8 @@ class _PcHubHomePageState extends State<PcHubHomePage> {
     final List<CustomerContact> pageRows = _withDraftRow(_pageRows(visible));
     final int pages = _pagesFor(visible.length);
     return Scaffold(
-      backgroundColor: _viewState.eyeCareEnabled
-          ? Color(_viewState.eyeCareColor)
-          : null,
+      // 护眼模式只作用于表格数据区（见下方 dataAreaBackground），
+      // 页面背景（工具栏/页签/状态栏等）保持主题默认色。
       appBar: AppBar(
         toolbarHeight: 44,
         titleSpacing: 8,
@@ -1818,15 +1832,7 @@ class _PcHubHomePageState extends State<PcHubHomePage> {
               ),
             ),
           ),
-          Padding(
-            padding: const EdgeInsets.only(right: 12),
-            child: Center(
-              child: Text(
-                '在线手机 ${_server.onlineDeviceCount}',
-                style: const TextStyle(fontSize: 12, color: Color(0xFF12B76A)),
-              ),
-            ),
-          ),
+          _buildTopRightStatus(),
         ],
       ),
       body: Padding(
@@ -1889,7 +1895,6 @@ class _PcHubHomePageState extends State<PcHubHomePage> {
                   ),
                 ),
               ),
-            _buildSyncStatusLine(),
             _buildBottomBar(tags, activeTag, visible.length, pages),
           ],
         ),

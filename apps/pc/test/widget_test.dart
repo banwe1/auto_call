@@ -551,7 +551,9 @@ void main() {
 
     // 行内把 B 改成 A0：若仍实时排序会跳到最前；期望保持原位置不变。
     await tester.tap(find.text('B'));
-    await tester.pump();
+    // 姓名现位于可滚动区，与其他可编辑列一致：行内双击=整行编辑弹窗，
+    // 单击内联编辑需等双击判定窗口（约 300ms）结束后才生效。
+    await tester.pump(const Duration(milliseconds: 350));
     await tester.enterText(find.byType(TextField).first, 'A0');
     await tester.testTextInput.receiveAction(TextInputAction.done);
     await tester.pump();

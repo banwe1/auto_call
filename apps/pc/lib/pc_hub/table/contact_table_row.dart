@@ -151,11 +151,11 @@ class _ContactTableRowState extends State<ContactTableRow> {
 
   Widget _buildCell(ContactTableColumn column) {
     final double width = widget.widths[column.key] ?? column.width;
-    // 整行文字按状态染色（逾期红 / 今天紫 / 明天黄）。
-    final Color? rowForeground = contactStatusForeground(
-      widget.contact,
-      today: widget.today,
-    );
+    // 状态色只作用于「联系时间/间隔/下次联系/提醒」4 列，其余列不染色。
+    final Color? statusForeground =
+        kContactStatusColumnKeys.contains(column.key)
+        ? contactStatusForeground(widget.contact, today: widget.today)
+        : null;
 
     // 跟进记录列：逐条展示，点按就地追加（无二级弹窗），Hover 显示移除图标。
     if (column.key == 'records' ||
@@ -173,7 +173,7 @@ class _ContactTableRowState extends State<ContactTableRow> {
           fontFamily: widget.dataFontFamily,
           fontSize: widget.dataFontSize,
           maxLines: widget.recordsMaxLines,
-          foreground: rowForeground,
+          foreground: statusForeground,
           onAppend: (String text) =>
               widget.onRecordAppend?.call(widget.contact, column.key, text),
           onDelete: (int index) =>
@@ -197,13 +197,13 @@ class _ContactTableRowState extends State<ContactTableRow> {
             vertical: kCellVerticalPadding,
           ),
           alignment: Alignment.center,
-          child: (bg != null && rowForeground != null && text.isNotEmpty)
+          child: (bg != null && statusForeground != null && text.isNotEmpty)
               ? StatusBadge(
                   text: text,
-                  foreground: rowForeground,
+                  foreground: statusForeground,
                   background: bg,
                 )
-              : _tooltipText(text, column.align, rowForeground ?? _text),
+              : _tooltipText(text, column.align, statusForeground ?? _text),
         ),
       );
     }
@@ -218,7 +218,7 @@ class _ContactTableRowState extends State<ContactTableRow> {
               widget.onCellCommit?.call(widget.contact, column, value),
           align: column.align,
           multiline: column.key == 'remark',
-          foreground: rowForeground,
+          foreground: statusForeground,
           startEditing: widget.autoEditKey == column.key,
           fontFamily: widget.dataFontFamily,
           fontSize: widget.dataFontSize,
@@ -235,7 +235,7 @@ class _ContactTableRowState extends State<ContactTableRow> {
         vertical: kCellVerticalPadding,
       ),
       alignment: _alignmentOf(column),
-      child: _tooltipText(text, column.align, rowForeground ?? _text),
+      child: _tooltipText(text, column.align, statusForeground ?? _text),
     );
   }
 

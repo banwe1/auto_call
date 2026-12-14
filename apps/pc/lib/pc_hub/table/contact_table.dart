@@ -539,59 +539,61 @@ class _ContactTableState extends State<ContactTable> {
     );
   }
 
-  /// 左侧固定区：复选框列 + 冻结列（姓名），不随横向滚动。
+  /// 左侧固定区：复选框列 + 冻结列（当前无冻结数据列，仅复选框列固定）。
   Widget _buildFrozenList(List<double> heights, Map<String, double> widths) {
-    return ListView.builder(
-      controller: _leftV,
-      itemCount: widget.rows.length,
-      itemBuilder: (BuildContext context, int index) {
-        final CustomerContact contact = widget.rows[index];
-        final Color base = widget.dataAreaBackground ?? Colors.white;
-        final Color zebraColor = widget.dataAreaBackground == null
-            ? _zebra
-            : Color.alphaBlend(_zebra.withValues(alpha: 0.45), base);
-        final Color background = index.isOdd ? zebraColor : base;
-        return Container(
-          height: heights[index],
-          decoration: BoxDecoration(
-            color: background,
-            border: Border(
-              bottom: BorderSide(
-                color: widget.showGridBorders ? _gridLine : _cellRule,
+    // 隐藏固定列自身的纵向滚动条，全表只在最右侧保留一条（与 WPS 一致）。
+    return ScrollConfiguration(
+      behavior: ScrollConfiguration.of(context).copyWith(scrollbars: false),
+      child: ListView.builder(
+        controller: _leftV,
+        itemCount: widget.rows.length,
+        itemBuilder: (BuildContext context, int index) {
+          final CustomerContact contact = widget.rows[index];
+          final Color base = widget.dataAreaBackground ?? Colors.white;
+          final Color zebraColor = widget.dataAreaBackground == null
+              ? _zebra
+              : Color.alphaBlend(_zebra.withValues(alpha: 0.45), base);
+          final Color background = index.isOdd ? zebraColor : base;
+          return Container(
+            height: heights[index],
+            decoration: BoxDecoration(
+              color: background,
+              border: Border(
+                bottom: BorderSide(
+                  color: widget.showGridBorders ? _gridLine : _cellRule,
+                ),
               ),
             ),
-          ),
-          child: Row(
-            children: <Widget>[
-              SizedBox(
-                width: kCheckboxColumnWidth,
-                child: Center(
-                  child: Checkbox(
-                    key: ValueKey<String>('contact-check-${contact.uid}'),
-                    value: widget.controller.isChecked(contact.uid),
-                    visualDensity: VisualDensity.compact,
-                    materialTapTargetSize: MaterialTapTargetSize.shrinkWrap,
-                    onChanged: (bool? checked) => widget.controller.setChecked(
-                      contact.uid,
-                      checked ?? false,
+            child: Row(
+              children: <Widget>[
+                SizedBox(
+                  width: kCheckboxColumnWidth,
+                  child: Center(
+                    child: Checkbox(
+                      key: ValueKey<String>('contact-check-${contact.uid}'),
+                      value: widget.controller.isChecked(contact.uid),
+                      visualDensity: VisualDensity.compact,
+                      materialTapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                      onChanged: (bool? checked) => widget.controller
+                          .setChecked(contact.uid, checked ?? false),
                     ),
                   ),
                 ),
-              ),
-              SizedBox(width: _effectiveGap),
-              for (final ContactTableColumn column in _frozenColumns) ...[
-                _withRightBorder(
-                  SizedBox(
-                    width: widths[column.key] ?? column.width,
-                    child: _frozenCell(column, contact),
-                  ),
-                ),
                 SizedBox(width: _effectiveGap),
+                for (final ContactTableColumn column in _frozenColumns) ...[
+                  _withRightBorder(
+                    SizedBox(
+                      width: widths[column.key] ?? column.width,
+                      child: _frozenCell(column, contact),
+                    ),
+                  ),
+                  SizedBox(width: _effectiveGap),
+                ],
               ],
-            ],
-          ),
-        );
-      },
+            ),
+          );
+        },
+      ),
     );
   }
 
