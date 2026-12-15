@@ -78,6 +78,12 @@ class SyncProtocol {
   /// 上行：手机完成强制同步后的回执。
   static const String msgSyncRequestAck = 'sync_request_ack';
 
+  /// 下行：PC 请求手机擦除本地业务数据与配对信息。
+  static const String msgWipeRequest = 'wipe_request';
+
+  /// 上行：手机完成远程擦除后的回执。
+  static const String msgWipeAck = 'wipe_ack';
+
   static const String msgPing = 'ping';
   static const String msgPong = 'pong';
 

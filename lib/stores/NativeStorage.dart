@@ -114,6 +114,14 @@ class StorageService {
     });
   }
 
+  /// 清空全部联系人（数据管理页与远程擦除使用）。
+  Future<void> clearAllCustomers() async {
+    final db = await isar;
+    await db.writeTxn(() async {
+      await db.customers.clear();
+    });
+  }
+
   Future<List<Customer>> searchCustomers(String query) async {
     final db = await isar;
     return await db.customers

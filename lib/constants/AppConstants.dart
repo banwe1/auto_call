@@ -11,9 +11,6 @@ class AppColors {
   static const Color SUCCESS = Color(0xFF4CAF50);
   static const Color WARNING = Color(0xFFFFC107);
   static const Color ERROR = Color(0xFFF44336);
-  static const Color TEAM_SPACE_BLUE = Color(0xFF4A78F0);
-  static const Color MEMBER_BTN_DARK = Color(0xFF2D2D3A);
-  static const Color VIP_GOLD = Color(0xFFFFD700);
 
   /// 跟进状态标签配色：初访蓝 / 意向绿 / 报价红 / 成交橙 / 流失黑
   static const Color FOLLOW_INITIAL = Color(0xFF2196F3);
@@ -36,25 +33,17 @@ class AppColors {
 /// 全局业务常量与文案配置
 class AppConstants {
   // 应用基本配置
-  static const String APP_NAME = '自动拨号';
+  static const String APP_NAME = '外呼助手';
+  static const String APP_NAME_EN = 'AutoCall';
+  static const String APP_SUBTITLE = '装饰行业电话管理与任务拨号';
+  static const String APP_VERSION = '0.2.0';
   static const double BORDER_RADIUS = 12.0;
   static const double PADDING = 16.0;
 
-  // 安全修复（.clinerules 二-密钥与凭证）：微信 SDK 配置不硬编码在源码中，改为构建期注入
-  //   本地：flutter run --dart-define=WECHAT_APP_ID=wx... --dart-define=WECHAT_UNIVERSAL_LINK=https://...
-  //   CI  ：仓库 Variables（WECHAT_APP_ID / WECHAT_UNIVERSAL_LINK）注入，见 .github/workflows/build-apk.yml
-  static const String WECHAT_APP_ID = String.fromEnvironment('WECHAT_APP_ID');
-  static const String WECHAT_UNIVERSAL_LINK =
-      String.fromEnvironment('WECHAT_UNIVERSAL_LINK');
-
   // 页面标题
-  static const String TITLE_DIAL = '自动拨号';
+  static const String TITLE_DIAL = '外呼助手';
   static const String TITLE_CUSTOMER = '客户管理';
   static const String TITLE_STATS = '拨打统计';
-  static const String TITLE_PROFILE = '个人中心';
-  static const String TITLE_LOGIN = '登录';
-  static const String TITLE_REGISTER = '注册';
-  static const String TITLE_USER_INFO = '个人信息';
 
   // 底部导航栏标签
   static const String NAV_DIAL = '拨号';
@@ -146,7 +135,6 @@ class AppConstants {
   static const String LABEL_INTERVAL_DAYS = '间隔（天）';
   static const String LABEL_NEXT_CONTACT = '下次联络';
   static const String LABEL_LAST_CALL = '上次通话';
-  static const String LABEL_LAST_RECORD = '最后一条跟进记录';
   static const String LABEL_FOLLOW_RECORDS = '跟进记录';
   static const String LABEL_PHONE1_RECORDS = '电话1跟进记录';
   static const String LABEL_PHONE2_RECORDS = '电话2跟进记录';
@@ -285,22 +273,10 @@ class AppConstants {
 
   /// 手机端与 PC Hub 的配对/同步入口
   static const String LABEL_PC_SYNC = '电脑同步';
+  static const String LABEL_DATA_MANAGEMENT = '数据管理';
   static const String LABEL_LAYOUT_SETTINGS = '布局设置';
   static const String LABEL_BLACKLIST = '黑名单';
-  static const String LABEL_SHARE_APP = '分享App';
-  static const String LABEL_PRIVACY_POLICY = '隐私政策';
-  static const String LABEL_CONTACT_SERVICE = '联系客服';
-  static const String LABEL_ABOUT_US = '关于我们';
-  static const String LABEL_INSTRUCTIONS = '使用说明';
-  static const String LABEL_SUPPORT = '好评支持';
-  static const String LABEL_TEAM_SPACE = '团队空间';
-  static const String LABEL_TEAM_SPACE_SUBTITLE = '数据统计、任务分配';
   static const String LABEL_SERVICE_CENTER = '服务中心';
-  static const String LABEL_MORE_SETTINGS = '更多设置';
-  static const String LABEL_BUY_MEMBER = '购买会员';
-  static const String LABEL_MEMBER_EXPIRED = '会员已过期';
-  static const String LABEL_PERSONAL_INFO = '个人信息';
-  static const String LABEL_LEARN_MORE = '了解更多';
   static const String LABEL_MANUAL_DIAL = '手动拨号';
   static const String LABEL_IMPORT_PHONE = '导入号码';
   static const String LABEL_REFRESH = '刷新';

@@ -70,7 +70,10 @@ class PcHubOutbox {
 
   /// 清空队列（解除配对时调用）。
   Future<void> clear() async {
-    if (_uids.isEmpty) return;
+    if (_uids.isEmpty) {
+      pendingCount.value = 0;
+      return;
+    }
     _uids.clear();
     await _persist();
   }

@@ -14,6 +14,7 @@ import 'CustomerSyncService.dart';
 import 'DeviceTelemetry.dart';
 import 'DialChannel.dart';
 import 'DialHistoryStore.dart';
+import 'MobileDataWiper.dart';
 import 'NumberMeta.dart';
 import 'PcHubAutoSync.dart';
 import 'PcHubClient.dart';
@@ -23,6 +24,8 @@ import 'PcHubManualSync.dart';
 import 'PcHubOutbox.dart';
 import 'PcHubSettingsStore.dart';
 import 'PcHubSyncService.dart';
+import 'RemoteWipeCoordinator.dart';
+import 'RemoteWipeMarkerStore.dart';
 
 /// 设置存储单例：配对页与自动同步共用同一实例，避免缓存不一致。
 final pcHubSettingsStoreProvider = Provider<PcHubSettingsStore>(
@@ -36,6 +39,32 @@ final pcHubOutboxProvider = Provider<PcHubOutbox>((ref) => PcHubOutbox());
 final callLogCacheStoreProvider = Provider<CallLogCacheStore>(
   (ref) => CallLogCacheStore(),
 );
+
+/// 远程擦除恢复标记单例。
+final remoteWipeMarkerStoreProvider = Provider<RemoteWipeMarkerStore>(
+  (ref) => RemoteWipeMarkerStore(),
+);
+
+/// 手机端统一数据擦除服务。
+final mobileDataWiperProvider = Provider<MobileDataWiper>((ref) {
+  final StorageService storage = ref.watch(storageServiceProvider);
+  final BatchService batchService = ref.watch(batchServiceProvider);
+  final CallLogCacheStore callLogCache = ref.watch(callLogCacheStoreProvider);
+  final PcHubOutbox outbox = ref.watch(pcHubOutboxProvider);
+  final PcHubSettingsStore store = ref.watch(pcHubSettingsStoreProvider);
+  return MobileDataWiper(
+    clearCustomers: storage.clearAllCustomers,
+    clearBatches: batchService.clearAll,
+    clearCallLogs: callLogCache.clear,
+    clearOutbox: outbox.clear,
+    resetSyncState: store.resetSyncState,
+    clearPairing: store.clear,
+    onChanged: () async {
+      await ref.read(customerListProvider.notifier).loadCustomers();
+      await ref.read(batchProvider.notifier).refresh();
+    },
+  );
+});
 
 /// 汇总本地通话记录：原生拨号历史（事实源）∪ 应用层缓存（PC 拉回/补录）。
 ///
@@ -95,8 +124,29 @@ final pcHubAutoSyncProvider = Provider<PcHubAutoSync>((ref) {
   final StorageService storage = ref.watch(storageServiceProvider);
   final PcHubSettingsStore store = ref.watch(pcHubSettingsStoreProvider);
   final PcHubOutbox outbox = ref.watch(pcHubOutboxProvider);
+  final MobileDataWiper wiper = ref.watch(mobileDataWiperProvider);
+  final RemoteWipeMarkerStore wipeMarker = ref.watch(
+    remoteWipeMarkerStoreProvider,
+  );
+
+  Future<void> refreshAfterWipe() async {
+    await ref.read(customerListProvider.notifier).loadCustomers();
+    await ref.read(batchProvider.notifier).refresh();
+  }
 
   late final PcHubAutoSync coordinator;
+  RemoteWipeCoordinator buildWipe(
+    void Function(Map<String, dynamic> message) send,
+  ) {
+    return RemoteWipeCoordinator(
+      autoSync: coordinator,
+      wiper: wiper,
+      markerStore: wipeMarker,
+      send: send,
+      onWiped: refreshAfterWipe,
+    );
+  }
+
   coordinator = PcHubAutoSync(
     loadSettings: store.load,
     loadIdentity: store.loadIdentity,
@@ -118,6 +168,7 @@ final pcHubAutoSyncProvider = Provider<PcHubAutoSync>((ref) {
         send: live.sendMessage,
       );
       live.onCommand = handler.handle;
+      live.onWipeRequest = buildWipe(live.sendMessage).handle;
     },
     runSync: (PcHubClient client) async {
       final PcHubSettings settings = await store.load();
@@ -157,6 +208,8 @@ final pcHubAutoSyncProvider = Provider<PcHubAutoSync>((ref) {
       }).map(NumberMeta.uidOf);
     },
   );
+  // 上次远程擦除若中途退出，启动时先补做，避免带着半清数据继续同步。
+  unawaited(buildWipe((_) {}).resumePendingWipeIfNeeded());
   ref.onDispose(() => unawaited(coordinator.dispose()));
   return coordinator;
 });

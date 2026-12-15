@@ -70,6 +70,7 @@ class PcHubLiveSync {
     this.reconnectMax = const Duration(seconds: 60),
     this.onCommand,
     this.onSyncRequest,
+    this.onWipeRequest,
     Future<String> Function()? deviceIdLoader,
     Future<String> Function()? deviceNameLoader,
     Future<Map<String, dynamic>> Function()? telemetryLoader,
@@ -106,6 +107,9 @@ class PcHubLiveSync {
 
   /// PC 请求手机立即执行 Push + Pull；返回 ok 与本次推/拉条数用于回执。
   Future<({bool ok, int pushed, int pulled})> Function()? onSyncRequest;
+
+  /// PC 下发远程擦除；处理器负责暂停同步、执行擦除并回执。
+  Future<void> Function(Map<String, dynamic> message)? onWipeRequest;
 
   /// 连接状态，供设置页展示。
   final ValueNotifier<PcHubLiveStatus> status =
@@ -315,6 +319,17 @@ class PcHubLiveSync {
       return;
     }
     if (type == SyncProtocol.msgHelloAck) return;
+    if (type == SyncProtocol.msgWipeRequest) {
+      final Future<void> Function(Map<String, dynamic>)? wipe = onWipeRequest;
+      if (wipe != null) {
+        unawaited(
+          wipe(body).catchError((Object error, StackTrace stack) {
+            debugPrint('PcHub wipe request failed: $error');
+          }),
+        );
+      }
+      return;
+    }
     if (type == SyncProtocol.msgSyncRequest) {
       unawaited(_handleSyncRequest(body));
       return;

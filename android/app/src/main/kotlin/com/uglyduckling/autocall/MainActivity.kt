@@ -100,7 +100,7 @@ class MainActivity : FlutterActivity() {
 
     /**
      * 安全修复（Aikido #29803807）：剥离外部可写进 Intent 的「入口」输入。
-     * 只清 data URI 与入口相关 extra；通知点击、无障碍回前台、fluwx 回调都只用自己的
+     * 只清 data URI 与入口相关 extra；通知点击、无障碍回前台都只用自己的
      * extra，不受影响。
      */
     private fun sanitizeLaunchIntent(launchIntent: Intent?) {

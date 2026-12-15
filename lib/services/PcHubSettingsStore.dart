@@ -214,6 +214,12 @@ class PcHubSettingsStore {
     }
   }
 
+  /// 只重置同步游标，不清业务数据与配对信息。
+  Future<void> resetSyncState() async {
+    final SharedPreferences prefs = await _preferences();
+    await prefs.remove(_keyLastSync);
+  }
+
   /// 最近使用：按 serverId 优先去重，最多 20 条，最新在前。
   Future<List<PcHubRecentServer>> loadRecentServers() async {
     final SharedPreferences prefs = await _preferences();

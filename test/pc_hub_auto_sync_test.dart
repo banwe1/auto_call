@@ -221,5 +221,33 @@ void main() {
       // 两次广播落在同一去抖窗口内，只同步一次。
       expect(runs, 1);
     });
+    test('远程擦除阻断普通同步，解除后恢复', () async {
+      int runs = 0;
+      final PcHubAutoSync coordinator = PcHubAutoSync(
+        loadSettings: () async => _paired(),
+        runSync: (PcHubClient client) async {
+          runs++;
+          return _noop;
+        },
+        pendingUids: () async => <String>[],
+        interval: const Duration(hours: 1),
+      );
+      addTearDown(coordinator.dispose);
+
+      await coordinator.start();
+      coordinator.setWipeBlocked(true);
+      expect(coordinator.wipeBlocked, isTrue);
+      final ({bool ok, int pushed, int pulled}) blocked =
+          await coordinator.forceSync();
+      expect(blocked.ok, isFalse);
+      await coordinator.syncNow();
+      expect(runs, 0);
+
+      coordinator.setWipeBlocked(false);
+      final ({bool ok, int pushed, int pulled}) resumed =
+          await coordinator.forceSync();
+      expect(resumed.ok, isTrue);
+      expect(runs, 1);
+    });
   });
 }

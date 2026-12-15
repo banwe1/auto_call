@@ -231,6 +231,13 @@ class BatchService {
     await _persist(batches);
   }
 
+  /// 清空全部批次（含墓碑），用于数据管理与远程擦除。
+  Future<void> clearAll() async {
+    _cache = <DialBatch>[];
+    final SharedPreferences prefs = await SharedPreferences.getInstance();
+    await prefs.remove(_key);
+  }
+
   /// 合并远端批次：按 id 幂等 upsert，远端的 updatedAt/version 更新才覆盖本地。
   Future<void> mergeRemote(Iterable<DialBatch> incoming) async {
     final List<DialBatch> batches = List<DialBatch>.from(await loadAll());

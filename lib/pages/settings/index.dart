@@ -1,30 +1,25 @@
 import 'package:auto_call/components/CommonToast.dart';
 import 'package:flutter/material.dart';
-import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 import '../../components/CustomAppBar.dart';
 import '../../components/GridItem.dart';
 import '../../constants/AppConstants.dart';
-import '../../viewmodels/AuthProvider.dart';
-import 'components/SettingsHeader.dart';
-import 'components/TeamSpaceCard.dart';
 import 'components/SettingsGridSection.dart';
 
-/// 设置与个人中心页面
-class SettingsPage extends ConsumerWidget {
+/// 设置页面
+class SettingsPage extends StatelessWidget {
   const SettingsPage({super.key});
 
   @override
-  Widget build(BuildContext context, WidgetRef ref) {
-    final authState = ref.watch(authProvider);
-    final isLoggedIn = authState.isAuthenticated;
-
-    // 更多设置项
-    final moreSettingsItems = [
+  Widget build(BuildContext context) {
+    // 服务中心项：保留实际业务入口，移除遗留的登录、会员和团队空间内容。
+    final serviceCenterItems = <Widget>[
       GridItem(AppConstants.LABEL_DIAL_SETTINGS, Icons.settings_phone,
           onTap: () => context.push('/dial-settings')),
       GridItem(AppConstants.LABEL_PC_SYNC, Icons.computer,
           onTap: () => context.push('/pc-sync')),
+      GridItem(AppConstants.LABEL_DATA_MANAGEMENT, Icons.storage_outlined,
+          onTap: () => context.push('/data-management')),
       GridItem(AppConstants.LABEL_ACCESSIBILITY, Icons.accessibility_new,
           onTap: () => context.push('/accessibility')),
       GridItem(AppConstants.LABEL_TAG_MANAGE, Icons.label_outline,
@@ -41,58 +36,40 @@ class SettingsPage extends ConsumerWidget {
       const GridItem(AppConstants.LABEL_BLACKLIST, Icons.block_flipped),
     ];
 
-    // 服务中心项
-    const serviceCenterItems = [
-      GridItem(AppConstants.LABEL_SHARE_APP, Icons.share),
-      GridItem(AppConstants.LABEL_PRIVACY_POLICY, Icons.lock_outline),
-      GridItem(AppConstants.LABEL_CONTACT_SERVICE, Icons.headset_mic_outlined),
-      GridItem(AppConstants.LABEL_ABOUT_US, Icons.info_outline),
-      GridItem(AppConstants.LABEL_INSTRUCTIONS, Icons.help_outline),
-      GridItem(AppConstants.LABEL_SUPPORT, Icons.thumb_up_alt),
-    ];
-
     return Scaffold(
-      appBar: CustomAppBar(
+      appBar: const CustomAppBar(
         title: '',
         showDefaultActions: false,
         showLeadingSearch: false,
-        actions: [
-          AppBarButton(
-            icon: Icons.person_outline,
-            label: AppConstants.LABEL_PERSONAL_INFO,
-            onPressed: () {
-              if (isLoggedIn) {
-                context.push('/profile');
-              } else {
-                context.push('/login');
-              }
-            },
-          ),
-        ],
       ),
       body: SingleChildScrollView(
         padding: const EdgeInsets.symmetric(horizontal: AppConstants.PADDING),
         child: Column(
           children: [
-            // 1. 用户信息 Header
-            const SettingsHeader(),
-            const SizedBox(height: 4),
-
-            // 2. 团队空间卡片
-            const TeamSpaceCard(),
-            const SizedBox(height: 8),
-
-            // 3. 服务中心
+            const Padding(
+              padding: EdgeInsets.symmetric(vertical: 12),
+              child: Column(
+                children: <Widget>[
+                  Text(
+                    AppConstants.APP_NAME,
+                    style: TextStyle(fontSize: 24, fontWeight: FontWeight.w700),
+                  ),
+                  SizedBox(height: 4),
+                  Text(
+                    AppConstants.APP_SUBTITLE,
+                    style: TextStyle(fontSize: 13, color: Color(0xFF667085)),
+                  ),
+                  SizedBox(height: 2),
+                  Text(
+                    '${AppConstants.APP_NAME_EN} · v${AppConstants.APP_VERSION}',
+                    style: TextStyle(fontSize: 12, color: Color(0xFF98A2B3)),
+                  ),
+                ],
+              ),
+            ),
             SettingsGridSection(
               title: AppConstants.LABEL_SERVICE_CENTER,
-              items: moreSettingsItems, // 拨号设置等属于服务/业务核心
-            ),
-            const SizedBox(height: 8),
-
-            // 4. 更多设置
-            const SettingsGridSection(
-              title: AppConstants.LABEL_MORE_SETTINGS,
-              items: serviceCenterItems, // 分享、关于等属于更多/通用设置
+              items: serviceCenterItems,
             ),
             const SizedBox(height: 16),
           ],

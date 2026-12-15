@@ -146,6 +146,34 @@ void main() {
     expect(ack['pulled'], 2);
   });
 
+  test('收到 wipe_request 时交给远程擦除处理器', () async {
+    final _FakeSocket socket = _FakeSocket();
+    final List<Map<String, dynamic>> handled = <Map<String, dynamic>>[];
+    final PcHubLiveSync sync = PcHubLiveSync(
+      endpoint: () async => Uri.parse('ws://127.0.0.1:1/ws'),
+      onRecords: (List<CustomerSyncRecord> records) async {},
+      connect: (Uri uri) async => socket,
+      heartbeat: const Duration(seconds: 30),
+      onWipeRequest: (Map<String, dynamic> message) async {
+        handled.add(message);
+      },
+    );
+    addTearDown(sync.dispose);
+
+    await sync.start();
+    socket.controller.add(
+      jsonEncode(<String, dynamic>{
+        'type': SyncProtocol.msgWipeRequest,
+        'wipeId': 'wipe-1',
+        'pullFirst': true,
+      }),
+    );
+    await Future<void>.delayed(const Duration(milliseconds: 20));
+    expect(handled, hasLength(1));
+    expect(handled.single['wipeId'], 'wipe-1');
+    expect(handled.single['pullFirst'], isTrue);
+  });
+
   test('连接后进入 online 并发送 ping', () async {
     final _FakeSocket socket = _FakeSocket();
     final PcHubLiveSync sync = PcHubLiveSync(

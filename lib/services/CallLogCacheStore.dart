@@ -63,4 +63,10 @@ class CallLogCacheStore {
     await saveAll(merged);
     return merged;
   }
+
+  /// 清空应用层通话记录缓存（系统通话记录只读，不在清理范围）。
+  Future<void> clear() async {
+    final SharedPreferences prefs = await _preferences();
+    await prefs.remove(storageKey);
+  }
 }

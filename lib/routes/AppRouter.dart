@@ -8,10 +8,9 @@ import '../pages/settings/components/AccessibilityPage.dart';
 import '../pages/settings/components/AssistSettingsPage.dart';
 import '../pages/settings/components/DialSettingsPage.dart';
 import '../pages/settings/components/PcSyncPage.dart';
+import '../pages/settings/components/DataManagementPage.dart';
 import '../pages/settings/components/SmsSettingsPage.dart';
 import '../pages/settings/components/TagManagePage.dart';
-import '../pages/login/index.dart';
-import '../pages/profile/index.dart';
 import '../pages/customer/AddCustomer.dart';
 import '../pages/customer/CustomerProfilePage.dart';
 import '../pages/todo/TodoPage.dart';
@@ -56,7 +55,7 @@ final router = GoRouter(
           path: '/customer',
           builder: (context, state) => const CustomerPage(),
         ),
-        // 3. 个人中心/设置页
+        // 3. 设置页
         GoRoute(
           path: '/settings',
           builder: (context, state) => const SettingsPage(),
@@ -102,23 +101,17 @@ final router = GoRouter(
       parentNavigatorKey: _rootNavigatorKey,
       builder: (context, state) => const PcSyncPage(),
     ),
+    // 数据管理（清空业务数据 / 重置同步缓存 / 解除配对）
+    GoRoute(
+      path: '/data-management',
+      parentNavigatorKey: _rootNavigatorKey,
+      builder: (context, state) => const DataManagementPage(),
+    ),
     // 待联系工作台
     GoRoute(
       path: '/todo',
       parentNavigatorKey: _rootNavigatorKey,
       builder: (context, state) => const TodoPage(),
-    ),
-    // 登录页
-    GoRoute(
-      path: '/login',
-      parentNavigatorKey: _rootNavigatorKey,
-      builder: (context, state) => const LoginPage(),
-    ),
-    // 个人信息页
-    GoRoute(
-      path: '/profile',
-      parentNavigatorKey: _rootNavigatorKey,
-      builder: (context, state) => const ProfilePage(),
     ),
     GoRoute(
       path: '/customer/add',

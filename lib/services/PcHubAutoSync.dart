@@ -97,7 +97,21 @@ class PcHubAutoSync {
   bool _syncing = false;
   bool _queued = false;
   bool _disposed = false;
+  bool _wipeBlocked = false;
   int _failures = 0;
+
+  bool get wipeBlocked => _wipeBlocked;
+
+  /// 远程擦除期间阻断普通同步；可选拉取必须在置位前完成。
+  void setWipeBlocked(bool value) {
+    _wipeBlocked = value;
+    if (value) {
+      _timer?.cancel();
+      _timer = null;
+      _liveTimer?.cancel();
+      _liveTimer = null;
+    }
+  }
 
   /// 待推送条数（转发自 outbox）。
   ValueNotifier<int> get pendingCount => _outbox.pendingCount;
@@ -163,7 +177,9 @@ class PcHubAutoSync {
   /// PC 远程请求立即同步：执行一次并返回 ok 与本次推/拉实体数，用于回执。
   /// 推/拉数包含联系人、通话记录与拨号批次三个通道，便于 PC 端如实提示。
   Future<({bool ok, int pushed, int pulled})> forceSync() async {
-    if (_disposed) return (ok: false, pushed: 0, pulled: 0);
+    if (_disposed || _wipeBlocked) {
+      return (ok: false, pushed: 0, pulled: 0);
+    }
     await syncNow();
     final PcHubSyncOutcome? outcome = _lastOutcome;
     final bool ok = lastError.value == null &&
@@ -183,7 +199,7 @@ class PcHubAutoSync {
 
   /// 立即同步一次（设置页按钮也复用此入口）。
   Future<void> syncNow() async {
-    if (_disposed) return;
+    if (_disposed || _wipeBlocked) return;
     if (_syncing) {
       _queued = true;
       return;

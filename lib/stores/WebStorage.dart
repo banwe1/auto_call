@@ -117,6 +117,12 @@ class StorageService {
         'customers', json.encode(customers.map((e) => _toMap(e)).toList()));
   }
 
+  /// 清空全部联系人（数据管理页与远程擦除使用）。
+  Future<void> clearAllCustomers() async {
+    final p = await prefs;
+    await p.remove('customers');
+  }
+
   Future<List<Customer>> searchCustomers(String query) async {
     final List<Customer> customers = await getAllCustomers();
     final lowerQuery = query.toLowerCase();

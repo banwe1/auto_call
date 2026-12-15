@@ -85,7 +85,7 @@ jobs:
           $dist = 'build/windows/x64/runner/Release'
           if (-not (Test-Path $dist)) { throw "未找到构建产物: $dist" }
           $version = '${{ steps.appver.outputs.version }}'
-          $name = "auto_call_pc-v$version"
+          $name = "外呼助手电脑端-v$version"
           $zip = "build/windows/$name.zip"
           Compress-Archive -Path (Join-Path $dist '*') -DestinationPath $zip -Force
           Get-ChildItem $dist | Select-Object Name, Length
@@ -129,9 +129,9 @@ jobs:
         uses: softprops/action-gh-release@3bb12739c298aeb8a4eeaf626c5b8d85266b0e65 # v2.6.2
         with:
           tag_name: pc-v${{ needs.build-windows.outputs.version }}
-          name: PC Hub v${{ needs.build-windows.outputs.version }}
+          name: 外呼助手电脑端 v${{ needs.build-windows.outputs.version }}
           body: |
-            Windows PC Hub 自动构建产物（解压后运行 auto_call_pc.exe）。
+            外呼助手电脑端自动构建产物（解压后运行 auto_call_pc.exe）。
 
             - 版本：pc-v${{ needs.build-windows.outputs.version }}
             - 提交：${{ github.sha }}
