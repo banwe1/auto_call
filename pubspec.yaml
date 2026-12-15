@@ -33,6 +33,8 @@ dependencies:
   auto_call_contract:
     path: packages/auto_call_contract
   flutter_secure_storage: ^11.2.0
+  # 应用锁 PIN 派生校验值（PBKDF2-HMAC-SHA256），原本已作为传递依赖存在。
+  crypto: ^3.0.8
   # mDNS/NSD 发现局域网内的 PC Hub（PC 端用 7.1.6；手机端受
   # flutter_local_notifications 21 的 SDK 约束，取可解析的最近版本）。
   bonsoir: ^7.1.5

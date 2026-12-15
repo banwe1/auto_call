@@ -14,6 +14,8 @@ import 'viewmodels/ThemeProvider.dart';
 import 'services/IncomingFileChannel.dart';
 import 'services/IncomingFileHandler.dart';
 import 'services/PcHubAutoSyncProvider.dart';
+import 'security/MobileLockGate.dart';
+import 'security/MobileSecurityController.dart';
 
 /// 应用启动入口
 void main() async {
@@ -70,6 +72,8 @@ class MyApp extends ConsumerWidget {
 
     // 监听主题状态变化，确保 UI 能够实时响应切换
     final themeMode = ref.watch(themeProvider);
+    // 应用锁控制器：冷启动、后台恢复与手动锁定都通过根级锁屏门处理。
+    final mobileSecurity = ref.watch(mobileSecurityControllerProvider);
     // 根据当前模式获取 ThemeData 对象
     final themeData =
         ref.read(themeProvider.notifier).getThemeDataByMode(themeMode, context);
@@ -82,6 +86,11 @@ class MyApp extends ConsumerWidget {
       theme: themeData,
       // 使用 GoRouter 路由配置
       routerConfig: router,
+      // 根级应用锁：覆盖所有路由与弹窗，未解锁不构建业务界面。
+      builder: (BuildContext context, Widget? child) => MobileLockGate(
+        controller: mobileSecurity,
+        child: child ?? const SizedBox.shrink(),
+      ),
       // 中文本地化：日期选择器显示"取消/确定"、周一开头
       locale: const Locale('zh', 'CN'),
       supportedLocales: const <Locale>[

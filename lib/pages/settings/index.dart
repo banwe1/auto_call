@@ -1,17 +1,22 @@
 import 'package:auto_call/components/CommonToast.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 import '../../components/CustomAppBar.dart';
 import '../../components/GridItem.dart';
 import '../../constants/AppConstants.dart';
+import '../../security/MobileSecurityController.dart';
+import '../../security/MobileSecuritySettingsCard.dart';
 import 'components/SettingsGridSection.dart';
 
 /// 设置页面
-class SettingsPage extends StatelessWidget {
+class SettingsPage extends ConsumerWidget {
   const SettingsPage({super.key});
 
   @override
-  Widget build(BuildContext context) {
+  Widget build(BuildContext context, WidgetRef ref) {
+    final MobileSecurityController mobileSecurity =
+        ref.watch(mobileSecurityControllerProvider);
     // 服务中心项：保留实际业务入口，移除遗留的登录、会员和团队空间内容。
     final serviceCenterItems = <Widget>[
       GridItem(AppConstants.LABEL_DIAL_SETTINGS, Icons.settings_phone,
@@ -67,6 +72,9 @@ class SettingsPage extends StatelessWidget {
                 ],
               ),
             ),
+            const SizedBox(height: 16),
+            MobileSecuritySettingsCard(controller: mobileSecurity),
+            const SizedBox(height: 16),
             SettingsGridSection(
               title: AppConstants.LABEL_SERVICE_CENTER,
               items: serviceCenterItems,
