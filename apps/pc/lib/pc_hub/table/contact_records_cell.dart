@@ -57,22 +57,27 @@ class _RecordsCellState extends State<RecordsCell> {
   bool _overflow = false;
   bool _atTop = true;
   bool _atBottom = true;
-  bool _wasAtBottom = true;
 
   @override
   void initState() {
     super.initState();
     _scroll.addListener(_onScroll);
-    _scheduleMetrics(anchorBottom: true);
+    _scheduleMetrics();
   }
 
   @override
   void didUpdateWidget(covariant RecordsCell oldWidget) {
     super.didUpdateWidget(oldWidget);
-    final bool grown =
-        widget.items.length != oldWidget.items.length ||
-        widget.maxLines != oldWidget.maxLines;
-    _scheduleMetrics(anchorBottom: grown && _wasAtBottom);
+    final bool grew = widget.items.length > oldWidget.items.length;
+    if (grew) {
+      // 倒序展示时最新记录在顶部，新增后回到顶部保持可见。
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted && _scroll.hasClients) _scroll.jumpTo(0);
+        if (mounted) _refreshMetrics();
+      });
+    } else {
+      _scheduleMetrics();
+    }
   }
 
   void _scheduleMetrics({bool anchorBottom = false}) {
@@ -93,13 +98,9 @@ class _RecordsCellState extends State<RecordsCell> {
         _overflow = overflow;
         _atTop = atTop;
         _atBottom = atBottom;
-        _wasAtBottom = atBottom;
       });
-    } else {
-      _wasAtBottom = atBottom;
     }
     if (anchorBottom && max > 0) {
-      _wasAtBottom = true;
       _scroll.jumpTo(max);
       if (mounted) {
         setState(() {
@@ -117,7 +118,6 @@ class _RecordsCellState extends State<RecordsCell> {
     final double max = position.maxScrollExtent;
     final bool atTop = position.pixels <= 0.5;
     final bool atBottom = max - position.pixels <= 0.5;
-    _wasAtBottom = atBottom;
     if (atTop != _atTop || atBottom != _atBottom) {
       setState(() {
         _atTop = atTop;
@@ -180,7 +180,10 @@ class _RecordsCellState extends State<RecordsCell> {
 
   @override
   Widget build(BuildContext context) {
-    final List<PcRecordEntry> entries = buildRecordView(widget.items);
+    final List<PcRecordEntry> entries = buildRecordView(
+      widget.items,
+      descending: true,
+    );
     final List<Widget> lines = <Widget>[];
     for (int i = 0; i < entries.length; i++) {
       final PcRecordEntry entry = entries[i];

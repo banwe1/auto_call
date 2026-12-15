@@ -7,6 +7,7 @@ import 'package:auto_call_contract/auto_call_contract.dart';
 import 'device/pc_device_registry.dart';
 import 'device/pc_device_registry_storage.dart';
 import 'device/pc_device_token_store.dart';
+import 'audit/pc_operation_log.dart';
 import 'pc_hub_credentials.dart';
 import 'pc_hub_storage.dart';
 import 'storage/pc_hub_sqlite_storage.dart';
@@ -41,6 +42,21 @@ class PcHubAuthorizationRequest {
 }
 
 enum PcHubAuthorizationResult { approved, rejected, timeout }
+
+/// 远程擦除请求的下发结果。
+class PcRemoteWipeDispatchResult {
+  const PcRemoteWipeDispatchResult({
+    required this.found,
+    required this.sent,
+    required this.pending,
+    this.wipeId = '',
+  });
+
+  final bool found;
+  final bool sent;
+  final bool pending;
+  final String wipeId;
+}
 
 typedef PcHubAuthorizationHandler = Future<bool> Function(
   PcHubAuthorizationRequest request,
@@ -207,6 +223,7 @@ class PcHubServer {
     PcHubDeviceRegistry? deviceRegistry,
     PcHubDeviceTokenStore? tokenStore,
     this.credentialStore,
+    this.operationLog,
     this.autoApprovePairing = false,
     this.authorizationTimeout = const Duration(seconds: 30),
     this.latencyInterval = const Duration(seconds: 60),
@@ -229,6 +246,9 @@ class PcHubServer {
 
   /// 配对码持久化存储；为空时刷新仅内存生效（测试/嵌入场景）。
   final PcHubCredentialStore? credentialStore;
+
+  /// 设备生命周期操作日志；为空时不写文件。
+  final PcOperationLog? operationLog;
   final bool autoApprovePairing;
   final Duration authorizationTimeout;
 
@@ -286,6 +306,10 @@ class PcHubServer {
   /// 手机收到拨号任务后的回执（accepted=false 时 reason 说明拒绝原因）。
   void Function(String deviceId, String taskId, bool accepted, String reason)?
   onDialAck;
+
+  /// 手机完成远程擦除后的回执。
+  void Function(String deviceId, bool ok, String wipeId, String message)?
+  onWipeAck;
 
   /// 配对码被手动刷新时通知 UI（参数为新配对码）。
   void Function(String pairingCode)? onPairingCodeChanged;
@@ -1145,6 +1169,52 @@ class PcHubServer {
       );
       return;
     }
+    if (type == SyncProtocol.msgWipeAck) {
+      final PcDeviceSession? session = _sessions[socket];
+      final String deviceId = session?.deviceId ?? auth.deviceId;
+      final String wipeId = '${body['wipeId'] ?? ''}'.trim();
+      final bool ok = body['ok'] == true;
+      final String message = '${body['message'] ?? ''}'.trim();
+      final PcDeviceRecord? record = deviceRegistry.byDeviceId(deviceId);
+      final String expectedWipeId = (record?.wipeId ?? '').trim();
+      if (record == null ||
+          record.wipeStatus == PcDeviceWipeStatus.completed ||
+          wipeId.isEmpty ||
+          (expectedWipeId.isNotEmpty && wipeId != expectedWipeId)) {
+        // 过期、空 ID 或已完成回执不能再次改写擦除状态，避免误标成功。
+        await operationLog?.record(
+          action: 'remote_wipe_ack_ignored',
+          result: 'ignored',
+          deviceId: deviceId,
+          alias: record?.displayAlias,
+          wipeId: wipeId,
+        );
+        return;
+      }
+      if (ok) {
+        await deviceRegistry.markWipeCompleted(deviceId);
+        await tokenStore.removeToken(deviceId);
+      } else {
+        await deviceRegistry.markWipeFailed(
+          deviceId,
+          error: message.isEmpty ? '手机端擦除失败' : message,
+        );
+      }
+      await operationLog?.record(
+        action: 'remote_wipe_ack',
+        result: ok ? 'completed' : 'failed',
+        deviceId: deviceId,
+        alias: record.displayAlias,
+        wipeId: wipeId,
+        error: ok ? null : message,
+      );
+      onWipeAck?.call(deviceId, ok, wipeId, message);
+      if (ok) {
+        await _closeDeviceSockets(deviceId, 'remote_wipe_completed');
+      }
+      _notifyDevices();
+      return;
+    }
     if (type == SyncProtocol.msgSyncRequestAck) {
       final PcDeviceSession? session = _sessions[socket];
       final String deviceId = session?.deviceId ?? auth.deviceId;
@@ -1200,6 +1270,9 @@ class PcHubServer {
       unawaited(
         deviceRegistry.touchConnected(record, ip: ip, reportedName: deviceName),
       );
+      final PcDeviceSession session = _sessions[socket]!;
+      // 先回 hello_ack，确保手机完成握手后再接收擦除指令；
+      // 擦除成功会立即关闭连接，避免后续写入已关闭的 socket。
       socket.add(
         jsonEncode(<String, dynamic>{
           'type': SyncProtocol.msgHelloAck,
@@ -1211,6 +1284,7 @@ class PcHubServer {
           'serverTime': DateTime.now().toUtc().toIso8601String(),
         }),
       );
+      await _sendPendingWipeIfNeeded(session, record);
       _notifyDevices();
       return;
     }
@@ -1316,6 +1390,8 @@ class PcHubServer {
 
   /// 请求某台在线手机立即执行 Push + Pull；离线返回 false。
   bool requestDeviceSync(String deviceId, {String reason = 'manual'}) {
+    final PcDeviceRecord? record = deviceRegistry.byDeviceId(deviceId);
+    if (record == null || record.hasPendingWipe) return false;
     final String requestId = 'sync-${DateTime.now().microsecondsSinceEpoch}';
     bool sent = false;
     for (final PcDeviceSession session in _sessions.values) {
@@ -1334,6 +1410,115 @@ class PcHubServer {
     }
     if (sent) _notifyDevices();
     return sent;
+  }
+
+  /// 发起远程擦除：在线立即下发，离线记录待执行。
+  Future<PcRemoteWipeDispatchResult> requestRemoteWipe(
+    String deviceId, {
+    bool pullFirst = false,
+  }) async {
+    final PcDeviceRecord? record = deviceRegistry.byDeviceId(deviceId);
+    if (record == null) {
+      return const PcRemoteWipeDispatchResult(
+        found: false,
+        sent: false,
+        pending: false,
+      );
+    }
+    final String wipeId = 'wipe-${DateTime.now().microsecondsSinceEpoch}';
+    final DateTime requestedAt = DateTime.now().toUtc();
+    final List<WebSocket> targets = <WebSocket>[];
+    for (final PcDeviceSession session in _sessions.values) {
+      if (session.deviceId != deviceId) continue;
+      final WebSocket socket = session.socket;
+      if (socket.readyState != WebSocket.open) continue;
+      targets.add(socket);
+    }
+    final bool sent = targets.isNotEmpty;
+    // 先落库再发送：手机回执可能极快到达，避免随后把 completed 覆盖回 dispatched。
+    if (sent) {
+      await deviceRegistry.markWipeDispatched(
+        deviceId,
+        wipeId: wipeId,
+        requestedAt: requestedAt,
+      );
+    } else {
+      await deviceRegistry.markWipePending(
+        deviceId,
+        wipeId: wipeId,
+        requestedAt: requestedAt,
+      );
+    }
+    if (sent) {
+      final String payload = jsonEncode(<String, dynamic>{
+        'type': SyncProtocol.msgWipeRequest,
+        'wipeId': wipeId,
+        'pullFirst': pullFirst,
+        'requestedAt': requestedAt.toIso8601String(),
+      });
+      for (final WebSocket socket in targets) {
+        try {
+          socket.add(payload);
+        } catch (_) {
+          // 发送瞬间断开：记录已是 dispatched，下次 hello 会重新补发。
+        }
+      }
+    }
+    await operationLog?.record(
+      action: 'remote_wipe_request',
+      result: sent ? 'dispatched' : 'pending',
+      deviceId: deviceId,
+      alias: record.displayAlias,
+      wipeId: wipeId,
+    );
+    _notifyDevices();
+    return PcRemoteWipeDispatchResult(
+      found: true,
+      sent: sent,
+      pending: !sent,
+      wipeId: wipeId,
+    );
+  }
+
+  /// 在设备下一次 hello 时补发待执行的擦除指令。
+  Future<void> _sendPendingWipeIfNeeded(
+    PcDeviceSession session,
+    PcDeviceRecord record,
+  ) async {
+    if (!record.hasPendingWipe) return;
+    final WebSocket socket = session.socket;
+    if (socket.readyState != WebSocket.open) return;
+    final String wipeId = (record.wipeId ?? '').trim().isEmpty
+        ? 'wipe-${DateTime.now().microsecondsSinceEpoch}'
+        : record.wipeId!;
+    final String requestedAt =
+        (record.wipeRequestedAt ?? DateTime.now().toUtc()).toIso8601String();
+    // 先落库再发送，避免手机极快回执被后续 dispatched 状态覆盖。
+    await deviceRegistry.markWipeDispatched(
+      record.deviceId,
+      wipeId: wipeId,
+      requestedAt: record.wipeRequestedAt,
+    );
+    try {
+      socket.add(
+        jsonEncode(<String, dynamic>{
+          'type': SyncProtocol.msgWipeRequest,
+          'wipeId': wipeId,
+          'pullFirst': false,
+          'requestedAt': requestedAt,
+        }),
+      );
+    } catch (_) {
+      // 记录已落为 dispatched，下一次 hello 会重新补发。
+    }
+    await operationLog?.record(
+      action: 'remote_wipe_dispatched_on_reconnect',
+      result: 'dispatched',
+      deviceId: record.deviceId,
+      alias: record.displayAlias,
+      wipeId: wipeId,
+    );
+    _notifyDevices();
   }
 
   /// 清除某台设备的强制同步等待状态（超时或用户取消）。
@@ -1456,6 +1641,9 @@ class PcHubServer {
       final WebSocket socket = session.socket;
       if (socket.readyState != WebSocket.open) continue;
       if (deviceRegistry.isBlacklisted(session.deviceId)) continue;
+      if (deviceRegistry.byDeviceId(session.deviceId)?.hasPendingWipe == true) {
+        continue;
+      }
       socket.add(payload);
       sent = true;
     }
@@ -1468,6 +1656,10 @@ class PcHubServer {
       if (socket.readyState != WebSocket.open) continue;
       final PcHubAuthContext? auth = _socketAuth[socket];
       if (auth != null && deviceRegistry.isBlacklisted(auth.deviceId)) {
+        continue;
+      }
+      if (auth != null &&
+          deviceRegistry.byDeviceId(auth.deviceId)?.hasPendingWipe == true) {
         continue;
       }
       socket.add(payload);

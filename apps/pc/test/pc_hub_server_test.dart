@@ -3,6 +3,7 @@ import 'dart:convert';
 import 'dart:io';
 
 import 'package:auto_call_contract/auto_call_contract.dart';
+import 'package:auto_call_pc/pc_hub/device/pc_device_registry.dart';
 import 'package:auto_call_pc/pc_hub/pc_hub_server.dart';
 import 'package:flutter_test/flutter_test.dart';
 
@@ -670,5 +671,125 @@ void main() {
     await server.delete('cache-1');
     expect(server.records, isEmpty);
     expect(server.recordsRevision, greaterThan(1));
+  });
+
+  test('远程擦除在线下发，回执后完成并撤销 token', () async {
+    final PcHubServer server = _newServer();
+    await server.start();
+    addTearDown(() async => server.stop());
+    final HttpClient client = HttpClient();
+    addTearDown(client.close);
+    final String base = 'http://127.0.0.1:${server.port}';
+    final String deviceId = generateDeviceUuidV4();
+    final String token = await _pairDevice(
+      client,
+      base,
+      deviceId: deviceId,
+      deviceName: '待擦除手机',
+    );
+    final (WebSocket socket, List<Map<String, dynamic>> messages) =
+        await _connectDevice(server, token, deviceId, '待擦除手机');
+    addTearDown(socket.close);
+
+    final PcRemoteWipeDispatchResult result = await server.requestRemoteWipe(
+      deviceId,
+    );
+    expect(result.found, isTrue);
+    expect(result.sent, isTrue);
+    expect(result.pending, isFalse);
+
+    final Map<String, dynamic> wipe = await _waitForMessage(
+      messages,
+      SyncProtocol.msgWipeRequest,
+    );
+    expect(wipe['wipeId'], result.wipeId);
+    expect(wipe['pullFirst'], isFalse);
+
+    socket.add(
+      jsonEncode(<String, dynamic>{
+        'type': SyncProtocol.msgWipeAck,
+        'wipeId': result.wipeId,
+        'ok': true,
+        'pulled': 0,
+      }),
+    );
+
+    final DateTime deadline = DateTime.now().add(const Duration(seconds: 2));
+    PcDeviceRecord? record = server.deviceRegistry.byDeviceId(deviceId);
+    while (DateTime.now().isBefore(deadline) &&
+        record?.wipeStatus != PcDeviceWipeStatus.completed) {
+      await Future<void>.delayed(const Duration(milliseconds: 10));
+      record = server.deviceRegistry.byDeviceId(deviceId);
+    }
+    expect(record?.wipeStatus, PcDeviceWipeStatus.completed);
+    expect(record?.lastWipedAt, isNotNull);
+    expect(record?.isTrusted, isFalse);
+
+    final (int status, String _) = await _send(
+      client,
+      'GET',
+      '$base${SyncProtocol.changesPath}',
+      token: token,
+    );
+    expect(status, HttpStatus.unauthorized);
+  });
+
+  test('远程擦除离线记录待执行，下次 hello 优先补发', () async {
+    final PcHubServer server = _newServer();
+    await server.start();
+    addTearDown(() async => server.stop());
+    final HttpClient client = HttpClient();
+    addTearDown(client.close);
+    final String base = 'http://127.0.0.1:${server.port}';
+    final String deviceId = generateDeviceUuidV4();
+    final String token = await _pairDevice(
+      client,
+      base,
+      deviceId: deviceId,
+      deviceName: '离线手机',
+    );
+
+    final PcRemoteWipeDispatchResult result = await server.requestRemoteWipe(
+      deviceId,
+    );
+    expect(result.found, isTrue);
+    expect(result.sent, isFalse);
+    expect(result.pending, isTrue);
+    expect(
+      server.deviceRegistry.byDeviceId(deviceId)!.wipeStatus,
+      PcDeviceWipeStatus.pending,
+    );
+
+    final WebSocket socket = await WebSocket.connect(
+      'ws://127.0.0.1:${server.port}${SyncProtocol.websocketPath}?token=$token',
+    );
+    addTearDown(socket.close);
+    final List<Map<String, dynamic>> messages = <Map<String, dynamic>>[];
+    socket.listen((dynamic data) {
+      if (data is! String) return;
+      final dynamic decoded = jsonDecode(data);
+      if (decoded is Map) {
+        messages.add(Map<String, dynamic>.from(decoded));
+      }
+    });
+    socket.add(
+      jsonEncode(<String, dynamic>{
+        'type': SyncProtocol.msgHello,
+        'deviceId': deviceId,
+        'deviceName': '离线手机',
+        'platform': 'android',
+        'appVersion': '0.2.0',
+      }),
+    );
+    await _waitForMessage(messages, SyncProtocol.msgHelloAck);
+    final Map<String, dynamic> wipe = await _waitForMessage(
+      messages,
+      SyncProtocol.msgWipeRequest,
+    );
+    expect(wipe['wipeId'], result.wipeId);
+    expect(
+      server.deviceRegistry.byDeviceId(deviceId)!.wipeStatus,
+      PcDeviceWipeStatus.dispatched,
+    );
   });
 }

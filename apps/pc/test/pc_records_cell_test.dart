@@ -68,7 +68,7 @@ void main() {
     expect(find.text('添加记录'), findsOneWidget);
   });
 
-  testWidgets('悬停时鼠标滚轮可向上翻阅溢出记录', (WidgetTester tester) async {
+  testWidgets('悬停时鼠标滚轮可向下翻阅溢出记录', (WidgetTester tester) async {
     final List<Map<String, dynamic>> items = <Map<String, dynamic>>[
       for (int i = 0; i < 40; i++)
         <String, dynamic>{
@@ -109,18 +109,18 @@ void main() {
     final ScrollableState scrollable = tester.state<ScrollableState>(
       find.byType(Scrollable).first,
     );
-    // 默认锚底：像素应位于底部且可继续向上翻。
+    // 默认锚顶：最新记录可见，像素为 0，可继续向下翻阅。
     final double before = scrollable.position.pixels;
-    expect(before, greaterThan(0));
+    expect(before, 0);
 
     final Offset center = tester.getCenter(find.byType(RecordsCell));
     final TestPointer pointer = TestPointer(1, PointerDeviceKind.mouse);
     await tester.sendEventToBinding(pointer.hover(center));
     await tester.pump();
-    await tester.sendEventToBinding(pointer.scroll(const Offset(0, -120)));
+    await tester.sendEventToBinding(pointer.scroll(const Offset(0, 120)));
     await tester.pumpAndSettle();
 
-    // 向上滚动后偏移量应减少（内容往下走，看到更早的历史）。
-    expect(scrollable.position.pixels, lessThan(before));
+    // 向下滚动后偏移量应增加（内容往上走，看到更早的历史）。
+    expect(scrollable.position.pixels, greaterThan(before));
   });
 }

@@ -86,6 +86,56 @@ void main() {
       expect(registry.byDeviceId(deviceId)!.displayAlias, '自定义名');
       registry.dispose();
     });
+
+    test('远程擦除状态持久化：pending -> dispatched -> completed', () async {
+      final InMemoryPcHubDeviceRegistryStorage storage =
+          InMemoryPcHubDeviceRegistryStorage();
+      final PcHubDeviceRegistry registry = PcHubDeviceRegistry(
+        storage: storage,
+        identityMirror: InMemoryPcHubIdentityMirror(),
+      );
+      await registry.load();
+      final String deviceId = generateDeviceUuidV4();
+      await registry.approve(deviceId, alias: '待擦除手机', ip: '10.0.0.8');
+
+      await registry.markWipePending(deviceId, wipeId: 'wipe-1');
+      expect(
+        registry.byDeviceId(deviceId)!.wipeStatus,
+        PcDeviceWipeStatus.pending,
+      );
+      expect(registry.byDeviceId(deviceId)!.hasPendingWipe, isTrue);
+
+      await registry.markWipeDispatched(deviceId, wipeId: 'wipe-1');
+      expect(
+        registry.byDeviceId(deviceId)!.wipeStatus,
+        PcDeviceWipeStatus.dispatched,
+      );
+      await registry.saveNow();
+
+      final PcHubDeviceRegistry reloaded = PcHubDeviceRegistry(
+        storage: storage,
+        identityMirror: InMemoryPcHubIdentityMirror(),
+      );
+      await reloaded.load();
+      expect(
+        reloaded.byDeviceId(deviceId)!.wipeStatus,
+        PcDeviceWipeStatus.dispatched,
+      );
+      expect(reloaded.byDeviceId(deviceId)!.wipeId, 'wipe-1');
+      expect(reloaded.isTrusted(deviceId), isTrue);
+      reloaded.dispose();
+
+      final DateTime at = DateTime.utc(2026, 12, 15, 10);
+      await registry.markWipeCompleted(deviceId, at: at);
+      expect(
+        registry.byDeviceId(deviceId)!.wipeStatus,
+        PcDeviceWipeStatus.completed,
+      );
+      expect(registry.byDeviceId(deviceId)!.lastWipedAt, at);
+      expect(registry.isTrusted(deviceId), isFalse);
+      expect(registry.byDeviceId(deviceId)!.hasPendingWipe, isFalse);
+      registry.dispose();
+    });
   });
 
   group('PcHubDeviceTokenStore', () {

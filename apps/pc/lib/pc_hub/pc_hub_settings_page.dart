@@ -10,6 +10,7 @@ import 'package:auto_call_pc/pc_hub/pc_hub_mdns.dart';
 import 'package:auto_call_pc/pc_hub/pc_eye_care_color_picker.dart';
 import 'package:auto_call_pc/pc_hub/pc_hub_server.dart';
 import 'package:auto_call_pc/pc_hub/pc_hub_ui_state.dart';
+import 'package:auto_call_pc/pc_hub/pc_product_info.dart';
 import 'package:auto_call_pc/pc_hub/security/pc_security_controller.dart';
 import 'package:auto_call_pc/pc_hub/security/pc_security_settings_card.dart';
 import 'package:auto_call_pc/pc_hub/storage/pc_hub_config.dart';
@@ -201,7 +202,7 @@ class _PcHubSettingsPageState extends State<PcHubSettingsPage> {
     final String stamp =
         '${now.year}${two(now.month)}${two(now.day)}-${two(now.hour)}${two(now.minute)}';
     final FileSaveLocation? location = await getSaveLocation(
-      suggestedName: 'AutoCall_Backup_$stamp.db',
+      suggestedName: '外呼助手电脑端_备份_$stamp.db',
       acceptedTypeGroups: const <XTypeGroup>[
         XTypeGroup(label: 'SQLite 备份', extensions: <String>['db']),
       ],
@@ -638,6 +639,42 @@ class _PcHubSettingsPageState extends State<PcHubSettingsPage> {
     );
   }
 
+  Widget _buildAboutCard(BuildContext context) {
+    final ThemeData theme = Theme.of(context);
+    return Card(
+      child: Padding(
+        padding: const EdgeInsets.all(16),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: <Widget>[
+            Text(
+              '关于${PcProductInfo.displayName}',
+              style: theme.textTheme.titleMedium,
+            ),
+            const SizedBox(height: 8),
+            Text(
+              PcProductInfo.displayName,
+              style: theme.textTheme.titleLarge?.copyWith(
+                fontWeight: FontWeight.w600,
+              ),
+            ),
+            const SizedBox(height: 4),
+            Text(PcProductInfo.englishName),
+            const SizedBox(height: 4),
+            Text(
+              PcProductInfo.subtitle,
+              style: theme.textTheme.bodySmall?.copyWith(
+                color: theme.colorScheme.onSurfaceVariant,
+              ),
+            ),
+            const SizedBox(height: 8),
+            Text('版本：${PcProductInfo.version}'),
+          ],
+        ),
+      ),
+    );
+  }
+
   static String _formatPairingCode(String code) {
     if (code.length != 6) return code;
     return '${code.substring(0, 3)} ${code.substring(3)}';
@@ -676,6 +713,8 @@ class _PcHubSettingsPageState extends State<PcHubSettingsPage> {
           _buildUiSettingsCard(context),
           const SizedBox(height: 16),
           _buildStorageCard(context),
+          const SizedBox(height: 16),
+          _buildAboutCard(context),
           const SizedBox(height: 16),
           Card(
             child: Padding(

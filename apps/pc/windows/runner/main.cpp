@@ -27,7 +27,7 @@ int APIENTRY wWinMain(_In_ HINSTANCE instance, _In_opt_ HINSTANCE prev,
   FlutterWindow window(project);
   Win32Window::Point origin(10, 10);
   Win32Window::Size size(1280, 720);
-  if (!window.Create(L"auto_call_pc", origin, size)) {
+  if (!window.Create(L"\u5916\u547c\u52a9\u624b\u7535\u8111\u7aef", origin, size)) {
     return EXIT_FAILURE;
   }
   window.SetQuitOnClose(true);

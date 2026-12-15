@@ -1,5 +1,7 @@
 import 'package:auto_call_contract/auto_call_contract.dart';
 
+import 'table/contact_records_view_model.dart';
+
 /// 生成固定模板的 `xl/worksheets/sheet1.xml`。
 ///
 /// 列映射：
@@ -175,13 +177,13 @@ class PcXlsxSheet {
 
   static String _recordsText(dynamic raw) {
     if (raw is! List || raw.isEmpty) return '';
+    // 导出固定按时间正序；buildRecordView 会做稳定排序并兼容旧格式。
+    final List<PcRecordEntry> entries = buildRecordView(raw);
     final List<String> lines = <String>[];
-    for (final dynamic item in raw) {
-      if (item is! Map) continue;
-      final dynamic textValue = item['text'];
-      final String text = textValue is String ? textValue.trim() : '';
+    for (final PcRecordEntry entry in entries) {
+      final String text = '${entry.item['text'] ?? ''}'.trim();
       if (text.isEmpty) continue;
-      final DateTime? at = _parseDate(item['at']);
+      final DateTime? at = entry.at;
       lines.add(at == null ? text : '${_formatDate(at.toLocal())}：$text');
     }
     return lines.join('\n');

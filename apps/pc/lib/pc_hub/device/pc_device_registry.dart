@@ -4,6 +4,32 @@ import 'dart:io';
 import 'package:auto_call_contract/auto_call_contract.dart';
 import 'package:flutter/foundation.dart';
 
+/// PC 端远程擦除状态。
+enum PcDeviceWipeStatus {
+  /// 未发起擦除。
+  none,
+
+  /// 设备离线，等待下次连接执行。
+  pending,
+
+  /// 已通过 WebSocket 下发，等待回执。
+  dispatched,
+
+  /// 手机已确认擦除完成。
+  completed,
+
+  /// 擦除失败，可重试。
+  failed,
+}
+
+PcDeviceWipeStatus parsePcDeviceWipeStatus(Object? raw) {
+  final String value = '${raw ?? ''}'.trim();
+  for (final PcDeviceWipeStatus item in PcDeviceWipeStatus.values) {
+    if (item.name == value) return item;
+  }
+  return PcDeviceWipeStatus.none;
+}
+
 /// PC Hub 的本机身份。
 ///
 /// deviceId 只来自持久化文件或首次生成的 UUID；禁止用 MAC / 硬件指纹。
@@ -36,6 +62,11 @@ class PcDeviceRecord {
     this.isBlacklisted = false,
     this.lastReportedName,
     this.nameIsCustom = false,
+    this.wipeStatus = PcDeviceWipeStatus.none,
+    this.lastWipedAt,
+    this.wipeRequestedAt,
+    this.wipeId,
+    this.wipeError,
   });
 
   final String deviceId;
@@ -48,6 +79,18 @@ class PcDeviceRecord {
   /// 手机 hello 最近一次上报的名称，用于在用户未手动改名前同步。
   final String? lastReportedName;
   final bool nameIsCustom;
+
+  /// 远程擦除状态与审计信息。
+  final PcDeviceWipeStatus wipeStatus;
+  final DateTime? lastWipedAt;
+  final DateTime? wipeRequestedAt;
+  final String? wipeId;
+  final String? wipeError;
+
+  bool get hasPendingWipe =>
+      wipeStatus == PcDeviceWipeStatus.pending ||
+      wipeStatus == PcDeviceWipeStatus.dispatched ||
+      wipeStatus == PcDeviceWipeStatus.failed;
 
   String get displayAlias {
     if (alias.trim().isNotEmpty) return alias.trim();
@@ -65,6 +108,11 @@ class PcDeviceRecord {
     bool? isBlacklisted,
     String? lastReportedName,
     bool? nameIsCustom,
+    PcDeviceWipeStatus? wipeStatus,
+    DateTime? lastWipedAt,
+    DateTime? wipeRequestedAt,
+    String? wipeId,
+    String? wipeError,
   }) => PcDeviceRecord(
     deviceId: deviceId,
     alias: alias ?? this.alias,
@@ -74,6 +122,11 @@ class PcDeviceRecord {
     isBlacklisted: isBlacklisted ?? this.isBlacklisted,
     lastReportedName: lastReportedName ?? this.lastReportedName,
     nameIsCustom: nameIsCustom ?? this.nameIsCustom,
+    wipeStatus: wipeStatus ?? this.wipeStatus,
+    lastWipedAt: lastWipedAt ?? this.lastWipedAt,
+    wipeRequestedAt: wipeRequestedAt ?? this.wipeRequestedAt,
+    wipeId: wipeId ?? this.wipeId,
+    wipeError: wipeError ?? this.wipeError,
   );
 
   Map<String, dynamic> toJson() => <String, dynamic>{
@@ -86,6 +139,13 @@ class PcDeviceRecord {
     'meta': <String, dynamic>{
       'lastReportedName': lastReportedName,
       'nameIsCustom': nameIsCustom,
+      'wipeStatus': wipeStatus.name,
+      if (lastWipedAt != null)
+        'lastWipedAt': lastWipedAt!.toUtc().toIso8601String(),
+      if (wipeRequestedAt != null)
+        'wipeRequestedAt': wipeRequestedAt!.toUtc().toIso8601String(),
+      if (wipeId != null && wipeId!.isNotEmpty) 'wipeId': wipeId,
+      if (wipeError != null && wipeError!.isNotEmpty) 'wipeError': wipeError,
     },
   };
 
@@ -108,6 +168,15 @@ class PcDeviceRecord {
       isBlacklisted: json['isBlacklisted'] == true,
       lastReportedName: (meta['lastReportedName'] as String?)?.trim(),
       nameIsCustom: meta['nameIsCustom'] == true,
+      wipeStatus: parsePcDeviceWipeStatus(meta['wipeStatus']),
+      lastWipedAt: DateTime.tryParse('${meta['lastWipedAt'] ?? ''}'),
+      wipeRequestedAt: DateTime.tryParse('${meta['wipeRequestedAt'] ?? ''}'),
+      wipeId: '${meta['wipeId'] ?? ''}'.trim().isEmpty
+          ? null
+          : '${meta['wipeId']}'.trim(),
+      wipeError: '${meta['wipeError'] ?? ''}'.trim().isEmpty
+          ? null
+          : '${meta['wipeError']}'.trim(),
     );
   }
 }
@@ -375,6 +444,65 @@ class PcHubDeviceRegistry {
     await saveNow();
   }
 
+  /// 记录离线待擦除或已下发状态。
+  Future<void> markWipePending(
+    String deviceId, {
+    required String wipeId,
+    DateTime? requestedAt,
+  }) async {
+    final PcDeviceRecord? record = _records[deviceId];
+    if (record == null) return;
+    _records[deviceId] = record.copyWith(
+      wipeStatus: PcDeviceWipeStatus.pending,
+      wipeId: wipeId,
+      wipeRequestedAt: requestedAt ?? DateTime.now().toUtc(),
+      wipeError: '',
+    );
+    _bump();
+    await saveNow();
+  }
+
+  Future<void> markWipeDispatched(
+    String deviceId, {
+    required String wipeId,
+    DateTime? requestedAt,
+  }) async {
+    final PcDeviceRecord? record = _records[deviceId];
+    if (record == null) return;
+    _records[deviceId] = record.copyWith(
+      wipeStatus: PcDeviceWipeStatus.dispatched,
+      wipeId: wipeId,
+      wipeRequestedAt: requestedAt ?? record.wipeRequestedAt,
+      wipeError: '',
+    );
+    _bump();
+    await saveNow();
+  }
+
+  Future<void> markWipeCompleted(String deviceId, {DateTime? at}) async {
+    final PcDeviceRecord? record = _records[deviceId];
+    if (record == null) return;
+    _records[deviceId] = record.copyWith(
+      wipeStatus: PcDeviceWipeStatus.completed,
+      lastWipedAt: at ?? DateTime.now().toUtc(),
+      isTrusted: false,
+      wipeError: '',
+    );
+    _bump();
+    await saveNow();
+  }
+
+  Future<void> markWipeFailed(String deviceId, {required String error}) async {
+    final PcDeviceRecord? record = _records[deviceId];
+    if (record == null) return;
+    _records[deviceId] = record.copyWith(
+      wipeStatus: PcDeviceWipeStatus.failed,
+      wipeError: sanitizeAlias(error, fallback: '擦除失败'),
+    );
+    _bump();
+    await saveNow();
+  }
+
   Future<void> saveNow() async {
     _saveTimer?.cancel();
     _saveTimer = null;
@@ -413,7 +541,12 @@ class PcHubDeviceRegistry {
       a.isTrusted == b.isTrusted &&
       a.isBlacklisted == b.isBlacklisted &&
       a.lastReportedName == b.lastReportedName &&
-      a.nameIsCustom == b.nameIsCustom;
+      a.nameIsCustom == b.nameIsCustom &&
+      a.wipeStatus == b.wipeStatus &&
+      a.lastWipedAt == b.lastWipedAt &&
+      a.wipeRequestedAt == b.wipeRequestedAt &&
+      a.wipeId == b.wipeId &&
+      a.wipeError == b.wipeError;
 }
 
 /// 清理设备名：去掉控制字符、压缩空白、限制长度。

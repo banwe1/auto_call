@@ -184,6 +184,124 @@ class _DeviceManagementDialogState extends State<DeviceManagementDialog> {
     );
   }
 
+  Future<void> _confirmRemoteWipe(
+    PcDeviceRecord record, {
+    required bool online,
+  }) async {
+    final TextEditingController controller = TextEditingController();
+    bool pullFirst = false;
+    String? error;
+    final bool? confirmed = await showDialog<bool>(
+      context: context,
+      builder: (BuildContext ctx) => StatefulBuilder(
+        builder: (BuildContext context, StateSetter setDialogState) {
+          return AlertDialog(
+            title: Text('远程擦除「${record.displayAlias}」'),
+            content: SizedBox(
+              width: 560,
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: <Widget>[
+                  const Text(
+                    '将清除手机端本地业务数据库、未上传队列、临时缓存和本地配对 Token；'
+                    '不会删除电脑端汇总数据库。擦除后该手机必须重新配对才能同步，操作不可恢复。',
+                  ),
+                  const SizedBox(height: 12),
+                  if (online)
+                    CheckboxListTile(
+                      contentPadding: EdgeInsets.zero,
+                      value: pullFirst,
+                      onChanged: (bool? value) =>
+                          setDialogState(() => pullFirst = value == true),
+                      title: const Text('先强制拉取未同步数据再擦除'),
+                      subtitle: const Text('默认不勾选；设备丢失场景请直接擦除'),
+                    ),
+                  if (record.isBlacklisted) ...<Widget>[
+                    const SizedBox(height: 8),
+                    const Text(
+                      '该设备已被拉黑：擦除指令会先排队；解除拉黑并重新配对后才会执行。',
+                      style: TextStyle(color: Colors.red),
+                    ),
+                  ],
+                  TextField(
+                    controller: controller,
+                    autofocus: true,
+                    decoration: InputDecoration(
+                      labelText: '输入手机别名以确认',
+                      hintText: record.displayAlias,
+                      errorText: error,
+                    ),
+                    onChanged: (_) {
+                      if (error != null) {
+                        setDialogState(() => error = null);
+                      }
+                    },
+                  ),
+                ],
+              ),
+            ),
+            actions: <Widget>[
+              TextButton(
+                onPressed: () => Navigator.of(ctx).pop(false),
+                child: const Text('取消'),
+              ),
+              FilledButton(
+                style: FilledButton.styleFrom(backgroundColor: Colors.red),
+                onPressed: () {
+                  if (controller.text.trim() != record.displayAlias) {
+                    setDialogState(() => error = '请输入完整手机别名');
+                    return;
+                  }
+                  Navigator.of(ctx).pop(true);
+                },
+                child: const Text('确认擦除'),
+              ),
+            ],
+          );
+        },
+      ),
+    );
+    controller.dispose();
+    if (confirmed != true || !mounted) return;
+    final PcRemoteWipeDispatchResult result = await _server.requestRemoteWipe(
+      record.deviceId,
+      pullFirst: online && pullFirst,
+    );
+    if (!mounted) return;
+    final String message;
+    if (!result.found) {
+      message = '设备记录不存在';
+    } else if (result.sent) {
+      message = '已向「${record.displayAlias}」下发远程擦除指令';
+    } else {
+      message = record.isBlacklisted
+          ? '设备已拉黑，擦除指令已排队；解除拉黑并重新配对后优先执行'
+          : '设备当前离线，已排队，下次上线将优先擦除';
+    }
+    ScaffoldMessenger.of(context)
+        .showSnackBar(SnackBar(content: Text(message)));
+    setState(() {});
+  }
+
+  static String _wipeStatusLabel(PcDeviceRecord record) {
+    if (record.wipeStatus == PcDeviceWipeStatus.completed &&
+        record.lastWipedAt != null) {
+      return '已于 ${_formatTime(record.lastWipedAt!.toLocal())} 远程擦除';
+    }
+    switch (record.wipeStatus) {
+      case PcDeviceWipeStatus.pending:
+        return '远程擦除待执行';
+      case PcDeviceWipeStatus.dispatched:
+        return '远程擦除已下发，等待回执（旧版客户端可能不支持）';
+      case PcDeviceWipeStatus.failed:
+        return '远程擦除失败${(record.wipeError ?? '').isEmpty ? '' : '：${record.wipeError}'}';
+      case PcDeviceWipeStatus.completed:
+      case PcDeviceWipeStatus.none:
+        return '';
+    }
+  }
+
   Future<void> _showBlacklist() async {
     final List<PcDeviceRecord> blocked = _records
         .where((PcDeviceRecord item) => item.isBlacklisted)
@@ -351,6 +469,15 @@ class _DeviceManagementDialogState extends State<DeviceManagementDialog> {
                       : () => unawaited(_rename(record)),
                   child: const Text('重命名'),
                 ),
+                if (record != null)
+                  TextButton(
+                    onPressed: () =>
+                        unawaited(_confirmRemoteWipe(record, online: true)),
+                    child: const Text(
+                      '远程擦除',
+                      style: TextStyle(color: Colors.red),
+                    ),
+                  ),
                 TextButton(
                   onPressed: () =>
                       unawaited(_server.disconnectDevice(session.deviceId)),
@@ -382,9 +509,12 @@ class _DeviceManagementDialogState extends State<DeviceManagementDialog> {
         final PcDeviceRecord record = _records[index];
         final bool online = _server.isDeviceOnline(record.deviceId);
         final DateTime? last = record.lastConnectedAt?.toLocal();
-        final String subtitle = last == null
-            ? (record.lastIp ?? record.deviceId)
-            : '${_formatTime(last)} · ${record.lastIp ?? record.deviceId}';
+        final String wipeLabel = _wipeStatusLabel(record);
+        final String subtitle = <String>[
+          if (last != null) _formatTime(last),
+          record.lastIp ?? record.deviceId,
+          if (wipeLabel.isNotEmpty) wipeLabel,
+        ].join(' · ');
         final List<Widget> actions = <Widget>[];
         if (record.isBlacklisted) {
           actions.add(
@@ -392,6 +522,13 @@ class _DeviceManagementDialogState extends State<DeviceManagementDialog> {
               onPressed: () =>
                   unawaited(_server.unblockDevice(record.deviceId)),
               child: const Text('解除拉黑'),
+            ),
+          );
+          actions.add(
+            TextButton(
+              onPressed: () =>
+                  unawaited(_confirmRemoteWipe(record, online: online)),
+              child: const Text('远程擦除', style: TextStyle(color: Colors.red)),
             ),
           );
         } else {
@@ -405,6 +542,13 @@ class _DeviceManagementDialogState extends State<DeviceManagementDialog> {
             TextButton(
               onPressed: online ? null : () => unawaited(_delete(record)),
               child: const Text('删除记录'),
+            ),
+          );
+          actions.add(
+            TextButton(
+              onPressed: () =>
+                  unawaited(_confirmRemoteWipe(record, online: online)),
+              child: const Text('远程擦除', style: TextStyle(color: Colors.red)),
             ),
           );
           actions.add(

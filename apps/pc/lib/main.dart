@@ -24,6 +24,8 @@ import 'package:auto_call_pc/pc_hub/pc_hub_mdns.dart';
 import 'package:auto_call_pc/pc_hub/pc_hub_server.dart';
 import 'package:auto_call_pc/pc_hub/call_log_viewer_dialog.dart';
 import 'package:auto_call_pc/pc_hub/pc_hub_settings_page.dart';
+import 'package:auto_call_pc/pc_hub/pc_product_info.dart';
+import 'package:auto_call_pc/pc_hub/audit/pc_operation_log.dart';
 import 'package:auto_call_pc/pc_hub/storage/pc_hub_config.dart';
 import 'package:auto_call_pc/pc_hub/storage/pc_hub_sqlite_storage.dart';
 import 'package:auto_call_pc/pc_hub/pc_hub_ui_state.dart';
@@ -97,7 +99,7 @@ class _PcHubAppState extends State<PcHubApp> {
   @override
   Widget build(BuildContext context) {
     return MaterialApp(
-      title: 'Auto Call PC Hub',
+      title: PcProductInfo.displayName,
       theme: ThemeData(
         colorScheme: ColorScheme.fromSeed(seedColor: Colors.blue),
         useMaterial3: true,
@@ -339,6 +341,7 @@ class _PcHubHomePageState extends State<PcHubHomePage> {
           ),
           tokenStore: SecurePcHubDeviceTokenStore(),
           credentialStore: SecurePcHubCredentialStore(),
+          operationLog: PcOperationLog(File(_join(base, 'pc_hub_audit.jsonl'))),
         );
     _uiStorage = FilePcHubUiStateStorage.atPath(
       widget.uiStateFile ?? File(_join(base, 'pc_hub_ui_state.json')),
@@ -351,6 +354,7 @@ class _PcHubHomePageState extends State<PcHubHomePage> {
     };
     _server.onRecordsReceived = _handleRecordsReceived;
     _server.onSyncRequestAck = _handleSyncRequestAck;
+    _server.onWipeAck = _handleWipeAck;
     _server.onDialAck = _handleDialAck;
     _server.onPairingCodeChanged = (String _) {
       if (mounted) setState(() {});
@@ -871,6 +875,17 @@ class _PcHubHomePageState extends State<PcHubHomePage> {
     final String label =
         _server.deviceRegistry.byDeviceId(deviceId)?.displayAlias ?? deviceId;
     _toast(ok ? '「$label」同步完成：上传 $pushed 条，获取 $pulled 条' : '「$label」同步失败，请重试');
+  }
+
+  void _handleWipeAck(String deviceId, bool ok, String wipeId, String message) {
+    if (!mounted) return;
+    final String label =
+        _server.deviceRegistry.byDeviceId(deviceId)?.displayAlias ?? deviceId;
+    _toast(
+      ok
+          ? '「$label」远程擦除已完成，设备令牌已撤销'
+          : '「$label」远程擦除失败：${message.isEmpty ? '请重试' : message}',
+    );
   }
 
   void _showRecordsToast(String text) {
@@ -3190,6 +3205,7 @@ class _ContactEditorDialogState extends State<_ContactEditorDialog> {
   late final List<_RecordDraft> _records2;
   late final List<_RecordDraft> _records3;
   late String _type;
+  int _recordSourceIndex = 0;
   String? _error;
 
   @override
@@ -3228,6 +3244,7 @@ class _ContactEditorDialogState extends State<_ContactEditorDialog> {
       ..._records3,
     ]) {
       item.controller.dispose();
+      item.focusNode.dispose();
     }
     super.dispose();
   }
@@ -3279,30 +3296,50 @@ class _ContactEditorDialogState extends State<_ContactEditorDialog> {
     Navigator.of(context).pop(contact);
   }
 
-  /// 把 note 里的记录还原成可编辑草稿。
+  /// 把 note 里的记录还原成可编辑草稿；界面按时间倒序展示。
   List<_RecordDraft> _draftsFrom(Object? raw) {
     final List<Map<String, dynamic>> items = ContactGridAdapter.recordItems(
       raw,
     );
-    return <_RecordDraft>[
-      for (final Map<String, dynamic> item in items)
+    final List<_RecordDraft> drafts = <_RecordDraft>[];
+    for (int i = 0; i < items.length; i++) {
+      final Map<String, dynamic> item = items[i];
+      drafts.add(
         _RecordDraft(
           at:
               ContactGridAdapter.parseDate('${item['at'] ?? ''}') ??
               DateTime.now(),
           text: '${item['text'] ?? ''}',
+          sourceIndex: _recordSourceIndex++,
         ),
-    ];
+      );
+    }
+    drafts.sort(_compareRecordDraftsDescending);
+    return drafts;
   }
 
-  /// 把草稿写回 note：空内容丢弃，全空时删除该键。
+  static int _compareRecordDraftsDescending(_RecordDraft a, _RecordDraft b) {
+    final int byTime = b.at.compareTo(a.at);
+    if (byTime != 0) return byTime;
+    return b.sourceIndex.compareTo(a.sourceIndex);
+  }
+
+  static int _compareRecordDraftsAscending(_RecordDraft a, _RecordDraft b) {
+    final int byTime = a.at.compareTo(b.at);
+    if (byTime != 0) return byTime;
+    return a.sourceIndex.compareTo(b.sourceIndex);
+  }
+
+  /// 把草稿写回 note：空内容丢弃，全空时删除该键；保存统一按时间正序。
   static void _putRecords(
     Map<String, dynamic> note,
     String key,
     List<_RecordDraft> items,
   ) {
+    final List<_RecordDraft> ordered = List<_RecordDraft>.of(items)
+      ..sort(_compareRecordDraftsAscending);
     final List<Map<String, dynamic>> json = <Map<String, dynamic>>[];
-    for (final _RecordDraft item in items) {
+    for (final _RecordDraft item in ordered) {
       final String text = item.controller.text.trim();
       if (text.isEmpty) continue;
       json.add(<String, dynamic>{
@@ -3330,9 +3367,17 @@ class _ContactEditorDialogState extends State<_ContactEditorDialog> {
             Text(label, style: const TextStyle(fontWeight: FontWeight.w600)),
             const Spacer(),
             TextButton.icon(
-              onPressed: () => setState(
-                () => items.add(_RecordDraft(at: DateTime.now(), text: '')),
-              ),
+              onPressed: () {
+                final _RecordDraft row = _RecordDraft(
+                  at: DateTime.now(),
+                  text: '',
+                  sourceIndex: _recordSourceIndex++,
+                );
+                setState(() => items.insert(0, row));
+                WidgetsBinding.instance.addPostFrameCallback((_) {
+                  if (mounted) row.focusNode.requestFocus();
+                });
+              },
               icon: const Icon(Icons.add, size: 16),
               label: const Text('添加'),
             ),
@@ -3359,6 +3404,7 @@ class _ContactEditorDialogState extends State<_ContactEditorDialog> {
                 Expanded(
                   child: TextField(
                     controller: items[i].controller,
+                    focusNode: items[i].focusNode,
                     decoration: const InputDecoration(
                       isDense: true,
                       hintText: '跟进内容',
@@ -3371,6 +3417,7 @@ class _ContactEditorDialogState extends State<_ContactEditorDialog> {
                   onPressed: () => setState(() {
                     final _RecordDraft removed = items.removeAt(i);
                     removed.controller.dispose();
+                    removed.focusNode.dispose();
                   }),
                   icon: const Icon(Icons.delete_outline, size: 18),
                 ),
@@ -3478,11 +3525,17 @@ class _ContactEditorDialogState extends State<_ContactEditorDialog> {
 
 /// 跟进记录的编辑草稿（弹窗内用）。
 class _RecordDraft {
-  _RecordDraft({required this.at, required String text})
-    : controller = TextEditingController(text: text);
+  _RecordDraft({
+    required this.at,
+    required String text,
+    required this.sourceIndex,
+  }) : controller = TextEditingController(text: text),
+       focusNode = FocusNode();
 
   DateTime at;
+  final int sourceIndex;
   final TextEditingController controller;
+  final FocusNode focusNode;
 }
 
 /// 等待 UI 处理的首次连接授权请求。

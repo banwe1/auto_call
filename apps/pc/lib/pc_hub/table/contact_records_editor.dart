@@ -2,11 +2,17 @@ import 'package:material_ui/material_ui.dart';
 
 /// 一条跟进记录的编辑草稿。
 class _RecordRow {
-  _RecordRow({required this.at, required String text})
-    : controller = TextEditingController(text: text);
+  _RecordRow({
+    required this.at,
+    required String text,
+    required this.sourceIndex,
+  }) : controller = TextEditingController(text: text),
+       focusNode = FocusNode();
 
   DateTime at;
+  final int sourceIndex;
   final TextEditingController controller;
+  final FocusNode focusNode;
 }
 
 /// 跟进记录编辑卡片：日期 + 内容，可增删，保存后回写 `note[groupKey]`。
@@ -30,14 +36,8 @@ class ContactRecordsEditor extends StatefulWidget {
 }
 
 class _ContactRecordsEditorState extends State<ContactRecordsEditor> {
-  late final List<_RecordRow> _rows = widget.initial
-      .map(
-        (Map<String, dynamic> item) => _RecordRow(
-          at: DateTime.tryParse('${item['at'] ?? ''}') ?? DateTime.now(),
-          text: '${item['text'] ?? ''}',
-        ),
-      )
-      .toList();
+  late final List<_RecordRow> _rows;
+  int _nextSourceIndex = 0;
 
   /// 当前悬停的行下标（用于把删除图标染红）。
   int? _hoveredIndex;
@@ -47,20 +47,66 @@ class _ContactRecordsEditorState extends State<ContactRecordsEditor> {
   static const Color _deleteHover = Color(0xFFF56C6C);
 
   @override
+  void initState() {
+    super.initState();
+    _rows = _initialRows();
+  }
+
+  List<_RecordRow> _initialRows() {
+    final List<_RecordRow> rows = <_RecordRow>[];
+    for (int i = 0; i < widget.initial.length; i++) {
+      final Map<String, dynamic> item = widget.initial[i];
+      rows.add(
+        _RecordRow(
+          at: DateTime.tryParse('${item['at'] ?? ''}') ?? DateTime.now(),
+          text: '${item['text'] ?? ''}',
+          sourceIndex: i,
+        ),
+      );
+    }
+    _nextSourceIndex = rows.length;
+    rows.sort(_compareRowsDescending);
+    return rows;
+  }
+
+  static int _compareRowsDescending(_RecordRow a, _RecordRow b) {
+    final int byTime = b.at.compareTo(a.at);
+    if (byTime != 0) return byTime;
+    return b.sourceIndex.compareTo(a.sourceIndex);
+  }
+
+  static int _compareRowsAscending(_RecordRow a, _RecordRow b) {
+    final int byTime = a.at.compareTo(b.at);
+    if (byTime != 0) return byTime;
+    return a.sourceIndex.compareTo(b.sourceIndex);
+  }
+
+  @override
   void dispose() {
     for (final _RecordRow row in _rows) {
       row.controller.dispose();
+      row.focusNode.dispose();
     }
     super.dispose();
   }
 
   void _add() {
-    setState(() => _rows.add(_RecordRow(at: DateTime.now(), text: '')));
+    final _RecordRow row = _RecordRow(
+      at: DateTime.now(),
+      text: '',
+      sourceIndex: _nextSourceIndex++,
+    );
+    setState(() => _rows.insert(0, row));
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted) row.focusNode.requestFocus();
+    });
   }
 
   void _remove(int index) {
     setState(() {
-      _rows.removeAt(index).controller.dispose();
+      final _RecordRow removed = _rows.removeAt(index);
+      removed.controller.dispose();
+      removed.focusNode.dispose();
     });
   }
 
@@ -81,8 +127,10 @@ class _ContactRecordsEditorState extends State<ContactRecordsEditor> {
   }
 
   void _save() {
+    final List<_RecordRow> ordered = List<_RecordRow>.of(_rows)
+      ..sort(_compareRowsAscending);
     final List<Map<String, dynamic>> items = <Map<String, dynamic>>[];
-    for (final _RecordRow row in _rows) {
+    for (final _RecordRow row in ordered) {
       final String text = row.controller.text.trim();
       if (text.isEmpty) continue;
       items.add(<String, dynamic>{
@@ -147,6 +195,7 @@ class _ContactRecordsEditorState extends State<ContactRecordsEditor> {
                                 Expanded(
                                   child: TextField(
                                     controller: row.controller,
+                                    focusNode: row.focusNode,
                                     minLines: 1,
                                     maxLines: 4,
                                     style: const TextStyle(fontSize: 12.5),

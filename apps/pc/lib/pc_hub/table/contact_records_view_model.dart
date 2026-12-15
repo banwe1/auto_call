@@ -20,10 +20,11 @@ class PcRecordEntry {
   final DateTime? at;
 }
 
-/// 把 note 里的原始记录转成按时间稳定升序的视图。
+/// 把 note 里的原始记录转成按时间稳定排序的视图。
 ///
-/// 规则（plan.md §20.6）：`at` 缺失/非法排最前；同时间保持原数组顺序。
-List<PcRecordEntry> buildRecordView(Object? raw) {
+/// 规则（plan.md §20.6）：`at` 缺失/非法在升序时排最前、降序时排最后；
+/// 同时间保持原数组顺序；[descending] 为 true 时最新记录在最前。
+List<PcRecordEntry> buildRecordView(Object? raw, {bool descending = false}) {
   if (raw is! List) return const <PcRecordEntry>[];
   final List<PcRecordEntry> entries = <PcRecordEntry>[];
   int index = 0;
@@ -55,22 +56,23 @@ List<PcRecordEntry> buildRecordView(Object? raw) {
   entries.sort((PcRecordEntry a, PcRecordEntry b) {
     final DateTime? atA = a.at;
     final DateTime? atB = b.at;
-    if (atA == null && atB == null) {
-      return a.sourceIndex.compareTo(b.sourceIndex);
-    }
-    if (atA == null) return -1;
-    if (atB == null) return 1;
+    final int sourceOrder = descending
+        ? b.sourceIndex.compareTo(a.sourceIndex)
+        : a.sourceIndex.compareTo(b.sourceIndex);
+    if (atA == null && atB == null) return sourceOrder;
+    if (atA == null) return descending ? 1 : -1;
+    if (atB == null) return descending ? -1 : 1;
     final int byTime = atA.compareTo(atB);
-    if (byTime != 0) return byTime;
-    return a.sourceIndex.compareTo(b.sourceIndex);
+    if (byTime != 0) return descending ? -byTime : byTime;
+    return sourceOrder;
   });
   return entries;
 }
 
 /// 时间最新的记录；乱序导入后摘要也能显示真正最新一条。
 PcRecordEntry? latestRecordEntry(Object? raw) {
-  final List<PcRecordEntry> entries = buildRecordView(raw);
-  return entries.isEmpty ? null : entries.last;
+  final List<PcRecordEntry> entries = buildRecordView(raw, descending: true);
+  return entries.isEmpty ? null : entries.first;
 }
 
 /// 记录单元格最大可视高度（字号 × 行高 × 最大行数）。

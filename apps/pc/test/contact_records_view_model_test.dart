@@ -21,6 +21,35 @@ void main() {
       );
     });
 
+    test('倒序视图把最新记录放最前，导出仍用升序', () {
+      final Object raw = <Map<String, dynamic>>[
+        <String, dynamic>{'at': '2026-12-02', 'text': '第二条'},
+        <String, dynamic>{'at': '', 'text': '无时间'},
+        <String, dynamic>{'at': '2026-12-01', 'text': '第一条'},
+        <String, dynamic>{'at': '2026-12-02', 'text': '第二条-并列'},
+      ];
+      final List<PcRecordEntry> displayed = buildRecordView(
+        raw,
+        descending: true,
+      );
+      expect(
+        displayed.map((PcRecordEntry entry) => entry.item['text']).toList(),
+        <String>['第二条-并列', '第二条', '第一条', '无时间'],
+      );
+      // 删除依赖原始下标，排序不能破坏 sourceIndex。
+      expect(
+        displayed.map((PcRecordEntry entry) => entry.sourceIndex).toList(),
+        <int>[3, 0, 2, 1],
+      );
+
+      // 导出与落库读取保持升序，不能被展示顺序污染。
+      final List<PcRecordEntry> exported = buildRecordView(raw);
+      expect(
+        exported.map((PcRecordEntry entry) => entry.item['text']).toList(),
+        <String>['无时间', '第一条', '第二条', '第二条-并列'],
+      );
+    });
+
     test('latestRecordEntry 在乱序输入下取真正最新一条', () {
       final Object raw = <Map<String, dynamic>>[
         <String, dynamic>{'at': '2026-12-10', 'text': '最新'},
