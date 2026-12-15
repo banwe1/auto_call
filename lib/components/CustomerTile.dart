@@ -12,7 +12,7 @@ import 'CustomerTypeBadge.dart';
 /// 2) 电话1 + 电话2（电话2 为空不显示）
 /// 3) 备注
 /// 4) 上次通话（时长 / 时间）
-/// 5) 最后一条跟进记录（两个号码中最新）
+/// 5) 最后一条跟进记录（两个号码中最新，显示记录时间）
 class CustomerTile extends StatelessWidget {
   const CustomerTile({
     super.key,
@@ -74,7 +74,7 @@ class CustomerTile extends StatelessWidget {
     ];
     final String recordText = lastRecord == null
         ? ''
-        : '${AppConstants.LABEL_LAST_RECORD}:'
+        : '${_dateTimeFormat.format(lastRecord.at)}:'
             '${recordSlot == 2 ? '${AppConstants.LABEL_PHONE2}:' : ''}'
             '${lastRecord.text}';
 

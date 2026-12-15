@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:intl/intl.dart';
@@ -7,11 +9,13 @@ import '../../components/CustomerTypeBadge.dart';
 import '../../components/DuplicatePhoneDialog.dart';
 import '../../constants/AppConstants.dart';
 import '../../services/CustomerBatchService.dart';
+import '../../services/CustomerLabelOptions.dart';
+import '../../services/DueCustomerIndexService.dart';
 import '../../services/DueCustomerService.dart';
-import '../../services/NumberMeta.dart';
 import '../../viewmodels/BatchProvider.dart';
 import '../../viewmodels/Customer.dart';
 import '../../viewmodels/CustomerProvider.dart';
+import '../../viewmodels/TagProvider.dart';
 
 const Color _accent = Color(0xFF3D7CF6);
 const Color _textMain = Color(0xFF333333);
@@ -19,6 +23,17 @@ const Color _textSub = Color(0xFF999999);
 const Color _pageBg = Color(0xFFF5F6F8);
 const Color _danger = Color(0xFFE05B4D);
 const Color _warning = Color(0xFFF59A23);
+
+final Provider<List<Customer>> _todoCustomersProvider =
+    Provider<List<Customer>>((ref) {
+  return ref.watch(customerListProvider).valueOrNull ?? const <Customer>[];
+});
+
+final FutureProvider<DueCustomerIndex> _dueCustomerIndexProvider =
+    FutureProvider<DueCustomerIndex>((ref) {
+  final List<Customer> customers = ref.watch(_todoCustomersProvider);
+  return DueCustomerIndexService.buildInChunks(customers);
+});
 
 class TodoPage extends ConsumerStatefulWidget {
   const TodoPage({super.key});
@@ -29,21 +44,46 @@ class TodoPage extends ConsumerStatefulWidget {
 
 class _TodoPageState extends ConsumerState<TodoPage> {
   DueFilter _filter = DueFilter.all;
-  final Set<int> _selected = <int>{};
+  String _label = AppConstants.LABEL_ALL_LABELS;
+  final ValueNotifier<Set<int>> _selected = ValueNotifier<Set<int>>(<int>{});
   final TextEditingController _searchController = TextEditingController();
+  Timer? _searchDebounce;
   String _keyword = '';
   static final DateFormat _dateFormat = DateFormat('yyyy/MM/dd HH:mm');
 
   @override
   void dispose() {
+    _searchDebounce?.cancel();
     _searchController.dispose();
+    _selected.dispose();
     super.dispose();
   }
 
   @override
   Widget build(BuildContext context) {
-    final AsyncValue<List<Customer>> async = ref.watch(customerListProvider);
+    final AsyncValue<List<Customer>> customerState =
+        ref.watch(customerListProvider);
+    final AsyncValue<DueCustomerIndex> indexState =
+        ref.watch(_dueCustomerIndexProvider);
+    final List<String> libraryTags =
+        ref.watch(tagLibraryProvider).valueOrNull ?? AppConstants.PRESET_TAGS;
+    final DueCustomerIndex? index = indexState.valueOrNull;
+    final List<String> labelOptions =
+        index == null ? const <String>[] : _labelOptions(index, libraryTags);
+    final String effectiveLabel =
+        _label == AppConstants.LABEL_ALL_LABELS || labelOptions.contains(_label)
+            ? _label
+            : AppConstants.LABEL_ALL_LABELS;
     final DateTime now = DateTime.now();
+    final List<DueCustomerEntry> visible = index == null
+        ? const <DueCustomerEntry>[]
+        : index.filter(
+            label: effectiveLabel,
+            due: _filter,
+            now: now,
+            keyword: _keyword,
+          );
+
     return Scaffold(
       backgroundColor: _pageBg,
       appBar: AppBar(
@@ -51,49 +91,146 @@ class _TodoPageState extends ConsumerState<TodoPage> {
         actions: <Widget>[
           IconButton(
             tooltip: '全选当前列表',
-            onPressed: () =>
-                _selectAllVisible(async.valueOrNull ?? const <Customer>[]),
+            onPressed: () => _selectAllVisible(visible),
             icon: const Icon(Icons.done_all),
           ),
         ],
       ),
-      body: async.when(
-        data: (List<Customer> customers) {
-          final DueSummary summary = DueCustomerService.summary(customers, now);
-          final List<Customer> visible = DueCustomerService.filter(
-            customers,
-            filter: _filter,
+      body: customerState.when(
+        data: (_) => indexState.when(
+          data: (DueCustomerIndex loadedIndex) => _buildContent(
+            index: loadedIndex,
+            labelOptions: labelOptions,
+            effectiveLabel: effectiveLabel,
+            visible: visible,
             now: now,
-            keyword: _keyword,
-          );
-          return Column(
-            children: <Widget>[
-              _buildSummary(summary),
-              _buildSearch(),
-              _buildFilters(),
-              Expanded(
-                child: visible.isEmpty
-                    ? const Center(
-                        child: Text(
-                          AppConstants.MSG_NO_TODO_DATA,
-                          style: TextStyle(color: _textSub),
-                        ),
-                      )
-                    : ListView.builder(
-                        padding: const EdgeInsets.fromLTRB(12, 4, 12, 12),
-                        itemCount: visible.length,
-                        itemBuilder: (BuildContext context, int index) =>
-                            _buildTile(visible[index], now),
-                      ),
-              ),
-            ],
-          );
-        },
+          ),
+          loading: () => const Center(child: CircularProgressIndicator()),
+          error: (Object error, StackTrace stack) => Center(
+            child: Text('${AppConstants.MSG_LOADING_ERROR}$error'),
+          ),
+        ),
         loading: () => const Center(child: CircularProgressIndicator()),
         error: (Object error, StackTrace stack) =>
             Center(child: Text('${AppConstants.MSG_LOADING_ERROR}$error')),
       ),
       bottomNavigationBar: _buildBottomBar(),
+    );
+  }
+
+  Widget _buildContent({
+    required DueCustomerIndex index,
+    required List<String> labelOptions,
+    required String effectiveLabel,
+    required List<DueCustomerEntry> visible,
+    required DateTime now,
+  }) {
+    return Column(
+      children: <Widget>[
+        _buildSummary(index.summaryFor(effectiveLabel, now)),
+        _buildSearch(),
+        _buildTagBar(index, labelOptions, effectiveLabel),
+        _buildFilters(),
+        Expanded(
+          child: visible.isEmpty
+              ? _buildEmpty(effectiveLabel)
+              : ListView.builder(
+                  padding: const EdgeInsets.fromLTRB(12, 4, 12, 12),
+                  itemCount: visible.length,
+                  itemBuilder: (BuildContext context, int index) =>
+                      _buildTile(visible[index], now),
+                ),
+        ),
+      ],
+    );
+  }
+
+  List<String> _labelOptions(
+    DueCustomerIndex index,
+    List<String> libraryTags,
+  ) =>
+      CustomerLabelOptions.build(
+        libraryTags: libraryTags,
+        usedLabels: index.labels,
+      );
+
+  Widget _buildTagBar(
+    DueCustomerIndex index,
+    List<String> labelOptions,
+    String effectiveLabel,
+  ) {
+    final List<String> shownLabels = <String>[
+      for (final String label in labelOptions)
+        if (index.countOf(label) > 0 || label == effectiveLabel) label,
+    ];
+    if (index.total == 0 && shownLabels.isEmpty) {
+      return const SizedBox.shrink();
+    }
+    return Container(
+      color: Colors.white,
+      padding: const EdgeInsets.fromLTRB(12, 8, 12, 2),
+      child: SingleChildScrollView(
+        scrollDirection: Axis.horizontal,
+        child: Row(
+          children: <Widget>[
+            _buildTagChip(
+              AppConstants.LABEL_ALL_LABELS,
+              index.total,
+              effectiveLabel == AppConstants.LABEL_ALL_LABELS,
+            ),
+            for (final String label in shownLabels)
+              Padding(
+                padding: const EdgeInsets.only(left: 8),
+                child: _buildTagChip(
+                  label,
+                  index.countOf(label),
+                  effectiveLabel == label,
+                ),
+              ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget _buildTagChip(String label, int count, bool selected) {
+    return ChoiceChip(
+      label: Text('$label $count'),
+      selected: selected,
+      visualDensity: VisualDensity.compact,
+      onSelected: (_) => _onLabelChanged(label),
+    );
+  }
+
+  Widget _buildEmpty(String effectiveLabel) {
+    final bool filtered = _keyword.isNotEmpty ||
+        _filter != DueFilter.all ||
+        effectiveLabel != AppConstants.LABEL_ALL_LABELS;
+    if (!filtered) {
+      return const Center(
+        child: Text(
+          AppConstants.MSG_NO_TODO_DATA,
+          style: TextStyle(color: _textSub),
+        ),
+      );
+    }
+    return Center(
+      child: Column(
+        mainAxisAlignment: MainAxisAlignment.center,
+        children: <Widget>[
+          Text(
+            effectiveLabel != AppConstants.LABEL_ALL_LABELS
+                ? '该标签下暂无待联系客户'
+                : '没有符合筛选条件的客户',
+            style: const TextStyle(color: _textSub),
+          ),
+          const SizedBox(height: 8),
+          TextButton(
+            onPressed: _clearFilters,
+            child: const Text(AppConstants.LABEL_CLEAR_FILTER),
+          ),
+        ],
+      ),
     );
   }
 
@@ -177,7 +314,7 @@ class _TodoPageState extends ConsumerState<TodoPage> {
           filled: true,
           fillColor: const Color(0xFFF2F3F5),
         ),
-        onChanged: (String value) => setState(() => _keyword = value),
+        onChanged: _onSearchChanged,
       ),
     );
   }
@@ -195,7 +332,7 @@ class _TodoPageState extends ConsumerState<TodoPage> {
               child: ChoiceChip(
                 label: Text(DueCustomerService.filterLabel(filter)),
                 selected: _filter == filter,
-                onSelected: (_) => setState(() => _filter = filter),
+                onSelected: (_) => _onFilterChanged(filter),
               ),
             );
           }).toList(),
@@ -204,19 +341,37 @@ class _TodoPageState extends ConsumerState<TodoPage> {
     );
   }
 
-  Widget _buildTile(Customer customer, DateTime now) {
-    final bool selected = _selected.contains(customer.id);
-    final bool overdue = DueCustomerService.isOverdue(customer, now);
-    final DateTime next = NumberMeta.nextContactOf(customer);
-    final String? phone2 = NumberMeta.backupPhoneOf(customer);
+  Widget _buildTile(DueCustomerEntry entry, DateTime now) {
+    return ValueListenableBuilder<Set<int>>(
+      valueListenable: _selected,
+      builder: (BuildContext context, Set<int> selectedIds, Widget? child) {
+        return _buildTileContent(
+          entry,
+          now,
+          selectedIds.contains(entry.customer.id),
+        );
+      },
+    );
+  }
+
+  Widget _buildTileContent(
+    DueCustomerEntry entry,
+    DateTime now,
+    bool selected,
+  ) {
+    final Customer customer = entry.customer;
+    final bool overdue =
+        DueCustomerService.isOverdueNext(entry.nextContact, now);
     final String name = _displayName(customer);
-    final String status = DueCustomerService.statusLabel(customer, now);
+    final String status =
+        DueCustomerService.statusLabelForNext(entry.nextContact, now);
+    final String? phone2 = entry.backupPhone;
     final Color statusColor =
         overdue ? _danger : (status == '今天' ? _warning : _accent);
     return Card(
       margin: const EdgeInsets.symmetric(vertical: 6),
       child: InkWell(
-        onTap: () => _toggle(customer),
+        onTap: () => _toggle(entry),
         child: Padding(
           padding: const EdgeInsets.fromLTRB(6, 8, 12, 8),
           child: Row(
@@ -224,7 +379,7 @@ class _TodoPageState extends ConsumerState<TodoPage> {
             children: <Widget>[
               Checkbox(
                 value: selected,
-                onChanged: (_) => _toggle(customer),
+                onChanged: (_) => _toggle(entry),
               ),
               Expanded(
                 child: Column(
@@ -232,7 +387,7 @@ class _TodoPageState extends ConsumerState<TodoPage> {
                   children: <Widget>[
                     Row(
                       children: <Widget>[
-                        CustomerTypeBadge(type: NumberMeta.typeOf(customer)),
+                        CustomerTypeBadge(type: entry.type),
                         const SizedBox(width: 8),
                         Expanded(
                           child: Text(
@@ -264,9 +419,9 @@ class _TodoPageState extends ConsumerState<TodoPage> {
                     ),
                     const SizedBox(height: 4),
                     Text(
-                      '${NumberMeta.labelOf(customer)} · '
+                      '${entry.label} · '
                       '${AppConstants.LABEL_NEXT_CONTACT}：'
-                      '${_dateFormat.format(next)}',
+                      '${_dateFormat.format(entry.nextContact)}',
                       style: const TextStyle(fontSize: 13, color: _textSub),
                     ),
                     const SizedBox(height: 2),
@@ -290,23 +445,28 @@ class _TodoPageState extends ConsumerState<TodoPage> {
   Widget _buildBottomBar() {
     return SafeArea(
       top: false,
-      child: Container(
-        color: Colors.white,
-        padding: const EdgeInsets.fromLTRB(14, 8, 14, 10),
-        child: Row(
-          children: <Widget>[
-            Text(
-              '已选 ${_selected.length} 个',
-              style: const TextStyle(fontSize: 14, color: _textMain),
+      child: ValueListenableBuilder<Set<int>>(
+        valueListenable: _selected,
+        builder: (BuildContext context, Set<int> selectedIds, Widget? child) {
+          return Container(
+            color: Colors.white,
+            padding: const EdgeInsets.fromLTRB(14, 8, 14, 10),
+            child: Row(
+              children: <Widget>[
+                Text(
+                  '已选 ${selectedIds.length} 个',
+                  style: const TextStyle(fontSize: 14, color: _textMain),
+                ),
+                const Spacer(),
+                FilledButton.icon(
+                  onPressed: selectedIds.isEmpty ? null : _addToTask,
+                  icon: const Icon(Icons.playlist_add, size: 18),
+                  label: const Text('加入拨号任务'),
+                ),
+              ],
             ),
-            const Spacer(),
-            FilledButton.icon(
-              onPressed: _selected.isEmpty ? null : _addToTask,
-              icon: const Icon(Icons.playlist_add, size: 18),
-              label: const Text('加入拨号任务'),
-            ),
-          ],
-        ),
+          );
+        },
       ),
     );
   }
@@ -319,35 +479,74 @@ class _TodoPageState extends ConsumerState<TodoPage> {
     return name;
   }
 
-  void _toggle(Customer customer) {
-    setState(() {
-      if (!_selected.add(customer.id)) {
-        _selected.remove(customer.id);
-      }
+  void _onSearchChanged(String value) {
+    _searchDebounce?.cancel();
+    if (value.trim().isEmpty) {
+      if (_keyword.isNotEmpty) setState(() => _keyword = '');
+      return;
+    }
+    _searchDebounce = Timer(const Duration(milliseconds: 300), () {
+      if (!mounted) return;
+      setState(() => _keyword = value.trim().toLowerCase());
     });
   }
 
-  void _selectAllVisible(List<Customer> customers) {
-    final List<Customer> visible = DueCustomerService.filter(
-      customers,
-      filter: _filter,
-      now: DateTime.now(),
-      keyword: _keyword,
-    );
+  void _onLabelChanged(String label) {
+    if (_label == label) return;
+    setState(() => _label = label);
+    _clearSelection();
+  }
+
+  void _onFilterChanged(DueFilter filter) {
+    if (_filter == filter) return;
+    setState(() => _filter = filter);
+    _clearSelection();
+  }
+
+  void _clearFilters() {
+    _searchDebounce?.cancel();
+    _searchController.clear();
     setState(() {
-      if (visible.every((Customer e) => _selected.contains(e.id))) {
-        _selected.removeAll(visible.map((Customer e) => e.id));
-      } else {
-        _selected.addAll(visible.map((Customer e) => e.id));
-      }
+      _keyword = '';
+      _filter = DueFilter.all;
+      _label = AppConstants.LABEL_ALL_LABELS;
     });
+    _clearSelection();
+  }
+
+  void _clearSelection() {
+    if (_selected.value.isNotEmpty) _selected.value = <int>{};
+  }
+
+  void _toggle(DueCustomerEntry entry) {
+    final Set<int> next = Set<int>.of(_selected.value);
+    if (!next.add(entry.customer.id)) next.remove(entry.customer.id);
+    _selected.value = next;
+  }
+
+  void _selectAllVisible(List<DueCustomerEntry> visible) {
+    final Set<int> ids =
+        visible.map((DueCustomerEntry e) => e.customer.id).toSet();
+    final Set<int> next = Set<int>.of(_selected.value);
+    if (ids.every(next.contains)) {
+      next.removeAll(ids);
+    } else {
+      next.addAll(ids);
+    }
+    _selected.value = next;
   }
 
   Future<void> _addToTask() async {
-    final List<Customer> all =
-        ref.read(customerListProvider).valueOrNull ?? const <Customer>[];
+    final DueCustomerIndex? index =
+        ref.read(_dueCustomerIndexProvider).valueOrNull;
+    final List<Customer> all = index == null
+        ? ref.read(customerListProvider).valueOrNull ?? const <Customer>[]
+        : index.all
+            .map((DueCustomerEntry e) => e.customer)
+            .toList(growable: false);
+    final Set<int> selectedIds = _selected.value;
     final List<Customer> selected = all
-        .where((Customer e) => _selected.contains(e.id))
+        .where((Customer e) => selectedIds.contains(e.id))
         .toList(growable: false);
     if (selected.isEmpty) return;
     final List<DuplicatePhoneGroup> duplicateGroups =
@@ -384,7 +583,7 @@ class _TodoPageState extends ConsumerState<TodoPage> {
           .importCustomers(result.records);
       await ref.read(batchProvider.notifier).setTotal(target.id, result.added);
       if (!mounted) return;
-      setState(() => _selected.clear());
+      _clearSelection();
       final String skippedText =
           result.skipped > 0 ? '，跳过 ${result.skipped} 个重复号码' : '';
       CommonToast.success(

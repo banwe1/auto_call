@@ -11,6 +11,7 @@ import '../../components/CustomerTypeBadge.dart';
 import '../../constants/AppConstants.dart';
 import '../../services/BatchService.dart';
 import '../../services/CustomerBatchService.dart';
+import '../../services/CustomerLabelOptions.dart';
 import '../../services/CustomerXlsxService.dart';
 import '../../services/DialServiceEngine.dart';
 import '../../services/NumberMeta.dart';
@@ -133,27 +134,11 @@ class _CustomerPageState extends ConsumerState<CustomerPage> {
   List<String> _buildLabelOptions(
     List<String> libraryTags,
     List<Customer> customers,
-  ) {
-    final List<String> options = <String>[];
-    void add(String value) {
-      final String label = value.trim();
-      if (label.isEmpty ||
-          label == AppConstants.LABEL_ALL_LABELS ||
-          options.contains(label)) {
-        return;
-      }
-      options.add(label);
-    }
-
-    add(AppConstants.DEFAULT_LABEL);
-    for (final String tag in libraryTags) {
-      add(tag);
-    }
-    for (final Customer customer in customers) {
-      add(NumberMeta.labelOf(customer));
-    }
-    return options;
-  }
+  ) =>
+      CustomerLabelOptions.build(
+        libraryTags: libraryTags,
+        usedLabels: customers.map(NumberMeta.labelOf),
+      );
 
   Widget _buildLabelDropdown(
     BuildContext context,

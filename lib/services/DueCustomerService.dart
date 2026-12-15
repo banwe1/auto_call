@@ -30,8 +30,15 @@ class DueCustomerService {
     Customer customer,
     DueFilter filter,
     DateTime now,
+  ) =>
+      containsNext(NumberMeta.nextContactOf(customer), filter, now);
+
+  /// 基于已计算的下次联络时间筛选，供批量索引复用。
+  static bool containsNext(
+    DateTime next,
+    DueFilter filter,
+    DateTime now,
   ) {
-    final DateTime next = NumberMeta.nextContactOf(customer);
     final DateTime today = dayStart(now);
     final DateTime tomorrow = today.add(const Duration(days: 1));
     switch (filter) {
@@ -51,7 +58,10 @@ class DueCustomerService {
   }
 
   static bool isOverdue(Customer customer, DateTime now) =>
-      NumberMeta.nextContactOf(customer).isBefore(dayStart(now));
+      isOverdueNext(NumberMeta.nextContactOf(customer), now);
+
+  static bool isOverdueNext(DateTime next, DateTime now) =>
+      next.isBefore(dayStart(now));
 
   static String filterLabel(DueFilter filter) {
     switch (filter) {
@@ -68,8 +78,12 @@ class DueCustomerService {
     }
   }
 
-  static String statusLabel(Customer customer, DateTime now) {
-    final DateTime nextDay = dayStart(NumberMeta.nextContactOf(customer));
+  static String statusLabel(Customer customer, DateTime now) =>
+      statusLabelForNext(NumberMeta.nextContactOf(customer), now);
+
+  /// 基于已计算的下次联络时间生成状态文案，供批量索引复用。
+  static String statusLabelForNext(DateTime next, DateTime now) {
+    final DateTime nextDay = dayStart(next);
     final DateTime today = dayStart(now);
     final int diff = nextDay.difference(today).inDays;
     if (diff < 0) return '逾期 ${-diff} 天';

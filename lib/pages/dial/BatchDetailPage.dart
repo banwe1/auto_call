@@ -31,7 +31,7 @@ enum _Segment { pending, dialed }
 /// 「是否接通」筛选
 enum _ConnectFilter { all, connected, unconnected }
 
-/// 任务详情页（对齐 base：未拨打 / 已拨打、三个筛选下拉、底部 4 个入口）
+/// 任务详情页（对齐 base：未拨打 / 已拨打、两个筛选下拉、底部 3 个入口）
 class BatchDetailPage extends ConsumerStatefulWidget {
   const BatchDetailPage({super.key, required this.batch});
 
@@ -260,14 +260,13 @@ class _BatchDetailPageState extends ConsumerState<BatchDetailPage> {
     );
   }
 
-  /// 已拨打表头：微信状态 / 客户情况 / 是否接通
+  /// 已拨打表头：客户情况 / 是否接通
   Widget _buildFilterHeader() {
     return Container(
       color: Colors.white,
       padding: const EdgeInsets.symmetric(vertical: 10),
       child: Row(
         children: <Widget>[
-          Expanded(child: _filterItem('微信状态', _showWechatHint)),
           Expanded(child: _filterItem('客户情况', _showMarkFilterSheet)),
           Expanded(child: _filterItem(_connectFilterLabel, _showConnectSheet)),
         ],
@@ -426,7 +425,7 @@ class _BatchDetailPageState extends ConsumerState<BatchDetailPage> {
     );
   }
 
-  // ---------------- 底部 4 入口 ----------------
+  // ---------------- 底部 3 入口 ----------------
 
   Widget _buildBottomEntries(List<Customer> pending) {
     return SafeArea(
@@ -444,11 +443,6 @@ class _BatchDetailPageState extends ConsumerState<BatchDetailPage> {
                 ),
               );
             }),
-            _bottomEntry(
-              Icons.smartphone,
-              '后台',
-              onTap: _showBackgroundInfo,
-            ),
             _bottomEntry(Icons.settings, '设置', onTap: () {
               Navigator.of(context).push(
                 MaterialPageRoute<void>(
@@ -497,28 +491,6 @@ class _BatchDetailPageState extends ConsumerState<BatchDetailPage> {
     );
   }
 
-  Future<void> _showBackgroundInfo() async {
-    final DialRuntime runtime = ref.read(dialEngineProvider);
-    await showDialog<void>(
-      context: context,
-      builder: (BuildContext ctx) => AlertDialog(
-        title: const Text('后台拨号'),
-        content: Text(
-          '当前状态：${runtime.running ? '正在拨号' : '空闲'}\n\n'
-          '自动拨号由系统前台服务承载，切换到其它应用或锁屏后仍会继续拨号；'
-          '通知栏常驻通知可随时暂停 / 停止。',
-          style: const TextStyle(fontSize: 13, color: _textSub),
-        ),
-        actions: <Widget>[
-          TextButton(
-            onPressed: () => Navigator.of(ctx).pop(),
-            child: const Text('知道了'),
-          ),
-        ],
-      ),
-    );
-  }
-
   // ---------------- 交互 ----------------
 
   void _toggleSelecting() {
@@ -537,10 +509,6 @@ class _BatchDetailPageState extends ConsumerState<BatchDetailPage> {
         _selected.addAll(visible.map((Customer e) => e.id));
       }
     });
-  }
-
-  void _showWechatHint() {
-    CommonToast.show('微信状态暂未支持', context: context);
   }
 
   Future<void> _showConnectSheet() async {

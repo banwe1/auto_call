@@ -129,7 +129,11 @@ class NumberMeta {
     return DateTime.tryParse(value);
   }
 
-  static bool isDeleted(Customer customer) => deletedAtOf(customer) != null;
+  static bool isDeleted(Customer customer) => isDeletedFromMeta(raw(customer));
+
+  /// 基于已解析的 note Map 判断是否已软删除，供批量索引避免重复解析。
+  static bool isDeletedFromMeta(Map<String, dynamic> data) =>
+      _dateValue(data['deletedAt']) != null;
 
   /// 首次补齐同步元数据（不递增版本），用于加载旧数据/导入。
   static bool ensureSyncMeta(Customer customer, {DateTime? at}) {
@@ -306,11 +310,8 @@ class NumberMeta {
     return value is num ? value.toInt() : 0;
   }
 
-  static DateTime? dialedAtOf(Customer customer) {
-    final dynamic value = raw(customer)['dialedAt'];
-    if (value is! String) return null;
-    return DateTime.tryParse(value);
-  }
+  static DateTime? dialedAtOf(Customer customer) =>
+      _dateValue(raw(customer)['dialedAt']);
 
   static int markOf(Customer customer) {
     final dynamic value = raw(customer)['mark'];
@@ -343,14 +344,22 @@ class NumberMeta {
   ///
   /// 导入的任务号码在未标记前不会进入客户列表——
   /// 「没有联系，怎么会成为客户」。
-  static bool isCustomer(Customer customer) {
+  static bool isCustomer(Customer customer) =>
+      isCustomerFromMeta(raw(customer));
+
+  /// 基于已解析的 note Map 判断是否应出现在客户列表，供批量索引使用。
+  static bool isCustomerFromMeta(Map<String, dynamic> data) {
     // 批量任务生成的号码记录只是拨号快照，不是独立客户；
-    // 它通过 note.profileId 关联回原客户，避免客户列表出现重复行。
-    if (isTaskNumber(customer)) return false;
-    final int mark = markOf(customer);
+    // 它通过 note.contactUid/profileId 关联回原客户，避免客户列表出现重复行。
+    if (_legacyText(data['contactUid']).isNotEmpty ||
+        _legacyText(data['profileId']).isNotEmpty) {
+      return false;
+    }
+    final dynamic markValue = data['mark'];
+    final int mark = markValue is num ? markValue.toInt() : markUnknown;
     if (mark == markCustomer) return true;
     if (mark == markUseless) return false;
-    return !hasBatch(customer);
+    return _legacyText(data['batchId']).isEmpty;
   }
 
   // ---------------- 客户资料（单标签 / 类型 / 联络计划 / 跟进记录） ----------------
@@ -370,11 +379,20 @@ class NumberMeta {
 
   /// 客户标签（单选）：优先 [Customer.tag]；旧数据 tag 是跟进状态时，
   /// 回退到旧多标签数组的第一个，再兜底默认标签「客户」。
-  static String labelOf(Customer customer) {
-    final String raw = customer.tag.trim();
-    if (raw.isNotEmpty && !_legacyStatuses.contains(raw)) return raw;
-    final List<String> tags = tagsOf(customer);
+  static String labelOf(Customer customer) =>
+      labelFromMeta(customer, raw(customer));
+
+  /// 基于已解析的 note Map 取客户标签，供批量索引避免重复解析。
+  static String labelFromMeta(
+    Customer customer,
+    Map<String, dynamic> data,
+  ) {
+    final String rawTag = customer.tag.trim();
+    if (rawTag.isNotEmpty && !_legacyStatuses.contains(rawTag)) return rawTag;
+    final List<String> tags = _stringList(data['tags']);
     if (tags.isNotEmpty) return tags.first;
+    final List<String> legacy = _stringList(data['industries']);
+    if (legacy.isNotEmpty) return legacy.first;
     return AppConstants.DEFAULT_LABEL;
   }
 
@@ -413,11 +431,8 @@ class NumberMeta {
   }
 
   /// 联络时间（note.contactAt）；未记录时返回 null
-  static DateTime? contactAtOf(Customer customer) {
-    final dynamic value = raw(customer)['contactAt'];
-    if (value is! String) return null;
-    return DateTime.tryParse(value);
-  }
+  static DateTime? contactAtOf(Customer customer) =>
+      _dateValue(raw(customer)['contactAt']);
 
   /// 实际用于计算/展示的联络时间：联络时间 → 最近拨打时间 → 创建时间
   static DateTime effectiveContactAtOf(Customer customer) {
@@ -425,19 +440,36 @@ class NumberMeta {
   }
 
   /// 间隔天数（默认 0，限制在 0 ~ MAX_INTERVAL_DAYS）
-  static int intervalDaysOf(Customer customer) {
-    final dynamic value = raw(customer)['intervalDays'];
+  static int intervalDaysOf(Customer customer) =>
+      _intervalDaysValue(raw(customer)['intervalDays']);
+
+  /// 下次联络 = 联络时间 + 间隔天数
+  static DateTime nextContactOf(Customer customer) =>
+      nextContactFromMeta(customer, raw(customer));
+
+  /// 基于已解析的 note Map 计算下次联络时间，供批量索引避免重复解析。
+  static DateTime nextContactFromMeta(
+    Customer customer,
+    Map<String, dynamic> data,
+  ) {
+    final DateTime effective = _dateValue(data['contactAt']) ??
+        _dateValue(data['dialedAt']) ??
+        customer.createdAt;
+    return effective
+        .add(Duration(days: _intervalDaysValue(data['intervalDays'])));
+  }
+
+  static DateTime? _dateValue(dynamic value) {
+    if (value is! String) return null;
+    return DateTime.tryParse(value);
+  }
+
+  static int _intervalDaysValue(dynamic value) {
     final int days = value is num ? value.toInt() : 0;
     if (days <= 0) return 0;
     return days > AppConstants.MAX_INTERVAL_DAYS
         ? AppConstants.MAX_INTERVAL_DAYS
         : days;
-  }
-
-  /// 下次联络 = 联络时间 + 间隔天数
-  static DateTime nextContactOf(Customer customer) {
-    return effectiveContactAtOf(customer)
-        .add(Duration(days: intervalDaysOf(customer)));
   }
 
   static void setContactPlan(

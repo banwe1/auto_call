@@ -54,7 +54,7 @@ void main() {
     expect(find.textContaining('13900139000'), findsOneWidget);
     expect(find.textContaining('重点客户'), findsOneWidget);
     expect(find.textContaining('0秒/2026/12/08 11:00:00'), findsOneWidget);
-    expect(find.textContaining('已加微信'), findsOneWidget);
+    expect(find.textContaining('2026/12/08 10:30:00:已加微信'), findsOneWidget);
   });
 
   test('上次通话格式：时长 / 时间；未接通按 0 秒', () {
