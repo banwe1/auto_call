@@ -548,6 +548,15 @@ class PcHubServer {
     _server = null;
   }
 
+  /// 停止服务并释放可关闭的存储句柄（锁定 / 退出时调用）。
+  Future<void> shutdown() async {
+    await stop();
+    final PcHubStorage storage = _storage;
+    if (storage is PcHubClosableStorage) {
+      (storage as PcHubClosableStorage).close();
+    }
+  }
+
   Future<void> _handleRequest(HttpRequest request) async {
     _applyCors(request.response);
     try {

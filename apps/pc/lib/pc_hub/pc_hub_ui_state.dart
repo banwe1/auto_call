@@ -278,8 +278,10 @@ class PcHubUiState {
       final num value when value >= 0 && value <= 0xFFFFFFFF => value.toInt(),
       _ => 0xFFC7EDCC,
     };
+    const Set<int> autoLockPresets = <int>{0, 1, 5, 10, 15, 30};
     final int autoLockMinutes = switch (json['autoLockMinutes']) {
-      final num value when value >= 0 && value <= 1440 => value.toInt(),
+      final num value when autoLockPresets.contains(value.toInt()) =>
+        value.toInt(),
       _ => 5,
     };
     const Set<int> recordLinePresets = <int>{5, 10, 15, 20, 30};

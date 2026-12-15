@@ -134,6 +134,20 @@ Future<(WebSocket, List<Map<String, dynamic>>)> _connectDevice(
 }
 
 void main() {
+  test('shutdown 停止服务且可重复调用', () async {
+    final PcHubServer server = _newServer();
+    await server.start();
+    expect(server.running, isTrue);
+
+    await server.shutdown();
+    expect(server.running, isFalse);
+
+    // 锁定后主页 dispose 可能再次调用，必须幂等。
+    await server.stop();
+    await server.shutdown();
+    expect(server.running, isFalse);
+  });
+
   test('health 公开且返回 serverId/name，changes 需要设备 token', () async {
     final PcHubServer server = _newServer();
     await server.start();

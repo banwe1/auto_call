@@ -53,6 +53,8 @@ class _PcLockScreenState extends State<PcLockScreen> {
       _busy = true;
       _error = null;
     });
+    // 解锁成功后锁屏会被移除，先释放焦点避免输入框销毁时仍触发光标定位。
+    FocusManager.instance.primaryFocus?.unfocus();
     final PcUnlockResult result = await widget.controller.unlock(pin);
     if (!mounted) return;
     setState(() {
@@ -72,89 +74,95 @@ class _PcLockScreenState extends State<PcLockScreen> {
   Widget build(BuildContext context) {
     final ThemeData theme = Theme.of(context);
     final int wait = widget.controller.remainingLockoutSeconds;
-    return Scaffold(
-      backgroundColor: const Color(0xFFF5F6F8),
-      body: Center(
-        child: ConstrainedBox(
-          constraints: const BoxConstraints(maxWidth: 360),
-          child: Card(
-            margin: const EdgeInsets.all(24),
-            child: Padding(
-              padding: const EdgeInsets.all(24),
-              child: Column(
-                mainAxisSize: MainAxisSize.min,
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: <Widget>[
-                  Row(
-                    children: <Widget>[
-                      Icon(
-                        Icons.shield_outlined,
-                        color: theme.colorScheme.primary,
-                      ),
-                      const SizedBox(width: 8),
-                      Text('已锁定', style: theme.textTheme.titleLarge),
-                    ],
-                  ),
-                  const SizedBox(height: 8),
-                  const Text(
-                    '请输入登录密码解锁 PC Hub。',
-                    style: TextStyle(fontSize: 12.5, color: Color(0xFF667085)),
-                  ),
-                  const SizedBox(height: 16),
-                  TextField(
-                    controller: _pin,
-                    autofocus: true,
-                    obscureText: true,
-                    enabled: wait == 0 && !_busy,
-                    keyboardType: TextInputType.number,
-                    inputFormatters: <TextInputFormatter>[
-                      FilteringTextInputFormatter.digitsOnly,
-                      LengthLimitingTextInputFormatter(8),
-                    ],
-                    onSubmitted: (_) => unawaited(_unlock()),
-                    decoration: InputDecoration(
-                      labelText: '密码',
-                      border: const OutlineInputBorder(),
-                      errorText: _error,
-                      suffixIcon: IconButton(
-                        tooltip: '解锁',
-                        onPressed: wait == 0 && !_busy
-                            ? () => unawaited(_unlock())
-                            : null,
-                        icon: _busy
-                            ? const SizedBox(
-                                width: 18,
-                                height: 18,
-                                child: CircularProgressIndicator(
-                                  strokeWidth: 2,
-                                ),
-                              )
-                            : const Icon(Icons.login),
+    return PopScope(
+      canPop: false,
+      child: Scaffold(
+        backgroundColor: const Color(0xFFF5F6F8),
+        body: Center(
+          child: ConstrainedBox(
+            constraints: const BoxConstraints(maxWidth: 360),
+            child: Card(
+              margin: const EdgeInsets.all(24),
+              child: Padding(
+                padding: const EdgeInsets.all(24),
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: <Widget>[
+                    Row(
+                      children: <Widget>[
+                        Icon(
+                          Icons.shield_outlined,
+                          color: theme.colorScheme.primary,
+                        ),
+                        const SizedBox(width: 8),
+                        Text('已锁定', style: theme.textTheme.titleLarge),
+                      ],
+                    ),
+                    const SizedBox(height: 8),
+                    const Text(
+                      '请输入登录密码解锁 PC Hub。',
+                      style: TextStyle(
+                        fontSize: 12.5,
+                        color: Color(0xFF667085),
                       ),
                     ),
-                  ),
-                  if (wait > 0)
-                    Padding(
-                      padding: const EdgeInsets.only(top: 10),
-                      child: Text(
-                        '尝试过于频繁，请 $wait 秒后重试',
-                        style: const TextStyle(
-                          color: Colors.orange,
-                          fontSize: 12.5,
+                    const SizedBox(height: 16),
+                    TextField(
+                      controller: _pin,
+                      autofocus: true,
+                      obscureText: true,
+                      enabled: wait == 0 && !_busy,
+                      keyboardType: TextInputType.number,
+                      inputFormatters: <TextInputFormatter>[
+                        FilteringTextInputFormatter.digitsOnly,
+                        LengthLimitingTextInputFormatter(6),
+                      ],
+                      onSubmitted: (_) => unawaited(_unlock()),
+                      decoration: InputDecoration(
+                        labelText: '密码',
+                        border: const OutlineInputBorder(),
+                        errorText: _error,
+                        suffixIcon: IconButton(
+                          tooltip: '解锁',
+                          onPressed: wait == 0 && !_busy
+                              ? () => unawaited(_unlock())
+                              : null,
+                          icon: _busy
+                              ? const SizedBox(
+                                  width: 18,
+                                  height: 18,
+                                  child: CircularProgressIndicator(
+                                    strokeWidth: 2,
+                                  ),
+                                )
+                              : const Icon(Icons.login),
                         ),
                       ),
                     ),
-                  const SizedBox(height: 18),
-                  SizedBox(
-                    width: double.infinity,
-                    child: FilledButton(
-                      onPressed: wait == 0 && !_busy
-                          ? () => unawaited(_unlock())
-                          : null,
-                      child: const Text('解锁'),
+                    if (wait > 0)
+                      Padding(
+                        padding: const EdgeInsets.only(top: 10),
+                        child: Text(
+                          '尝试过于频繁，请 $wait 秒后重试',
+                          style: const TextStyle(
+                            color: Colors.orange,
+                            fontSize: 12.5,
+                          ),
+                        ),
+                      ),
+                    const SizedBox(height: 18),
+                    SizedBox(
+                      width: double.infinity,
+                      child: FilledButton(
+                        onPressed: wait == 0 && !_busy
+                            ? () => unawaited(_unlock())
+                            : null,
+                        child: const Text('解锁'),
+                      ),
                     ),
-                  ),
-                ],
+                  ],
+                ),
               ),
             ),
           ),

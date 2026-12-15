@@ -18,6 +18,7 @@ import 'package:auto_call_pc/pc_hub/dial/send_dial_task_dialog.dart';
 import 'package:auto_call_pc/pc_hub/device/pc_discovery_responder.dart';
 import 'package:auto_call_pc/pc_hub/pc_hub_credentials.dart';
 import 'package:auto_call_pc/pc_hub/security/pc_lock_gate.dart';
+import 'package:auto_call_pc/pc_hub/security/pc_security_controller.dart';
 import 'package:auto_call_pc/pc_hub/pc_font_loader.dart';
 import 'package:auto_call_pc/pc_hub/pc_hub_mdns.dart';
 import 'package:auto_call_pc/pc_hub/pc_hub_server.dart';
@@ -77,8 +78,18 @@ class _PcHubAppState extends State<PcHubApp> {
   /// 界面整体缩放（由首页设置页写入）。
   final ValueNotifier<double> _uiScale = ValueNotifier<double>(1);
 
+  /// 全应用唯一的安全控制器：锁屏门与主页/设置页共用同一实例。
+  late final PcSecurityController _security;
+
+  @override
+  void initState() {
+    super.initState();
+    _security = PcSecurityController();
+  }
+
   @override
   void dispose() {
+    _security.dispose();
     _uiScale.dispose();
     super.dispose();
   }
@@ -97,15 +108,17 @@ class _PcHubAppState extends State<PcHubApp> {
           builder: (BuildContext context, double scale, Widget? _) =>
               _UiScaleHost(
                 scale: scale,
-                child: child ?? const SizedBox.shrink(),
+                child: PcLockGate(
+                  controller: _security,
+                  child: child ?? const SizedBox.shrink(),
+                ),
               ),
         );
       },
-      home: PcLockGate(
-        child: PcHubHomePage(
-          credentials: widget.credentials,
-          uiScaleNotifier: _uiScale,
-        ),
+      home: PcHubHomePage(
+        security: _security,
+        credentials: widget.credentials,
+        uiScaleNotifier: _uiScale,
       ),
     );
   }
@@ -156,6 +169,7 @@ class PcHubHomePage extends StatefulWidget {
     this.uiStateFile,
     this.autoStart = true,
     this.uiScaleNotifier,
+    this.security,
   });
 
   /// 可注入的服务实例（测试用）；为空时按默认路径创建。
@@ -178,6 +192,9 @@ class PcHubHomePage extends StatefulWidget {
 
   /// 全局界面缩放通知（由 PcHubApp 注入；测试可为空）。
   final ValueNotifier<double>? uiScaleNotifier;
+
+  /// 全应用安全控制器；为空时不接入自动锁定/锁定前停服务（测试可省略）。
+  final PcSecurityController? security;
 
   @override
   State<PcHubHomePage> createState() => _PcHubHomePageState();
@@ -255,6 +272,9 @@ class _PcHubHomePageState extends State<PcHubHomePage> {
   /// 表格底部状态提示（替代 SnackBar，避免遮挡底部页签）。
   String? _statusMessage;
   Timer? _statusTimer;
+
+  /// 上一次锁定失败提示，避免控制器重复通知时刷屏。
+  String? _lastLockError;
 
   /// 右下角“收到手机数据”轻提示。
   OverlayEntry? _recordsToastEntry;
@@ -336,6 +356,9 @@ class _PcHubHomePageState extends State<PcHubHomePage> {
       if (mounted) setState(() {});
     };
     _server.onAuthorizationRequest = _requestAuthorization;
+    final PcSecurityController? security = widget.security;
+    security?.onBeforeLock = _prepareForLock;
+    security?.addListener(_handleSecurityChanged);
     _tagScroll.addListener(_updateTagScrollState);
     unawaited(_loadViewState());
     HardwareKeyboard.instance.addHandler(_handleGlobalKey);
@@ -348,6 +371,8 @@ class _PcHubHomePageState extends State<PcHubHomePage> {
 
   @override
   void dispose() {
+    widget.security?.removeListener(_handleSecurityChanged);
+    widget.security?.onBeforeLock = null;
     for (final _PendingAuthorization pending in _pendingAuthorizations) {
       if (!pending.completer.isCompleted) pending.completer.complete(false);
     }
@@ -370,10 +395,37 @@ class _PcHubHomePageState extends State<PcHubHomePage> {
     super.dispose();
   }
 
-  /// 关闭前先把防抖中的表格编辑落库，避免丢最后一次修改。
-  Future<void> _stopServer() async {
+  /// 锁定前：先把防抖中的表格编辑落库，再停止 Hub（端口/WebSocket/mDNS）。
+  Future<void> _prepareForLock() async {
     await _flushPendingEdits();
     await _server.stop();
+  }
+
+  void _handleSecurityChanged() {
+    final String? error = widget.security?.lockError;
+    if (error == null) {
+      _lastLockError = null;
+      return;
+    }
+    if (error == _lastLockError) return;
+    _lastLockError = error;
+    if (mounted) _toast('锁定失败：$error');
+  }
+
+  /// 标题栏锁定入口；失败时由底部状态提示原因，不弹锁屏。
+  Future<void> _lockNow() async {
+    final PcSecurityController? security = widget.security;
+    if (security == null) return;
+    final bool locked = await security.requestLock();
+    if (!locked && mounted) {
+      _toast(security.lockError ?? '锁定失败，请重试');
+    }
+  }
+
+  /// 关闭前先把防抖中的表格编辑落库，并释放 SQLite 句柄。
+  Future<void> _stopServer() async {
+    await _flushPendingEdits();
+    await _server.shutdown();
   }
 
   Future<bool> _requestAuthorization(PcHubAuthorizationRequest request) {
@@ -788,6 +840,7 @@ class _PcHubHomePageState extends State<PcHubHomePage> {
           uiState: _viewState,
           onUiStateChanged: _applyUiState,
           onLocalNameChanged: _onLocalNameChanged,
+          security: widget.security,
         ),
       ),
     );
@@ -1068,6 +1121,7 @@ class _PcHubHomePageState extends State<PcHubHomePage> {
         }
       }
     });
+    widget.security?.updateAutoLockMinutes(state.autoLockMinutes);
     widget.uiScaleNotifier?.value = state.uiScale;
     if (state.dataFontFamily == kCustomFontFamily &&
         state.customFontPath != null) {
@@ -1079,6 +1133,7 @@ class _PcHubHomePageState extends State<PcHubHomePage> {
   /// 应用设置页回写的界面偏好：立即生效并按 300ms 防抖持久化。
   void _applyUiState(PcHubUiState next) {
     setState(() => _viewState = next);
+    widget.security?.updateAutoLockMinutes(next.autoLockMinutes);
     widget.uiScaleNotifier?.value = next.uiScale;
     _markViewStateDirty();
   }
@@ -1829,6 +1884,12 @@ class _PcHubHomePageState extends State<PcHubHomePage> {
               onPressed: _openSettings,
             ),
             IconButton(
+              tooltip: '立即锁定',
+              visualDensity: VisualDensity.compact,
+              icon: const Icon(Icons.lock_outline, size: 20),
+              onPressed: _lockNow,
+            ),
+            IconButton(
               tooltip: '快捷键与操作说明',
               visualDensity: VisualDensity.compact,
               icon: const Icon(Icons.help_outline, size: 20),
@@ -2143,8 +2204,9 @@ class _PcHubHomePageState extends State<PcHubHomePage> {
     final List<CustomerContact> checked = _tableController.checkedContacts(
       _displayRecords,
     );
-    final List<CustomerContact> queued =
-        _quickDialContacts.values.toList(growable: false);
+    final List<CustomerContact> queued = _quickDialContacts.values.toList(
+      growable: false,
+    );
     final bool smartMode = checked.isEmpty && queued.isEmpty;
     final List<CustomerContact> source = checked.isNotEmpty
         ? checked
@@ -2200,12 +2262,15 @@ class _PcHubHomePageState extends State<PcHubHomePage> {
       if (items.isEmpty) continue;
       final String deviceId = deviceIds[i];
       final String taskId = 't_${stamp}_$i';
-      final bool ok = _server.sendDialTaskTo(<String>[deviceId], DialTask(
-        taskId: taskId,
-        batchName: decision.batchName,
-        items: items,
-        autoStart: decision.autoStart,
-      ));
+      final bool ok = _server.sendDialTaskTo(
+        <String>[deviceId],
+        DialTask(
+          taskId: taskId,
+          batchName: decision.batchName,
+          items: items,
+          autoStart: decision.autoStart,
+        ),
+      );
       if (ok) {
         sentDevices.add(deviceId);
         _lastTaskIds[deviceId] = taskId;
@@ -2257,10 +2322,9 @@ class _PcHubHomePageState extends State<PcHubHomePage> {
     final List<String> uids = <String>[];
     int numbers = 0;
     for (final CustomerContact contact in ordered) {
-      final int count = buildDialPool(
-        <CustomerContact>[contact],
-        maxItems: 3,
-      ).length;
+      final int count = buildDialPool(<CustomerContact>[
+        contact,
+      ], maxItems: 3).length;
       if (count == 0) continue;
       uids.add(contact.uid);
       numbers += count;

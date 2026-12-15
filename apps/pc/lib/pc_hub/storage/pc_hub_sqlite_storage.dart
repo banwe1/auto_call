@@ -11,7 +11,8 @@ const Set<String> _recordNoteKeys = <String>{'records', 'records2', 'records3'};
 ///
 /// 表结构按 plan.md §21.17：联系人主表 + 跟进记录子表，批次/通话记录以 JSON
 /// 载荷存放。首次启动若同目录存在旧 JSON 三件套，会自动导入并改名备份。
-class SqlitePcHubStorage implements PcHubStorage, PcHubIncrementalStorage {
+class SqlitePcHubStorage
+    implements PcHubStorage, PcHubIncrementalStorage, PcHubClosableStorage {
   SqlitePcHubStorage.atPath(this.path, {this.legacyStoreFile});
 
   /// `autocall.db` 的绝对路径。
@@ -543,11 +544,12 @@ class SqlitePcHubStorage implements PcHubStorage, PcHubIncrementalStorage {
 
   /// 用 `VACUUM INTO` 生成一致性备份；目标存在时覆盖用户刚选择的位置。
   Future<String> backupTo(String targetPath) async {
-    final File target = File(targetPath);
+    final String safePath = _safeBackupPath(targetPath);
+    final File target = File.fromUri(Uri.file(safePath));
     target.parent.createSync(recursive: true);
     final String temp =
-        '$targetPath.tmp-${DateTime.now().microsecondsSinceEpoch}';
-    final File tempFile = File(temp);
+        '$safePath.tmp-${DateTime.now().microsecondsSinceEpoch}';
+    final File tempFile = File.fromUri(Uri.file(temp));
     if (tempFile.existsSync()) tempFile.deleteSync();
     database.execute('VACUUM INTO ${_sqlQuote(temp)}');
     final String status = integrityCheck();
@@ -560,6 +562,24 @@ class SqlitePcHubStorage implements PcHubStorage, PcHubIncrementalStorage {
     return target.path;
   }
 
+  /// 备份目标必须来自本机文件选择器；拒绝空路径与 `..` 片段，避免目录穿越。
+  String _safeBackupPath(String targetPath) {
+    final String trimmed = targetPath.trim();
+    if (trimmed.isEmpty) throw ArgumentError('备份路径为空');
+    final String normalized = trimmed.replaceAll('\\', '/');
+    final List<String> segments = <String>[];
+    for (final String segment in normalized.split('/')) {
+      if (segment.isEmpty || segment == '.') continue;
+      if (segment == '..') {
+        throw ArgumentError('备份路径不能包含上级目录');
+      }
+      segments.add(segment);
+    }
+    if (segments.isEmpty) throw ArgumentError('备份路径无效');
+    final String prefix = normalized.startsWith('/') ? '/' : '';
+    return '$prefix${segments.join('/')}';
+  }
+
   String integrityCheck() {
     final ResultSet rows = database.select('PRAGMA integrity_check');
     if (rows.isEmpty) return 'unknown';
@@ -568,6 +588,7 @@ class SqlitePcHubStorage implements PcHubStorage, PcHubIncrementalStorage {
 
   String _sqlQuote(String value) => "'${value.replaceAll("'", "''")}'";
 
+  @override
   void close() {
     _db?.close();
     _db = null;

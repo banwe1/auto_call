@@ -10,6 +10,8 @@ import 'package:auto_call_pc/pc_hub/pc_hub_mdns.dart';
 import 'package:auto_call_pc/pc_hub/pc_eye_care_color_picker.dart';
 import 'package:auto_call_pc/pc_hub/pc_hub_server.dart';
 import 'package:auto_call_pc/pc_hub/pc_hub_ui_state.dart';
+import 'package:auto_call_pc/pc_hub/security/pc_security_controller.dart';
+import 'package:auto_call_pc/pc_hub/security/pc_security_settings_card.dart';
 import 'package:auto_call_pc/pc_hub/storage/pc_hub_config.dart';
 import 'package:file_selector/file_selector.dart';
 import 'package:flutter/services.dart';
@@ -29,12 +31,16 @@ class PcHubSettingsPage extends StatefulWidget {
     this.uiState,
     this.onUiStateChanged,
     this.onLocalNameChanged,
+    this.security,
   });
 
   final PcHubServer server;
   final PcHubMdnsBroadcaster? mdns;
   final bool starting;
   final String? startError;
+
+  /// 安全控制器；为空时不显示安全设置卡（测试可省略）。
+  final PcSecurityController? security;
 
   /// 当前界面偏好（字体/缩放等）；为空时使用默认值。
   final PcHubUiState? uiState;
@@ -656,6 +662,15 @@ class _PcHubSettingsPageState extends State<PcHubSettingsPage> {
       body: ListView(
         padding: const EdgeInsets.all(16),
         children: <Widget>[
+          if (widget.security != null) ...<Widget>[
+            PcSecuritySettingsCard(
+              controller: widget.security!,
+              autoLockMinutes: _ui.autoLockMinutes,
+              onAutoLockChanged: (int minutes) =>
+                  _update(_ui.copyWith(autoLockMinutes: minutes)),
+            ),
+            const SizedBox(height: 16),
+          ],
           _buildIdentityCard(context),
           const SizedBox(height: 16),
           _buildUiSettingsCard(context),

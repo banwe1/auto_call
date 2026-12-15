@@ -74,6 +74,11 @@ void main() {
       });
       expect(restored.eyeCareColor, 0xFFC7EDCC);
       expect(restored.autoLockMinutes, 5);
+
+      final PcHubUiState nonPreset = PcHubUiState.fromJson(<String, dynamic>{
+        'autoLockMinutes': 7,
+      });
+      expect(nonPreset.autoLockMinutes, 5);
     });
   });
 }

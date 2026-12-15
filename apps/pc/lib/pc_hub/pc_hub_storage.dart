@@ -27,6 +27,12 @@ abstract class PcHubStorage {
   Future<void> saveCallLogs(Iterable<CallLog> calls) async {}
 }
 
+/// 可显式释放底层句柄的存储（如 SQLite）。仅需要释放资源的实现才实现本接口。
+abstract class PcHubClosableStorage {
+  /// 关闭数据库句柄；重复调用应保持幂等。
+  void close();
+}
+
 /// 增量持久化能力：SQLite 等实现只为变更行写盘，避免每次编辑全量重写。
 /// 仅实现 [PcHubStorage] 的存储（如 JSON）会走全量覆盖路径。
 abstract class PcHubIncrementalStorage {

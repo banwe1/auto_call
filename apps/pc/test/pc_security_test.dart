@@ -128,4 +128,100 @@ void main() {
       expect(controller.locked, isTrue);
     });
   });
+
+  group('PIN 校验、修改密码与统一锁定', () {
+    test('PIN 只接受 4–6 位数字', () {
+      expect(PcSecurityController.isValidPin('1234'), isTrue);
+      expect(PcSecurityController.isValidPin('123456'), isTrue);
+      expect(PcSecurityController.isValidPin('123'), isFalse);
+      expect(PcSecurityController.isValidPin('1234567'), isFalse);
+      expect(PcSecurityController.isValidPin('12a4'), isFalse);
+    });
+
+    test('修改密码：旧密码错误不改变原密码', () async {
+      final PcSecurityController controller = PcSecurityController(
+        store: _FakePinStore(),
+      );
+      await controller.initialize();
+      await controller.setupPin('1234');
+
+      final PcChangePinResult result = await controller.changePin(
+        oldPin: '0000',
+        newPin: '5678',
+      );
+      expect(result, PcChangePinResult.wrongOldPin);
+
+      controller.lock();
+      expect((await controller.unlock('1234')).isSuccess, isTrue);
+      controller.dispose();
+    });
+
+    test('修改密码成功后旧密码失效、新密码可解锁', () async {
+      final PcSecurityController controller = PcSecurityController(
+        store: _FakePinStore(),
+      );
+      await controller.initialize();
+      await controller.setupPin('1234');
+
+      expect(
+        await controller.changePin(oldPin: '1234', newPin: '567890'),
+        PcChangePinResult.success,
+      );
+      controller.lock();
+      expect((await controller.unlock('1234')).status, PcUnlockStatus.wrong);
+      expect((await controller.unlock('567890')).isSuccess, isTrue);
+      controller.dispose();
+    });
+
+    test('requestLock 执行 onBeforeLock 成功后才锁定', () async {
+      final PcSecurityController controller = PcSecurityController(
+        store: _FakePinStore(),
+      );
+      await controller.initialize();
+      await controller.setupPin('1234');
+      int calls = 0;
+      controller.onBeforeLock = () async => calls++;
+
+      expect(await controller.requestLock(), isTrue);
+      expect(calls, 1);
+      expect(controller.locked, isTrue);
+      controller.dispose();
+    });
+
+    test('requestLock 在 onBeforeLock 抛错时保持解锁并记录 lockError', () async {
+      final PcSecurityController controller = PcSecurityController(
+        store: _FakePinStore(),
+      );
+      await controller.initialize();
+      await controller.setupPin('1234');
+      controller.onBeforeLock = () async => throw StateError('stop failed');
+
+      expect(await controller.requestLock(), isFalse);
+      expect(controller.locked, isFalse);
+      expect(controller.lockError, contains('stop failed'));
+      controller.dispose();
+    });
+
+    testWidgets('自动锁定 0 不触发，1 分钟触发 requestLock', (WidgetTester tester) async {
+      final PcSecurityController controller = PcSecurityController(
+        store: _FakePinStore(),
+        autoLockMinutes: 0,
+      );
+      await controller.initialize();
+      await controller.setupPin('1234');
+      int calls = 0;
+      controller.onBeforeLock = () async => calls++;
+
+      await tester.pump(const Duration(minutes: 2));
+      expect(calls, 0);
+      expect(controller.locked, isFalse);
+
+      controller.updateAutoLockMinutes(1);
+      await tester.pump(const Duration(minutes: 1));
+      await tester.pump();
+      expect(calls, 1);
+      expect(controller.locked, isTrue);
+      controller.dispose();
+    });
+  });
 }
