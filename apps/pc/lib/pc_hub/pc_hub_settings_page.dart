@@ -14,6 +14,7 @@ import 'package:auto_call_pc/pc_hub/pc_product_info.dart';
 import 'package:auto_call_pc/pc_hub/security/pc_security_controller.dart';
 import 'package:auto_call_pc/pc_hub/security/pc_security_settings_card.dart';
 import 'package:auto_call_pc/pc_hub/storage/pc_hub_config.dart';
+import 'package:auto_call_pc/pc_hub/wps/wps_token_store.dart';
 import 'package:file_selector/file_selector.dart';
 import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
@@ -33,6 +34,7 @@ class PcHubSettingsPage extends StatefulWidget {
     this.onUiStateChanged,
     this.onLocalNameChanged,
     this.security,
+    this.wpsTokenStore,
   });
 
   final PcHubServer server;
@@ -42,6 +44,9 @@ class PcHubSettingsPage extends StatefulWidget {
 
   /// 安全控制器；为空时不显示安全设置卡（测试可省略）。
   final PcSecurityController? security;
+
+  /// WPS 接入 Token 存储；为空时使用默认安全存储（测试可注入）。
+  final WpsApiTokenStore? wpsTokenStore;
 
   /// 当前界面偏好（字体/缩放等）；为空时使用默认值。
   final PcHubUiState? uiState;
@@ -64,12 +69,17 @@ class _PcHubSettingsPageState extends State<PcHubSettingsPage> {
   String? _lanIp;
   bool _rotatingPairingCode = false;
   bool _backingUp = false;
+  late final WpsApiTokenStore _wpsStore;
+  String? _wpsToken;
+  bool _wpsBusy = false;
 
   @override
   void initState() {
     super.initState();
     _ui = widget.uiState ?? PcHubUiState.empty;
     _nameController = TextEditingController(text: widget.server.serverName);
+    _wpsStore = widget.wpsTokenStore ?? WpsApiTokenStore();
+    unawaited(_loadWpsToken());
     unawaited(_refreshLanIp());
     _timer = Timer.periodic(const Duration(seconds: 2), (_) {
       if (mounted) setState(() {});
@@ -85,6 +95,70 @@ class _PcHubSettingsPageState extends State<PcHubSettingsPage> {
   void _update(PcHubUiState next) {
     setState(() => _ui = next);
     widget.onUiStateChanged?.call(next);
+  }
+
+  Future<void> _loadWpsToken() async {
+    final String? token = await _wpsStore.load();
+    if (!mounted) return;
+    setState(() => _wpsToken = token);
+    widget.server.wpsToken = token;
+  }
+
+  Future<void> _enableWps() async {
+    setState(() => _wpsBusy = true);
+    try {
+      final String token = await _wpsStore.rotate();
+      if (!mounted) return;
+      setState(() => _wpsToken = token);
+      widget.server.wpsToken = token;
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('已启用 WPS 接入，请复制 Token 填入插件')),
+      );
+    } finally {
+      if (mounted) setState(() => _wpsBusy = false);
+    }
+  }
+
+  Future<void> _disableWps() async {
+    setState(() => _wpsBusy = true);
+    try {
+      await _wpsStore.clear();
+      if (!mounted) return;
+      setState(() => _wpsToken = null);
+      widget.server.wpsToken = null;
+      ScaffoldMessenger.of(context)
+          .showSnackBar(const SnackBar(content: Text('已关闭 WPS 接入')));
+    } finally {
+      if (mounted) setState(() => _wpsBusy = false);
+    }
+  }
+
+  Future<void> _rotateWpsToken() async {
+    setState(() => _wpsBusy = true);
+    try {
+      final String token = await _wpsStore.rotate();
+      if (!mounted) return;
+      setState(() => _wpsToken = token);
+      widget.server.wpsToken = token;
+      ScaffoldMessenger.of(context)
+          .showSnackBar(const SnackBar(content: Text('已重新生成 Token，请更新插件配置')));
+    } finally {
+      if (mounted) setState(() => _wpsBusy = false);
+    }
+  }
+
+  Future<void> _copyWpsToken() async {
+    final String? token = _wpsToken;
+    if (token == null) return;
+    await Clipboard.setData(ClipboardData(text: token));
+    if (!mounted) return;
+    ScaffoldMessenger.of(context)
+        .showSnackBar(const SnackBar(content: Text('Token 已复制')));
+  }
+
+  static String _maskToken(String token) {
+    if (token.length <= 8) return '****';
+    return '${token.substring(0, 4)}…${token.substring(token.length - 4)}';
   }
 
   /// 打开自绘取色器选择护眼背景色；选中后自动开启护眼。
@@ -258,6 +332,93 @@ class _PcHubSettingsPageState extends State<PcHubSettingsPage> {
               style: theme.textTheme.bodySmall?.copyWith(
                 color: theme.colorScheme.onSurfaceVariant,
               ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget _buildWpsCard(BuildContext context) {
+    final ThemeData theme = Theme.of(context);
+    final bool enabled = _wpsToken != null;
+    return Card(
+      child: Padding(
+        padding: const EdgeInsets.all(16),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: <Widget>[
+            Text('WPS 表格接入', style: theme.textTheme.titleMedium),
+            const SizedBox(height: 8),
+            Text(
+              '允许本机 WPS 表格把选中号码提交为拨号任务。仅本机回环可用，'
+              '请求需携带 Token；插件只选号与提交，不管理拨号队列。',
+              style: theme.textTheme.bodySmall?.copyWith(
+                color: theme.colorScheme.onSurfaceVariant,
+              ),
+            ),
+            const SizedBox(height: 12),
+            Row(
+              children: <Widget>[
+                const SizedBox(width: 80, child: Text('接口地址')),
+                Expanded(
+                  child: SelectableText(
+                    'http://127.0.0.1:${widget.server.port}'
+                    '${WpsApi.dialTaskPath}',
+                  ),
+                ),
+              ],
+            ),
+            const SizedBox(height: 10),
+            Row(
+              children: <Widget>[
+                const SizedBox(width: 80, child: Text('接入 Token')),
+                Expanded(
+                  child: SelectableText(
+                    enabled ? _maskToken(_wpsToken!) : '未启用',
+                    style: TextStyle(color: enabled ? null : Colors.orange),
+                  ),
+                ),
+                IconButton(
+                  tooltip: '复制 Token',
+                  onPressed: enabled ? () => unawaited(_copyWpsToken()) : null,
+                  icon: const Icon(Icons.copy, size: 18),
+                ),
+                IconButton(
+                  tooltip: '重新生成 Token',
+                  onPressed: _wpsBusy
+                      ? null
+                      : () => unawaited(_rotateWpsToken()),
+                  icon: _wpsBusy
+                      ? const SizedBox(
+                          width: 18,
+                          height: 18,
+                          child: CircularProgressIndicator(strokeWidth: 2),
+                        )
+                      : const Icon(Icons.refresh, size: 18),
+                ),
+              ],
+            ),
+            const SizedBox(height: 12),
+            Wrap(
+              spacing: 12,
+              runSpacing: 8,
+              children: <Widget>[
+                FilledButton.icon(
+                  onPressed: _wpsBusy
+                      ? null
+                      : (enabled
+                            ? () => unawaited(_disableWps())
+                            : () => unawaited(_enableWps())),
+                  icon: Icon(enabled ? Icons.link_off : Icons.link),
+                  label: Text(enabled ? '关闭 WPS 接入' : '启用 WPS 接入'),
+                ),
+                OutlinedButton.icon(
+                  onPressed: () => unawaited(_copyWpsToken()),
+                  icon: const Icon(Icons.copy),
+                  label: const Text('复制 Token'),
+                ),
+              ],
             ),
           ],
         ),
@@ -713,6 +874,8 @@ class _PcHubSettingsPageState extends State<PcHubSettingsPage> {
           _buildUiSettingsCard(context),
           const SizedBox(height: 16),
           _buildStorageCard(context),
+          const SizedBox(height: 16),
+          _buildWpsCard(context),
           const SizedBox(height: 16),
           _buildAboutCard(context),
           const SizedBox(height: 16),

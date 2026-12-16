@@ -31,6 +31,7 @@ import 'package:auto_call_pc/pc_hub/storage/pc_hub_sqlite_storage.dart';
 import 'package:auto_call_pc/pc_hub/storage/pc_database_key_store.dart';
 import 'package:auto_call_pc/pc_hub/storage/pc_db_migration.dart';
 import 'package:auto_call_pc/pc_hub/pc_hub_ui_state.dart';
+import 'package:auto_call_pc/pc_hub/wps/wps_token_store.dart';
 import 'package:auto_call_pc/pc_hub/table/contact_table.dart';
 import 'package:auto_call_pc/pc_hub/table/contact_table_columns.dart';
 import 'package:auto_call_pc/pc_hub/table/contact_table_controller.dart';
@@ -257,6 +258,7 @@ class _PcHubHomePageState extends State<PcHubHomePage> {
   String? _sortKey;
   bool _sortAscending = true;
   final Map<String, String> _filters = <String, String>{};
+
   /// 各列筛选的运算方式（key→op；缺省 contains）。配合 _filters 的值。
   final Map<String, String> _filterOps = <String, String>{};
 
@@ -316,6 +318,7 @@ class _PcHubHomePageState extends State<PcHubHomePage> {
   StateSetter? _trashDialogRefresh;
 
   late final FilePcHubUiStateStorage _uiStorage;
+  late final WpsApiTokenStore _wpsTokenStore;
   PcHubUiState _viewState = PcHubUiState.empty;
   Timer? _viewStateTimer;
   bool _viewStateDirty = false;
@@ -388,6 +391,7 @@ class _PcHubHomePageState extends State<PcHubHomePage> {
     _uiStorage = FilePcHubUiStateStorage.atPath(
       widget.uiStateFile ?? File(_join(base, 'pc_hub_ui_state.json')),
     );
+    _wpsTokenStore = WpsApiTokenStore();
     _server.onDevicesChanged = () {
       final Set<String> online = _server.onlineDeviceIds;
       _dialTargetDeviceIds.removeWhere((String id) => !online.contains(id));
@@ -407,6 +411,7 @@ class _PcHubHomePageState extends State<PcHubHomePage> {
     security?.addListener(_handleSecurityChanged);
     _tagScroll.addListener(_updateTagScrollState);
     unawaited(_loadViewState());
+    unawaited(_loadWpsToken());
     HardwareKeyboard.instance.addHandler(_handleGlobalKey);
     final bool securityReady =
         widget.security == null || widget.security!.accessGranted;
@@ -1763,6 +1768,13 @@ class _PcHubHomePageState extends State<PcHubHomePage> {
   }
 
   /// 读取表格外观状态；读失败按默认值继续，不影响联系人数据。
+  /// 启动时从安全存储读取 WPS 接入 Token 并注入服务器。
+  Future<void> _loadWpsToken() async {
+    final String? token = await _wpsTokenStore.load();
+    if (!mounted) return;
+    _server.wpsToken = token;
+  }
+
   Future<void> _loadViewState() async {
     final PcHubUiState state = await _uiStorage.load();
     if (!mounted) return;
@@ -1794,7 +1806,10 @@ class _PcHubHomePageState extends State<PcHubHomePage> {
             // 兼容旧格式 "key:asc"：作为当前标签页的排序。
             final List<String> parts = entry.split(':');
             if (parts.length == 2 && parts.first.isNotEmpty) {
-              _tagSorts[_activeTag] = _TagSort(parts.first, parts.last != 'desc');
+              _tagSorts[_activeTag] = _TagSort(
+                parts.first,
+                parts.last != 'desc',
+              );
             }
           }
         }
@@ -1969,10 +1984,12 @@ class _PcHubHomePageState extends State<PcHubHomePage> {
     final bool ctrl = HardwareKeyboard.instance.isControlPressed;
     final LogicalKeyboardKey key = event.logicalKey;
     final BuildContext? focus = FocusManager.instance.primaryFocus?.context;
-    final bool editingText = focus != null &&
+    final bool editingText =
+        focus != null &&
         focus.findAncestorStateOfType<EditableTextState>() != null;
 
-    if (ctrl && key == LogicalKeyboardKey.keyZ &&
+    if (ctrl &&
+        key == LogicalKeyboardKey.keyZ &&
         HardwareKeyboard.instance.isShiftPressed) {
       if (editingText) return false;
       unawaited(_handleRedo());
@@ -2042,8 +2059,7 @@ class _PcHubHomePageState extends State<PcHubHomePage> {
         return true;
       }
       if (_activeColKey != null &&
-          (key == LogicalKeyboardKey.f2 ||
-              key == LogicalKeyboardKey.enter)) {
+          (key == LogicalKeyboardKey.f2 || key == LogicalKeyboardKey.enter)) {
         _editActiveCell();
         return true;
       }
@@ -2053,8 +2069,9 @@ class _PcHubHomePageState extends State<PcHubHomePage> {
       }
     }
     if (key == LogicalKeyboardKey.delete) {
-      final bool hasChecked =
-          _tableController.checkedContacts(_displayRecords).isNotEmpty;
+      final bool hasChecked = _tableController
+          .checkedContacts(_displayRecords)
+          .isNotEmpty;
       if (hasChecked) {
         unawaited(_handleDeleteSelected());
         return true;
@@ -2194,9 +2211,8 @@ class _PcHubHomePageState extends State<PcHubHomePage> {
       final String phone = rep(c.phone);
       final String phone2 = rep(c.phone2 ?? '');
       final Map<String, dynamic> note = Map<String, dynamic>.of(c.note);
-      bool diff = name != c.name ||
-          phone != c.phone ||
-          (c.phone2 ?? '') != phone2;
+      bool diff =
+          name != c.name || phone != c.phone || (c.phone2 ?? '') != phone2;
       for (final String k in <String>['phone3', 'type', 'remark']) {
         final dynamic old = note[k];
         if (old is String) {
@@ -2305,22 +2321,26 @@ class _PcHubHomePageState extends State<PcHubHomePage> {
         present.add(rec);
       }
     }
-    _pushUndo(label, () => _revertSnapshot(before), reapply: () async {
-      final DateTime now = DateTime.now();
-      final List<CustomerContact> upserts = <CustomerContact>[
-        for (final CustomerContact rec in present)
-          _rebuild(
-            rec,
-            version: (_server.recordOf(rec.uid)?.version ?? 0) + 1,
-            at: now,
-          ),
-      ];
-      if (upserts.isNotEmpty) await _server.upsertMany(upserts);
-      for (final String uid in deleted) {
-        await _server.delete(uid);
-      }
-      if (mounted) setState(() {});
-    });
+    _pushUndo(
+      label,
+      () => _revertSnapshot(before),
+      reapply: () async {
+        final DateTime now = DateTime.now();
+        final List<CustomerContact> upserts = <CustomerContact>[
+          for (final CustomerContact rec in present)
+            _rebuild(
+              rec,
+              version: (_server.recordOf(rec.uid)?.version ?? 0) + 1,
+              at: now,
+            ),
+        ];
+        if (upserts.isNotEmpty) await _server.upsertMany(upserts);
+        for (final String uid in deleted) {
+          await _server.delete(uid);
+        }
+        if (mounted) setState(() {});
+      },
+    );
   }
 
   Future<void> _handleRedo() async {
@@ -2625,23 +2645,27 @@ class _PcHubHomePageState extends State<PcHubHomePage> {
     }
     await _server.restore(contact.uid);
     // 恢复的撤销 = 重新写一条墓碑：版本在回退时按当前值 +1。
-    _pushUndo('恢复客户', () async {
-      final CustomerContact? current = _server.recordOf(contact.uid);
-      if (current == null) return;
-      await _server.upsertMany(<CustomerContact>[
-        _rebuild(
-          current,
-          version: current.version + 1,
-          at: DateTime.now(),
-          deleted: true,
-        ),
-      ]);
-      if (mounted) setState(() {});
-      _refreshTrashDialog();
-    }, reapply: () async {
-      await _server.restore(contact.uid);
-      if (mounted) setState(() {});
-    });
+    _pushUndo(
+      '恢复客户',
+      () async {
+        final CustomerContact? current = _server.recordOf(contact.uid);
+        if (current == null) return;
+        await _server.upsertMany(<CustomerContact>[
+          _rebuild(
+            current,
+            version: current.version + 1,
+            at: DateTime.now(),
+            deleted: true,
+          ),
+        ]);
+        if (mounted) setState(() {});
+        _refreshTrashDialog();
+      },
+      reapply: () async {
+        await _server.restore(contact.uid);
+        if (mounted) setState(() {});
+      },
+    );
     if (!mounted) return;
     setDialogState(() {});
     setState(() {});

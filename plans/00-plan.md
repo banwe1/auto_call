@@ -383,3 +383,4 @@ call_logs(record_id TEXT PRIMARY KEY, payload TEXT NOT NULL);
 | 23 | 2026-12-16 | PC 筛选做满：按值多选+日期范围+右键按此值/排除 | plans/2026-12-16.md | inValues 多选、日期早于/晚于/介于、单元格右键按此值/排除此值 |
 | 24 | 2026-12-16 | 单元格光标模型：F2/方向键/Tab 移动 + 重做 | plans/2026-12-16.md | 活动单元格高亮与导航、F2/Enter 进入编辑、Ctrl+Shift+Z 重做（快照型） |
 | 25 | 2026-12-16 | 活动单元格自动滚动入视口 + 恢复客户支持重做 | plans/2026-12-16.md | 光标变化滚动到可见区；恢复客户 reapply 支持重做 |
+| 26 | 2026-12-16 | WPS 表格选号提交本地拨号任务 | plans/2026-12-16.md | PC /api/wps/dial-task 接口(回环+Token+去重/20上限/多机分发)+wps-plugin(加载项/宏) |
