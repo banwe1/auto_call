@@ -259,6 +259,13 @@ class _PcHubHomePageState extends State<PcHubHomePage> {
   final Map<String, String> _filters = <String, String>{};
   /// 各列筛选的运算方式（key→op；缺省 contains）。配合 _filters 的值。
   final Map<String, String> _filterOps = <String, String>{};
+
+  /// 单元格光标：当前行（当前页内下标）与当前列 key。
+  int _activeRow = 0;
+  String? _activeColKey;
+
+  /// F2/Enter 请求进入编辑的令牌；表格收到变化后让活动单元格进入编辑。
+  int _editRequestId = 0;
   int _filterResetToken = 0;
   int _pageSize = 20;
   int _page = 0;
@@ -1444,10 +1451,9 @@ class _PcHubHomePageState extends State<PcHubHomePage> {
         await _server.delete(contact.uid);
         _tableController.removeUids(<String>[contact.uid]);
         if (mounted) setState(() {});
-        _pushUndo(
-          '删除客户',
-          () => _revertSnapshot(<String, CustomerContact>{contact.uid: before}),
-        );
+        _pushSnapshotUndo('删除客户', <String, CustomerContact>{
+          contact.uid: before,
+        });
         _toast('已删除：${contact.name}');
         break;
     }
@@ -1966,6 +1972,12 @@ class _PcHubHomePageState extends State<PcHubHomePage> {
     final bool editingText = focus != null &&
         focus.findAncestorStateOfType<EditableTextState>() != null;
 
+    if (ctrl && key == LogicalKeyboardKey.keyZ &&
+        HardwareKeyboard.instance.isShiftPressed) {
+      if (editingText) return false;
+      unawaited(_handleRedo());
+      return true;
+    }
     if (ctrl && key == LogicalKeyboardKey.keyZ) {
       if (editingText) return false;
       if (!_tableController.canUndo) return false;
@@ -2009,6 +2021,37 @@ class _PcHubHomePageState extends State<PcHubHomePage> {
       }
       return false;
     }
+    // 单元格光标导航（仅在无弹窗、非文本编辑态时）。
+    final bool canNav = ModalRoute.of(context)?.isCurrent ?? false;
+    if (canNav) {
+      if (key == LogicalKeyboardKey.arrowDown) {
+        _moveActiveRow(1);
+        return true;
+      }
+      if (key == LogicalKeyboardKey.arrowUp) {
+        _moveActiveRow(-1);
+        return true;
+      }
+      if (key == LogicalKeyboardKey.arrowRight ||
+          key == LogicalKeyboardKey.tab) {
+        _moveActiveCol(1);
+        return true;
+      }
+      if (key == LogicalKeyboardKey.arrowLeft) {
+        _moveActiveCol(-1);
+        return true;
+      }
+      if (_activeColKey != null &&
+          (key == LogicalKeyboardKey.f2 ||
+              key == LogicalKeyboardKey.enter)) {
+        _editActiveCell();
+        return true;
+      }
+      if (key == LogicalKeyboardKey.escape && _activeColKey != null) {
+        setState(() => _activeColKey = null);
+        return true;
+      }
+    }
     if (key == LogicalKeyboardKey.delete) {
       final bool hasChecked =
           _tableController.checkedContacts(_displayRecords).isNotEmpty;
@@ -2018,6 +2061,62 @@ class _PcHubHomePageState extends State<PcHubHomePage> {
       }
     }
     return false;
+  }
+
+  /// 导航列：可见列（按定义顺序；自定义列序仍按 key 定位高亮）。
+  List<ContactTableColumn> _navColumns() => kContactTableColumns
+      .where(
+        (ContactTableColumn c) => !_viewState.hiddenColumns.contains(c.key),
+      )
+      .toList();
+
+  void _ensureActiveCol() {
+    if (_activeColKey != null) return;
+    final List<ContactTableColumn> cols = _navColumns();
+    if (cols.isEmpty) return;
+    _activeColKey = cols.first.key;
+  }
+
+  void _moveActiveRow(int delta) {
+    final List<CustomerContact> rows = _pageRows(_cachedVisibleContacts());
+    if (rows.isEmpty) return;
+    setState(() {
+      _ensureActiveCol();
+      int next = _activeRow + delta;
+      if (next < 0) next = 0;
+      if (next > rows.length - 1) next = rows.length - 1;
+      _activeRow = next;
+    });
+  }
+
+  void _moveActiveCol(int delta) {
+    final List<ContactTableColumn> cols = _navColumns();
+    if (cols.isEmpty) return;
+    setState(() {
+      _ensureActiveCol();
+      int idx = cols.indexWhere(
+        (ContactTableColumn c) => c.key == _activeColKey,
+      );
+      if (idx < 0) idx = 0;
+      int next = idx + delta;
+      if (next < 0) next = 0;
+      if (next > cols.length - 1) next = cols.length - 1;
+      _activeColKey = cols[next].key;
+    });
+  }
+
+  void _editActiveCell() {
+    final String? key = _activeColKey;
+    if (key == null) return;
+    final ContactTableColumn? column = kContactTableColumns
+        .where((ContactTableColumn c) => c.key == key)
+        .firstOrNull;
+    if (column == null) return;
+    if (!contactCellEditable(column)) {
+      _toast('该列不可直接编辑');
+      return;
+    }
+    setState(() => _editRequestId += 1);
   }
 
   /// Ctrl+A：全选当前筛选结果（全部可见行）。
@@ -2132,7 +2231,7 @@ class _PcHubHomePageState extends State<PcHubHomePage> {
     await _flushPendingEdits();
     await _server.upsertMany(updated);
     if (mounted) setState(() {});
-    _pushUndo('查找替换', () => _revertSnapshot(before));
+    _pushSnapshotUndo('查找替换', before);
     _toast('已替换 ${updated.length} 条（可 Ctrl+Z 撤销）');
   }
 
@@ -2181,8 +2280,61 @@ class _PcHubHomePageState extends State<PcHubHomePage> {
   }
 
   /// 把一步业务操作压入表格的撤销栈。
-  void _pushUndo(String label, Future<void> Function() revert) {
-    _tableController.pushOperationUndo(label: label, revert: revert);
+  void _pushUndo(
+    String label,
+    Future<void> Function() revert, {
+    Future<void> Function()? reapply,
+  }) {
+    _tableController.pushOperationUndo(
+      label: label,
+      revert: revert,
+      reapply: reapply,
+    );
+  }
+
+  /// 快照型操作：before=操作前；after=当前（操作后）在压栈时捕获，用于重做。
+  void _pushSnapshotUndo(String label, Map<String, CustomerContact> before) {
+    if (before.isEmpty) return;
+    final List<CustomerContact> present = <CustomerContact>[];
+    final List<String> deleted = <String>[];
+    for (final String uid in before.keys) {
+      final CustomerContact? rec = _server.recordOf(uid);
+      if (rec == null || rec.deletedAt != null) {
+        deleted.add(uid);
+      } else {
+        present.add(rec);
+      }
+    }
+    _pushUndo(label, () => _revertSnapshot(before), reapply: () async {
+      final DateTime now = DateTime.now();
+      final List<CustomerContact> upserts = <CustomerContact>[
+        for (final CustomerContact rec in present)
+          _rebuild(
+            rec,
+            version: (_server.recordOf(rec.uid)?.version ?? 0) + 1,
+            at: now,
+          ),
+      ];
+      if (upserts.isNotEmpty) await _server.upsertMany(upserts);
+      for (final String uid in deleted) {
+        await _server.delete(uid);
+      }
+      if (mounted) setState(() {});
+    });
+  }
+
+  Future<void> _handleRedo() async {
+    if (!_tableController.canRedo) {
+      _toast('没有可重做的操作');
+      return;
+    }
+    final String label = _tableController.nextRedoLabel ?? '下一步';
+    final bool done = await _tableController.redoAsync();
+    if (!done) {
+      _toast('没有可重做的操作');
+      return;
+    }
+    _toast('已重做：$label');
   }
 
   /// 回收站对话框若还开着，让它重新读一次软删除列表。
@@ -2287,7 +2439,7 @@ class _PcHubHomePageState extends State<PcHubHomePage> {
     );
     _tableController.clearChecked();
     if (mounted) setState(() {});
-    _pushUndo('批量移动', () => _revertSnapshot(before));
+    _pushSnapshotUndo('批量移动', before);
     _toast('已把 ${selected.length} 位客户移动到「$target」');
   }
 
@@ -2363,7 +2515,7 @@ class _PcHubHomePageState extends State<PcHubHomePage> {
       selected.map((CustomerContact contact) => contact.uid),
     );
     if (mounted) setState(() {});
-    _pushUndo('删除客户', () => _revertSnapshot(before));
+    _pushSnapshotUndo('删除客户', before);
     _toast('已删除 ${selected.length} 位客户');
   }
 
@@ -2550,7 +2702,7 @@ class _PcHubHomePageState extends State<PcHubHomePage> {
         .toList(growable: false);
     await _server.upsertMany(<CustomerContact>[...merged, ...removed]);
     if (mounted) setState(() {});
-    _pushUndo('查重合并', () => _revertSnapshot(before));
+    _pushSnapshotUndo('查重合并', before);
     _toast(
       '合并 ${groups.length} 组：保留 ${merged.length} 条，标记删除 ${removed.length} 条',
     );
@@ -2813,6 +2965,9 @@ class _PcHubHomePageState extends State<PcHubHomePage> {
                             onQuickDial: _handleQuickDial,
                             onRowContextMenu: _showRowContextMenu,
                             onCellContextMenu: _showCellContextMenu,
+                            activeRow: _activeRow,
+                            activeColKey: _activeColKey,
+                            editRequestId: _editRequestId,
                             restoreScrollOffset: _tableScrollRestoreOffset,
                             scrollRestoreToken: _tableScrollRestoreToken,
                             onScrollOffsetChanged: _handleTableScrollOffset,
@@ -3239,10 +3394,9 @@ class _PcHubHomePageState extends State<PcHubHomePage> {
         await _server.delete(contact.uid);
         _tableController.removeUids(<String>[contact.uid]);
         if (mounted) setState(() {});
-        _pushUndo(
-          '删除客户',
-          () => _revertSnapshot(<String, CustomerContact>{contact.uid: before}),
-        );
+        _pushSnapshotUndo('删除客户', <String, CustomerContact>{
+          contact.uid: before,
+        });
         _toast('已删除：${contact.name}');
         break;
     }

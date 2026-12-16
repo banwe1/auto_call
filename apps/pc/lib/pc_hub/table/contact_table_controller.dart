@@ -5,10 +5,17 @@ import 'package:flutter/foundation.dart';
 
 /// 一步可撤销的业务操作（删除 / 恢复 / 查重合并）。
 class ContactTableUndoEntry {
-  ContactTableUndoEntry({required this.label, required this.revert});
+  ContactTableUndoEntry({
+    required this.label,
+    required this.revert,
+    this.reapply,
+  });
 
   final String label;
   final Future<void> Function() revert;
+
+  /// 重做该操作（可空：没有前进动作的操作不支持重做）。
+  final Future<void> Function()? reapply;
 }
 
 /// 联系人表格的共享状态：勾选、批量撤销栈。
@@ -18,6 +25,7 @@ class ContactTableUndoEntry {
 class ContactTableController extends ChangeNotifier {
   final Set<String> _checkedUids = <String>{};
   final List<ContactTableUndoEntry> _undoStack = <ContactTableUndoEntry>[];
+  final List<ContactTableUndoEntry> _redoStack = <ContactTableUndoEntry>[];
 
   /// Shift 范围选择的起点（当前页内的 UID）。
   String? _anchorUid;
@@ -112,9 +120,13 @@ class ContactTableController extends ChangeNotifier {
   void pushOperationUndo({
     required String label,
     required Future<void> Function() revert,
+    Future<void> Function()? reapply,
   }) {
-    _undoStack.add(ContactTableUndoEntry(label: label, revert: revert));
+    _undoStack.add(
+      ContactTableUndoEntry(label: label, revert: revert, reapply: reapply),
+    );
     if (_undoStack.length > _undoLimit) _undoStack.removeAt(0);
+    _redoStack.clear();
     notifyListeners();
   }
 
@@ -124,6 +136,31 @@ class ContactTableController extends ChangeNotifier {
     final ContactTableUndoEntry entry = _undoStack.removeLast();
     try {
       await entry.revert();
+      _redoStack.add(entry);
+      notifyListeners();
+      return true;
+    } catch (_) {
+      notifyListeners();
+      return false;
+    }
+  }
+
+  bool get canRedo =>
+      _redoStack.isNotEmpty && _redoStack.last.reapply != null;
+
+  String? get nextRedoLabel =>
+      _redoStack.isEmpty ? null : _redoStack.last.label;
+
+  /// 执行最近一步重做；无可重做项返回 false。
+  Future<bool> redoAsync() async {
+    if (_redoStack.isEmpty) return false;
+    final ContactTableUndoEntry entry = _redoStack.last;
+    final Future<void> Function()? reapply = entry.reapply;
+    if (reapply == null) return false;
+    _redoStack.removeLast();
+    try {
+      await reapply();
+      _undoStack.add(entry);
       notifyListeners();
       return true;
     } catch (_) {

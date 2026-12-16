@@ -49,6 +49,9 @@ class ContactTable extends StatefulWidget {
     this.restoreScrollOffset = 0,
     this.scrollRestoreToken = 0,
     this.onScrollOffsetChanged,
+    this.activeRow = -1,
+    this.activeColKey,
+    this.editRequestId = 0,
   });
 
   final List<CustomerContact> rows;
@@ -143,6 +146,15 @@ class ContactTable extends StatefulWidget {
   /// 用户滚动后回传当前纵向偏移，供主页防抖持久化。
   final ValueChanged<double>? onScrollOffsetChanged;
 
+  /// 当前活动行（当前页内下标，-1 表示无）。
+  final int activeRow;
+
+  /// 当前活动列 key（用于高亮）。
+  final String? activeColKey;
+
+  /// F2/Enter 进入编辑的请求令牌（变化时让活动单元格进入编辑）。
+  final int editRequestId;
+
   @override
   State<ContactTable> createState() => _ContactTableState();
 }
@@ -161,6 +173,7 @@ class _ContactTableState extends State<ContactTable> {
   int _restoreAttempts = 0;
   double _pendingRestoreOffset = 0;
   bool _hasRecordsColumn = false;
+  int _lastEditRequest = 0;
 
   /// 行高按需计算并缓存，避免大分页每次 build 全量 TextPainter 测高。
   final ContactTableRowHeightCache _heightCache =
@@ -441,6 +454,12 @@ class _ContactTableState extends State<ContactTable> {
     final List<String> pageUids = widget.rows
         .map((CustomerContact contact) => contact.uid)
         .toList(growable: false);
+    final bool triggerQuickEdit = widget.editRequestId != _lastEditRequest;
+    if (triggerQuickEdit) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted) setState(() => _lastEditRequest = widget.editRequestId);
+      });
+    }
     return Column(
       children: <Widget>[
         SizedBox(height: headerHeight, child: _buildHeader()),
@@ -510,9 +529,17 @@ class _ContactTableState extends State<ContactTable> {
                                             onRecordDelete:
                                                 widget.onRecordDelete,
                                             autoEditKey:
-                                                widget.autoEditUid ==
-                                                    contact.uid
-                                                ? 'name'
+                                                (index == widget.activeRow &&
+                                                    triggerQuickEdit &&
+                                                    widget.activeColKey != null)
+                                                ? widget.activeColKey
+                                                : (widget.autoEditUid ==
+                                                          contact.uid
+                                                      ? 'name'
+                                                      : null),
+                                            activeColKey:
+                                                index == widget.activeRow
+                                                ? widget.activeColKey
                                                 : null,
                                             onCtrlTap:
                                                 (

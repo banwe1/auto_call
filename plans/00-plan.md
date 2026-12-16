@@ -381,3 +381,4 @@ call_logs(record_id TEXT PRIMARY KEY, payload TEXT NOT NULL);
 | 21 | 2026-12-16 | 电脑版启动程序(exe)统一为 AutoCallPC | plans/2026-12-16.md | BINARY_NAME/Runner.rc/workflow/README 统一为 AutoCallPC；包名与数据路径不变 |
 | 22 | 2026-12-16 | PC 表头筛选：文本条件+为空/不为空+数值比较 | plans/2026-12-16.md | 表头漏斗菜单：等于/不等于/开头/结尾/包含/不包含/为空/非空/>≥<≤；缓存签名含运算 |
 | 23 | 2026-12-16 | PC 筛选做满：按值多选+日期范围+右键按此值/排除 | plans/2026-12-16.md | inValues 多选、日期早于/晚于/介于、单元格右键按此值/排除此值 |
+| 24 | 2026-12-16 | 单元格光标模型：F2/方向键/Tab 移动 + 重做 | plans/2026-12-16.md | 活动单元格高亮与导航、F2/Enter 进入编辑、Ctrl+Shift+Z 重做（快照型） |
