@@ -31,11 +31,11 @@ void main() {
       expect(next.eyeCareColor, 0xFFFFF2CC);
     });
 
-    test('toJson 版本为 7 且包含新字段', () {
+    test('toJson 版本为 8 且包含新字段', () {
       final Map<String, dynamic> json = PcHubUiState.empty
           .copyWith(showGridBorders: true, recordsMaxLines: 20)
           .toJson();
-      expect(json['version'], 7);
+      expect(json['version'], 8);
       expect(json['showGridBorders'], isTrue);
       expect(json['eyeCareEnabled'], isFalse);
       expect(json['eyeCareColor'], 0xFFC7EDCC);

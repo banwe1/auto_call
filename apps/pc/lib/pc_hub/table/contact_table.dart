@@ -3,6 +3,7 @@ import 'package:auto_call_pc/pc_hub/table/contact_table_cell.dart';
 import 'package:auto_call_pc/pc_hub/table/contact_table_columns.dart';
 import 'package:auto_call_pc/pc_hub/table/contact_table_controller.dart';
 import 'package:auto_call_pc/pc_hub/table/contact_table_row.dart';
+import 'package:auto_call_pc/pc_hub/table/contact_table_row_height_cache.dart';
 import 'package:flutter/gestures.dart';
 import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
@@ -42,6 +43,9 @@ class ContactTable extends StatefulWidget {
     this.dataAreaBackground,
     this.onSelectAllFiltered,
     this.onQuickDial,
+    this.restoreScrollOffset = 0,
+    this.scrollRestoreToken = 0,
+    this.onScrollOffsetChanged,
   });
 
   final List<CustomerContact> rows;
@@ -112,6 +116,15 @@ class ContactTable extends StatefulWidget {
   /// 行 Hover 快捷拨号：把该客户加入本次拨号队列。
   final ValueChanged<CustomerContact>? onQuickDial;
 
+  /// 首次/重启恢复时应用到的纵向滚动偏移。
+  final double restoreScrollOffset;
+
+  /// 滚动恢复令牌；变化时重新应用 [restoreScrollOffset]。
+  final int scrollRestoreToken;
+
+  /// 用户滚动后回传当前纵向偏移，供主页防抖持久化。
+  final ValueChanged<double>? onScrollOffsetChanged;
+
   @override
   State<ContactTable> createState() => _ContactTableState();
 }
@@ -124,6 +137,16 @@ class _ContactTableState extends State<ContactTable> {
 
   bool _syncingH = false;
   bool _syncingV = false;
+  bool _applyingRestore = false;
+  bool _restoreScheduled = false;
+  bool _scrollRestored = false;
+  int _restoreAttempts = 0;
+  double _pendingRestoreOffset = 0;
+  bool _hasRecordsColumn = false;
+
+  /// 行高按需计算并缓存，避免大分页每次 build 全量 TextPainter 测高。
+  final ContactTableRowHeightCache _heightCache =
+      ContactTableRowHeightCache();
 
   /// 拖拽调整列宽时的即时宽度（避免等待主页回传造成迟滞）。
   final Map<String, double> _liveWidths = <String, double>{};
@@ -140,8 +163,18 @@ class _ContactTableState extends State<ContactTable> {
     _headerH.addListener(() => _mirrorH(_headerH, _bodyH));
     _bodyH.addListener(() => _mirrorH(_bodyH, _headerH));
     _leftV.addListener(() => _mirrorV(_leftV, _rightV));
-    _rightV.addListener(() => _mirrorV(_rightV, _leftV));
+    _rightV.addListener(_handleRightScroll);
     widget.controller.addListener(_onSelectionChanged);
+    _pendingRestoreOffset = widget.restoreScrollOffset;
+    _scheduleScrollRestore();
+  }
+
+  void _handleRightScroll() {
+    _mirrorV(_rightV, _leftV);
+    if (_applyingRestore) return;
+    if (_rightV.hasClients) {
+      widget.onScrollOffsetChanged?.call(_rightV.offset);
+    }
   }
 
   @override
@@ -151,6 +184,47 @@ class _ContactTableState extends State<ContactTable> {
       oldWidget.controller.removeListener(_onSelectionChanged);
       widget.controller.addListener(_onSelectionChanged);
     }
+    if (oldWidget.scrollRestoreToken != widget.scrollRestoreToken) {
+      _pendingRestoreOffset = widget.restoreScrollOffset;
+      _scrollRestored = false;
+      _restoreAttempts = 0;
+      _scheduleScrollRestore();
+      return;
+    }
+    // 数据从空到有（启动加载完成）时补一次恢复尝试。
+    if (!_scrollRestored && oldWidget.rows.isEmpty && widget.rows.isNotEmpty) {
+      _restoreAttempts = 0;
+      _scheduleScrollRestore();
+    }
+  }
+
+  void _scheduleScrollRestore() {
+    if (_restoreScheduled || _scrollRestored) return;
+    _restoreScheduled = true;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      _restoreScheduled = false;
+      if (!mounted || _scrollRestored) return;
+      if (!_rightV.hasClients) {
+        if (_restoreAttempts++ < 8) _scheduleScrollRestore();
+        return;
+      }
+      final double max = _rightV.position.maxScrollExtent;
+      final double target = _pendingRestoreOffset.clamp(0.0, max);
+      // 大列表的总高度可能要再等一帧才稳定；目标大于 0 但当前测不出时重试。
+      if (_pendingRestoreOffset > 0.5 &&
+          max <= 0.5 &&
+          _restoreAttempts++ < 8) {
+        _scheduleScrollRestore();
+        return;
+      }
+      _applyingRestore = true;
+      _rightV.jumpTo(target);
+      if (_leftV.hasClients) {
+        _leftV.jumpTo(target.clamp(0.0, _leftV.position.maxScrollExtent));
+      }
+      _applyingRestore = false;
+      _scrollRestored = true;
+    });
   }
 
   @override
@@ -183,14 +257,16 @@ class _ContactTableState extends State<ContactTable> {
     _syncingV = false;
   }
 
-  /// 允许鼠标/触控板/触控笔拖拽横向滚动（桌面默认只认触摸）。
-  static const Set<PointerDeviceKind> _horizontalDragDevices =
-      <PointerDeviceKind>{
-        PointerDeviceKind.touch,
-        PointerDeviceKind.mouse,
-        PointerDeviceKind.trackpad,
-        PointerDeviceKind.stylus,
-      };
+  /// 允许鼠标/触控板/触控笔拖拽滚动（桌面默认只认触摸）。
+  ///
+  /// 横向与纵向列表都使用同一组设备：嵌套滚动时由 Flutter 的方向手势竞技场
+  /// 按拖动主轴分流，恢复鼠标左键上下/左右拖动。
+  static const Set<PointerDeviceKind> _dragDevices = <PointerDeviceKind>{
+    PointerDeviceKind.touch,
+    PointerDeviceKind.mouse,
+    PointerDeviceKind.trackpad,
+    PointerDeviceKind.stylus,
+  };
 
   Widget _horizontalScrollView({
     required ScrollController controller,
@@ -198,7 +274,7 @@ class _ContactTableState extends State<ContactTable> {
   }) {
     return ScrollConfiguration(
       behavior: ScrollConfiguration.of(context)
-          .copyWith(dragDevices: _horizontalDragDevices),
+          .copyWith(dragDevices: _dragDevices),
       child: SingleChildScrollView(
         controller: controller,
         scrollDirection: Axis.horizontal,
@@ -276,6 +352,12 @@ class _ContactTableState extends State<ContactTable> {
       widget.columnWidths[column.key] ??
       column.width;
 
+  /// 当前行的真实高度；首次访问才测高，之后命中缓存。
+  ///
+  /// 记录列底部常驻“添加记录”一行，需要额外预留约 22px（沿用旧实现）。
+  double _heightOf(CustomerContact contact) =>
+      _heightCache.heightFor(contact) + (_hasRecordsColumn ? 22 : 0);
+
   /// 列间距：开网格边框时归零，形成连续 Excel 网格；否则用默认间距。
   double get _effectiveGap => widget.showGridBorders ? 0.0 : kColumnGap;
 
@@ -327,20 +409,16 @@ class _ContactTableState extends State<ContactTable> {
       (ContactTableColumn c) =>
           c.key == 'records' || c.key == 'records2' || c.key == 'records3',
     );
-    final List<double> heights = widget.rows
-        .map(
-          (CustomerContact contact) =>
-              contactRowHeight(
-                contact,
-                columns: columns,
-                widths: widths,
-                fontSize: widget.dataFontSize,
-                fontFamily: widget.dataFontFamily,
-                recordsMaxLines: widget.recordsMaxLines,
-              ) +
-              (hasRecordsColumn ? 22 : 0),
-        )
-        .toList(growable: false);
+    _hasRecordsColumn = hasRecordsColumn;
+    // 只配置布局签名；行高在实际行进入视口时按需计算并缓存。
+    _heightCache.configure(
+      columns: columns,
+      widths: widths,
+      fontSize: widget.dataFontSize,
+      fontFamily: widget.dataFontFamily,
+      recordsMaxLines: widget.recordsMaxLines,
+      showGridBorders: widget.showGridBorders,
+    );
     final double headerHeight = 36 + (widget.showFilterRow ? 36 : 0);
     final List<String> pageUids = widget.rows
         .map((CustomerContact contact) => contact.uid)
@@ -360,7 +438,7 @@ class _ContactTableState extends State<ContactTable> {
                   children: <Widget>[
                     SizedBox(
                       width: _frozenAreaWidth,
-                      child: _buildFrozenList(heights, widths, pageUids),
+                      child: _buildFrozenList(widths, pageUids),
                     ),
                     Expanded(
                       // 纵向滚动条固定贴视口最右侧：由外层 Scrollbar 驱动 _rightV。
@@ -387,10 +465,16 @@ class _ContactTableState extends State<ContactTable> {
                                 width: _scrollTotalWidth,
                                 child: ScrollConfiguration(
                                   behavior: ScrollConfiguration.of(context)
-                                      .copyWith(scrollbars: false),
+                                      .copyWith(
+                                        scrollbars: false,
+                                        dragDevices: _dragDevices,
+                                      ),
                                   child: ListView.builder(
                                     controller: _rightV,
                                     itemCount: widget.rows.length,
+                                    itemExtentBuilder:
+                                        (int index, _) =>
+                                            _heightOf(widget.rows[index]),
                                     itemBuilder:
                                         (BuildContext context, int index) {
                                           final CustomerContact contact =
@@ -398,7 +482,7 @@ class _ContactTableState extends State<ContactTable> {
                                           return ContactTableRow(
                                             key: ValueKey<String>(contact.uid),
                                             contact: contact,
-                                            height: heights[index],
+                                            height: _heightOf(contact),
                                             zebra: index.isOdd,
                                             today: widget.today,
                                             onEdit: widget.onEditRequested,
@@ -617,16 +701,19 @@ class _ContactTableState extends State<ContactTable> {
 
   /// 左侧固定区：复选框列 + 冻结列（当前无冻结数据列，仅复选框列固定）。
   Widget _buildFrozenList(
-    List<double> heights,
     Map<String, double> widths,
     List<String> pageUids,
   ) {
     // 隐藏固定列自身的纵向滚动条，全表只在最右侧保留一条（与 WPS 一致）。
     return ScrollConfiguration(
-      behavior: ScrollConfiguration.of(context).copyWith(scrollbars: false),
+      behavior: ScrollConfiguration.of(context).copyWith(
+        scrollbars: false,
+        dragDevices: _dragDevices,
+      ),
       child: ListView.builder(
         controller: _leftV,
         itemCount: widget.rows.length,
+        itemExtentBuilder: (int index, _) => _heightOf(widget.rows[index]),
         itemBuilder: (BuildContext context, int index) {
           final CustomerContact contact = widget.rows[index];
           final Color base = widget.dataAreaBackground ?? Colors.white;
@@ -635,7 +722,7 @@ class _ContactTableState extends State<ContactTable> {
               : Color.alphaBlend(_zebra.withValues(alpha: 0.45), base);
           final Color background = index.isOdd ? zebraColor : base;
           return Container(
-            height: heights[index],
+            height: _heightOf(contact),
             decoration: BoxDecoration(
               color: background,
               border: Border(

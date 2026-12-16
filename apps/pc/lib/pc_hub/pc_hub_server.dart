@@ -257,6 +257,12 @@ class PcHubServer {
   final String _discoveryToken = generateDeviceToken();
   final Map<String, CustomerContact> _store = <String, CustomerContact>{};
 
+  /// 是否已从持久化存储读过数据；锁定恢复时据此跳过重复读库。
+  bool _dataLoaded = false;
+
+  /// 内存中是否已有完整持久化数据。
+  bool get dataLoaded => _dataLoaded;
+
   /// 未删除联系人的展示快照缓存：`records` 被 UI 多处高频读取，
   /// 不能每次调用都过滤 + 排序上万条（见 plan.md §22.2）。
   List<CustomerContact>? _recordsCache;
@@ -448,10 +454,12 @@ class PcHubServer {
   /// [records] 会过滤墓碑，不适用于此处。
   CustomerContact? recordOf(String uid) => _store[uid];
 
-  Future<void> start() async {
+  Future<void> start({bool loadPersisted = true}) async {
     if (_server != null) return;
     await deviceRegistry.load();
-    await _loadPersisted();
+    if (loadPersisted || !_dataLoaded) {
+      await _loadPersisted();
+    }
     final HttpServer server = await HttpServer.bind(
       InternetAddress.anyIPv4,
       _port,
@@ -490,6 +498,7 @@ class PcHubServer {
         _serverCallChangedAt[call.recordId] = loadedAt;
       }
       _persistenceError = null;
+      _dataLoaded = true;
     } catch (error) {
       _persistenceError = error.toString();
     }

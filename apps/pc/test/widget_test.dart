@@ -1,9 +1,11 @@
+import 'dart:convert';
 import 'dart:io';
 
 import 'package:auto_call_contract/auto_call_contract.dart';
 import 'package:auto_call_pc/main.dart';
 import 'package:auto_call_pc/pc_hub/pc_hub_server.dart';
 import 'package:auto_call_pc/pc_hub/pc_hub_storage.dart';
+import 'package:auto_call_pc/pc_hub/pc_hub_ui_state.dart';
 import 'package:auto_call_pc/pc_hub/pc_xlsx_file_gateway.dart';
 import 'package:auto_call_pc/pc_hub/table/contact_table.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -694,5 +696,63 @@ void main() {
 
     expect(find.text('逾期客户'), findsOneWidget);
     expect(find.text('未来客户'), findsNothing);
+  });
+
+  testWidgets('启动恢复页码与表格滚动位置', (WidgetTester tester) async {
+    final Directory dir = makeTempDir('pc_hub_restore_view');
+    final PcHubServer server = PcHubServer(
+      port: 0,
+      storage: InMemoryPcHubStorage(),
+    );
+    addTearDown(server.stop);
+    final DateTime at = DateTime(2026, 12, 1);
+    await server.upsertMany(<CustomerContact>[
+      for (int i = 0; i < 60; i++)
+        CustomerContact(
+          uid: 'u_restore_$i',
+          name: '客户${i.toString().padLeft(2, '0')}',
+          phone: '13800000000',
+          tag: '客户',
+          rating: 1,
+          createdAt: at,
+          note: <String, dynamic>{'uid': 'u_restore_$i', 'type': 'A'},
+          version: 1,
+          updatedAt: at,
+        ),
+    ]);
+    const PcHubUiState state = PcHubUiState(
+      activeTag: '客户',
+      pageSize: 20,
+      currentPage: 1,
+      scrollOffset: 240,
+      sortKeys: <String>['name:asc'],
+    );
+    File(
+      '${dir.path}/ui_state.json',
+    ).writeAsStringSync(const JsonEncoder.withIndent('  ').convert(state.toJson()));
+
+    await tester.pumpWidget(buildHome(server, dir));
+    // 界面状态文件是真实异步 IO：让出真实事件循环后再推进有限帧。
+    await tester.runAsync(() async {
+      await Future<void>.delayed(const Duration(milliseconds: 50));
+    });
+    for (int i = 0; i < 12; i++) {
+      await tester.pump(const Duration(milliseconds: 50));
+    }
+
+    final ContactTable table = tester.widget<ContactTable>(
+      find.byType(ContactTable),
+    );
+    expect(table.rows.length, 20);
+    expect(table.rows.first.name, '客户20');
+
+    final Scrollbar verticalBar = tester
+        .widgetList<Scrollbar>(find.byType(Scrollbar))
+        .firstWhere(
+          (Scrollbar bar) =>
+              bar.scrollbarOrientation == ScrollbarOrientation.right &&
+              bar.thumbVisibility == true,
+        );
+    expect(verticalBar.controller!.offset, greaterThan(1));
   });
 }

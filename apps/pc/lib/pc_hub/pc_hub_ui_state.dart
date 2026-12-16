@@ -14,6 +14,8 @@ class PcHubUiState {
     this.activeTag = '客户',
     this.tagOrder = const <String>[],
     this.pageSize = 20,
+    this.currentPage = 0,
+    this.scrollOffset = 0,
     this.hiddenColumns = const <String>[],
     this.reminderFilter = 'all',
     this.dataFontFamily = '',
@@ -54,6 +56,12 @@ class PcHubUiState {
 
   /// 每页行数；0 表示「全部」。
   final int pageSize;
+
+  /// 当前页码（从 0 开始）；启动时用于恢复到上次查看位置。
+  final int currentPage;
+
+  /// 表格纵向滚动偏移（逻辑像素）；启动时用于恢复到上次查看位置。
+  final double scrollOffset;
 
   /// 被隐藏的数据列 key（复选框列不受影响）。
   final List<String> hiddenColumns;
@@ -112,6 +120,8 @@ class PcHubUiState {
     String? activeTag,
     List<String>? tagOrder,
     int? pageSize,
+    int? currentPage,
+    double? scrollOffset,
     List<String>? hiddenColumns,
     String? reminderFilter,
     String? dataFontFamily,
@@ -137,6 +147,8 @@ class PcHubUiState {
       activeTag: activeTag ?? this.activeTag,
       tagOrder: tagOrder ?? this.tagOrder,
       pageSize: pageSize ?? this.pageSize,
+      currentPage: currentPage ?? this.currentPage,
+      scrollOffset: scrollOffset ?? this.scrollOffset,
       hiddenColumns: hiddenColumns ?? this.hiddenColumns,
       reminderFilter: reminderFilter ?? this.reminderFilter,
       dataFontFamily: dataFontFamily ?? this.dataFontFamily,
@@ -157,7 +169,7 @@ class PcHubUiState {
 
   Map<String, dynamic> toJson() {
     return <String, dynamic>{
-      'version': 7,
+      'version': 8,
       'columnWidths': columnWidths,
       'columnOrder': columnOrder,
       'sortKeys': sortKeys,
@@ -166,6 +178,8 @@ class PcHubUiState {
       'activeTag': activeTag,
       'tagOrder': tagOrder,
       'pageSize': pageSize,
+      'currentPage': currentPage,
+      'scrollOffset': scrollOffset,
       'hiddenColumns': hiddenColumns,
       'reminderFilter': reminderFilter,
       'dataFontFamily': dataFontFamily,
@@ -226,6 +240,17 @@ class PcHubUiState {
     final int pageSize = switch (json['pageSize']) {
       final num value when value >= 0 && value <= 1000 => value.toInt(),
       _ => 20,
+    };
+
+    final int currentPage = switch (json['currentPage']) {
+      final num value when value >= 0 && value <= 100000 => value.toInt(),
+      _ => 0,
+    };
+
+    final double scrollOffset = switch (json['scrollOffset']) {
+      final num value when value.isFinite && value >= 0 && value <= 1e9 =>
+        value.toDouble(),
+      _ => 0,
     };
 
     final List<String> hidden = <String>[];
@@ -330,6 +355,8 @@ class PcHubUiState {
           : '客户',
       tagOrder: tagOrder,
       pageSize: pageSize,
+      currentPage: currentPage,
+      scrollOffset: scrollOffset,
       hiddenColumns: hidden,
       reminderFilter: reminderFilter,
       dataFontFamily: dataFontFamily,
@@ -357,6 +384,8 @@ class PcHubUiState {
         activeTag == other.activeTag &&
         _listEquals(tagOrder, other.tagOrder) &&
         pageSize == other.pageSize &&
+        currentPage == other.currentPage &&
+        scrollOffset == other.scrollOffset &&
         reminderFilter == other.reminderFilter &&
         dataFontFamily == other.dataFontFamily &&
         dataFontSize == other.dataFontSize &&
@@ -384,6 +413,8 @@ class PcHubUiState {
     activeTag,
     Object.hashAll(tagOrder),
     pageSize,
+    currentPage,
+    scrollOffset,
     reminderFilter,
     dataFontFamily,
     dataFontSize,
@@ -433,8 +464,10 @@ class FilePcHubUiStateStorage {
 
   Future<PcHubUiState> load() async {
     try {
-      if (!await file.exists()) return PcHubUiState.empty;
-      final dynamic decoded = jsonDecode(await file.readAsString());
+      // 偏好文件很小，同步读取可避免启动阶段多一次异步调度；
+      // 不阻塞联系人数据加载。
+      if (!file.existsSync()) return PcHubUiState.empty;
+      final dynamic decoded = jsonDecode(file.readAsStringSync());
       if (decoded is! Map) return PcHubUiState.empty;
       return PcHubUiState.fromJson(decoded.cast<String, dynamic>());
     } catch (_) {

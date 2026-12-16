@@ -66,6 +66,12 @@ class PcSecurityController extends ChangeNotifier {
   bool get locked => _locked;
   bool get pinConfigured => _pinConfigured;
   bool get initialized => _initialized;
+
+  /// 是否已通过安全门：已初始化、已设置 PIN 且当前未锁定。
+  ///
+  /// 未设置 PIN 时 `locked` 为 false，但业务界面仍被设置页挡住；
+  /// 主页必须用本属性判断能否启动 Hub，避免锁屏期间开放端口。
+  bool get accessGranted => _initialized && _pinConfigured && !_locked;
   bool get busy => _busy;
   int get failCount => _failCount;
 

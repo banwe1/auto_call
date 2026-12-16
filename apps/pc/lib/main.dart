@@ -206,6 +206,7 @@ class _PcHubHomePageState extends State<PcHubHomePage> {
   late final PcHubServer _server;
 
   bool _starting = true;
+  bool _serverStarting = false;
   String? _error;
   String _query = '';
   bool _filterRowVisible = false;
@@ -248,6 +249,10 @@ class _PcHubHomePageState extends State<PcHubHomePage> {
   int _filterResetToken = 0;
   int _pageSize = 20;
   int _page = 0;
+
+  /// 表格纵向滚动偏移的恢复请求；令牌变化时由 ContactTable 重新应用。
+  double _tableScrollRestoreOffset = 0;
+  int _tableScrollRestoreToken = 0;
 
   /// 全量记录的行顺序快照（UID 顺序）。
   /// 只有用户点击表头切换排序时才重新排序；行内编辑/新增只增删快照条目，
@@ -366,10 +371,12 @@ class _PcHubHomePageState extends State<PcHubHomePage> {
     _tagScroll.addListener(_updateTagScrollState);
     unawaited(_loadViewState());
     HardwareKeyboard.instance.addHandler(_handleGlobalKey);
-    if (widget.autoStart) {
+    final bool securityReady =
+        widget.security == null || widget.security!.accessGranted;
+    if (widget.autoStart && securityReady) {
       unawaited(_startServer());
     } else {
-      _starting = false;
+      _starting = widget.autoStart;
     }
   }
 
@@ -399,14 +406,26 @@ class _PcHubHomePageState extends State<PcHubHomePage> {
     super.dispose();
   }
 
-  /// 锁定前：先把防抖中的表格编辑落库，再停止 Hub（端口/WebSocket/mDNS）。
+  /// 锁定前：先把防抖中的表格编辑与界面状态落盘，再停止 Hub 并关闭数据库。
+  ///
+  /// 不销毁主页 State，解锁后可直接复用内存数据与页码/滚动位置。
   Future<void> _prepareForLock() async {
     await _flushPendingEdits();
-    await _server.stop();
+    await _saveViewState();
+    await _stopBroadcasters();
+    await _server.shutdown();
   }
 
   void _handleSecurityChanged() {
-    final String? error = widget.security?.lockError;
+    final PcSecurityController? security = widget.security;
+    if (security == null) return;
+    if (security.accessGranted &&
+        widget.autoStart &&
+        !_serverStarting &&
+        !_server.running) {
+      unawaited(_startServer(resume: _server.dataLoaded));
+    }
+    final String? error = security.lockError;
     if (error == null) {
       _lastLockError = null;
       return;
@@ -429,6 +448,7 @@ class _PcHubHomePageState extends State<PcHubHomePage> {
   /// 关闭前先把防抖中的表格编辑落库，并释放 SQLite 句柄。
   Future<void> _stopServer() async {
     await _flushPendingEdits();
+    await _stopBroadcasters();
     await _server.shutdown();
   }
 
@@ -468,9 +488,18 @@ class _PcHubHomePageState extends State<PcHubHomePage> {
     }
   }
 
-  Future<void> _startServer() async {
+  Future<void> _startServer({bool resume = false}) async {
+    if (!mounted || _serverStarting || _server.running) return;
+    _serverStarting = true;
+    final bool needsLoad = !resume || !_server.dataLoaded;
+    if (mounted) {
+      setState(() {
+        if (needsLoad) _starting = true;
+        _error = null;
+      });
+    }
     try {
-      await _server.start();
+      await _server.start(loadPersisted: needsLoad);
       await _startMdns();
       await _startUdpResponder();
       if (mounted) setState(() => _starting = false);
@@ -481,7 +510,18 @@ class _PcHubHomePageState extends State<PcHubHomePage> {
           _error = '$error';
         });
       }
+    } finally {
+      _serverStarting = false;
     }
+  }
+
+  Future<void> _stopBroadcasters() async {
+    final PcHubMdnsBroadcaster? mdns = _mdns;
+    _mdns = null;
+    if (mdns != null) await mdns.stop();
+    final PcDiscoveryResponder? responder = _discoveryResponder;
+    _discoveryResponder = null;
+    if (responder != null) await responder.stop();
   }
 
   Future<void> _startMdns() async {
@@ -765,6 +805,34 @@ class _PcHubHomePageState extends State<PcHubHomePage> {
     _persistTagOrder();
   }
 
+  /// 在 setState 内把页码重置到第一页，并请求表格回到顶部。
+  void _resetPageState() {
+    _page = 0;
+    _tableScrollRestoreOffset = 0;
+    _tableScrollRestoreToken += 1;
+    _viewState = _viewState.copyWith(currentPage: 0, scrollOffset: 0);
+  }
+
+  /// 页码变化：更新时间状态，并让表格回到该页顶部。
+  void _setPage(int next) {
+    if (next < 0 || next == _page) return;
+    setState(() {
+      _page = next;
+      _tableScrollRestoreOffset = 0;
+      _tableScrollRestoreToken += 1;
+      _viewState = _viewState.copyWith(currentPage: next, scrollOffset: 0);
+    });
+    _markViewStateDirty();
+  }
+
+  /// 表格纵向滚动：只更新待持久化值，不触发页面重建。
+  void _handleTableScrollOffset(double offset) {
+    if ((offset - _tableScrollRestoreOffset).abs() < 0.5) return;
+    _tableScrollRestoreOffset = offset;
+    _viewState = _viewState.copyWith(scrollOffset: offset);
+    _markViewStateDirty();
+  }
+
   int _pagesFor(int total) {
     if (_pageSize <= 0 || total == 0) return 1;
     return (total + _pageSize - 1) ~/ _pageSize;
@@ -802,7 +870,7 @@ class _PcHubHomePageState extends State<PcHubHomePage> {
         _sortKey = key;
         _sortAscending = true;
       }
-      _page = 0;
+      _resetPageState();
     });
     _persistSortKeys();
   }
@@ -814,8 +882,9 @@ class _PcHubHomePageState extends State<PcHubHomePage> {
       } else {
         _filters[key] = value;
       }
-      _page = 0;
+      _resetPageState();
     });
+    _markViewStateDirty();
   }
 
   void _setActiveTag(String tag) {
@@ -823,7 +892,7 @@ class _PcHubHomePageState extends State<PcHubHomePage> {
       _draft = null;
       _autoEditUid = null;
       _activeTag = tag;
-      _page = 0;
+      _resetPageState();
       _filters.clear();
       _filterResetToken += 1;
       _tableController.clearChecked();
@@ -1128,6 +1197,9 @@ class _PcHubHomePageState extends State<PcHubHomePage> {
       _tagOrder = List<String>.of(state.tagOrder);
       _pageSize = state.pageSize;
       if (!<int>[0, 10, 20, 50, 100].contains(_pageSize)) _pageSize = 20;
+      _page = state.currentPage;
+      _tableScrollRestoreOffset = state.scrollOffset;
+      _tableScrollRestoreToken += 1;
       if (state.sortKeys.isNotEmpty) {
         final List<String> parts = state.sortKeys.first.split(':');
         if (parts.length == 2) {
@@ -1189,8 +1261,9 @@ class _PcHubHomePageState extends State<PcHubHomePage> {
     setState(() {
       _filters.clear();
       _filterResetToken += 1;
-      _page = 0;
+      _resetPageState();
     });
+    _markViewStateDirty();
     _toast('已清除列筛选');
   }
 
@@ -1262,8 +1335,9 @@ class _PcHubHomePageState extends State<PcHubHomePage> {
         updatedAt: now,
       );
       _autoEditUid = uid;
-      _page = 0;
+      _resetPageState();
     });
+    _markViewStateDirty();
   }
 
   /// 丢弃未填电话的草稿行（切换页签 / 再次新增时调用）。
@@ -1978,6 +2052,9 @@ class _PcHubHomePageState extends State<PcHubHomePage> {
                             onColumnReordered: _handleColumnReordered,
                             onSelectAllFiltered: _handleSelectAllFiltered,
                             onQuickDial: _handleQuickDial,
+                            restoreScrollOffset: _tableScrollRestoreOffset,
+                            scrollRestoreToken: _tableScrollRestoreToken,
+                            onScrollOffsetChanged: _handleTableScrollOffset,
                             emptyText: _query.trim().isEmpty && _filters.isEmpty
                                 ? '暂无客户'
                                 : '没有匹配的客户',
@@ -2024,7 +2101,10 @@ class _PcHubHomePageState extends State<PcHubHomePage> {
   void _toggleSearch() {
     setState(() {
       _searchExpanded = !_searchExpanded;
-      if (!_searchExpanded) _query = '';
+      if (!_searchExpanded && _query.isNotEmpty) {
+        _query = '';
+        _resetPageState();
+      }
     });
     _viewState = _viewState.copyWith(searchExpanded: _searchExpanded);
     _markViewStateDirty();
@@ -2045,7 +2125,7 @@ class _PcHubHomePageState extends State<PcHubHomePage> {
         ),
         onChanged: (String value) => setState(() {
           _query = value;
-          _page = 0;
+          _resetPageState();
         }),
       ),
     );
@@ -2531,7 +2611,7 @@ class _PcHubHomePageState extends State<PcHubHomePage> {
   void _handleReminderFilterChanged(String value) {
     setState(() {
       _viewState = _viewState.copyWith(reminderFilter: value);
-      _page = 0;
+      _resetPageState();
     });
     _markViewStateDirty();
   }
@@ -2747,7 +2827,7 @@ class _PcHubHomePageState extends State<PcHubHomePage> {
               if (value == null) return;
               setState(() {
                 _pageSize = value;
-                _page = 0;
+                _resetPageState();
               });
               _viewState = _viewState.copyWith(pageSize: value);
               _markViewStateDirty();
@@ -2756,7 +2836,7 @@ class _PcHubHomePageState extends State<PcHubHomePage> {
           const SizedBox(width: 6),
           _pagerIcon(
             Icons.chevron_left,
-            _page > 0 ? () => setState(() => _page -= 1) : null,
+            _page > 0 ? () => _setPage(_page - 1) : null,
           ),
           Text(
             '${_page + 1}/$safePages',
@@ -2764,7 +2844,7 @@ class _PcHubHomePageState extends State<PcHubHomePage> {
           ),
           _pagerIcon(
             Icons.chevron_right,
-            _page < safePages - 1 ? () => setState(() => _page += 1) : null,
+            _page < safePages - 1 ? () => _setPage(_page + 1) : null,
           ),
           const SizedBox(width: 8),
         ],
@@ -3081,7 +3161,7 @@ class _PcHubHomePageState extends State<PcHubHomePage> {
       _extraTags.add(name);
       if (!_tagOrder.contains(name)) _tagOrder.add(name);
       _activeTag = name;
-      _page = 0;
+      _resetPageState();
     });
     _persistActiveTag();
     _persistTagOrder();
@@ -3123,7 +3203,7 @@ class _PcHubHomePageState extends State<PcHubHomePage> {
         _tagOrder.add(name);
       }
       _activeTag = name;
-      _page = 0;
+      _resetPageState();
     });
     _persistActiveTag();
     _persistTagOrder();
@@ -3136,7 +3216,7 @@ class _PcHubHomePageState extends State<PcHubHomePage> {
       _extraTags.remove(tag);
       _tagOrder.remove(tag);
       if (_activeTag == tag) _activeTag = '客户';
-      _page = 0;
+      _resetPageState();
     });
     _persistActiveTag();
     _persistTagOrder();

@@ -72,6 +72,33 @@ void main() {
       expect(bad.hiddenColumns, <String>['ok']);
     });
 
+    test('v8 页码与滚动偏移往返并校验非法值', () {
+      const PcHubUiState state = PcHubUiState(
+        currentPage: 7,
+        scrollOffset: 1280.5,
+      );
+      final PcHubUiState restored = PcHubUiState.fromJson(state.toJson());
+      expect(restored.currentPage, 7);
+      expect(restored.scrollOffset, 1280.5);
+
+      final PcHubUiState bad = PcHubUiState.fromJson(<String, dynamic>{
+        'currentPage': -1,
+        'scrollOffset': -2,
+      });
+      expect(bad.currentPage, 0);
+      expect(bad.scrollOffset, 0);
+      expect(
+        PcHubUiState.fromJson(<String, dynamic>{'currentPage': 100001})
+            .currentPage,
+        0,
+      );
+      expect(
+        PcHubUiState.fromJson(<String, dynamic>{'scrollOffset': 1e10})
+            .scrollOffset,
+        0,
+      );
+    });
+
     test('非法字段被丢弃，不抛异常', () {
       final PcHubUiState state = PcHubUiState.fromJson(<String, dynamic>{
         'columnWidths': <String, dynamic>{

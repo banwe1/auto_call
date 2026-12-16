@@ -3,6 +3,7 @@ import 'package:auto_call_pc/pc_hub/table/contact_records_view_model.dart';
 import 'package:auto_call_pc/pc_hub/table/contact_table.dart';
 import 'package:auto_call_pc/pc_hub/table/contact_table_columns.dart';
 import 'package:auto_call_pc/pc_hub/table/contact_table_controller.dart';
+import 'package:flutter/gestures.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 
@@ -267,6 +268,72 @@ void main() {
     final Rect barRect = tester.getRect(verticalBars);
     expect(barRect.right, moreOrLessEquals(tableRect.right, epsilon: 2));
     expect(barRect.bottom, lessThanOrEqualTo(tableRect.bottom));
+  });
+
+  testWidgets('鼠标左键可纵向与横向拖动表格', (WidgetTester tester) async {
+    final ContactTableController controller = ContactTableController();
+    addTearDown(controller.dispose);
+    final List<CustomerContact> rows = List<CustomerContact>.generate(
+      40,
+      (int i) => _contact(uid: 'u$i', name: '客户$i'),
+    );
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Scaffold(
+          body: SizedBox(
+            width: 700,
+            height: 360,
+            child: ContactTable(
+              rows: rows,
+              controller: controller,
+              onEditRequested: (CustomerContact _) {},
+            ),
+          ),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    final Scrollbar verticalBar = tester
+        .widgetList<Scrollbar>(find.byType(Scrollbar))
+        .firstWhere(
+          (Scrollbar bar) =>
+              bar.scrollbarOrientation == ScrollbarOrientation.right &&
+              bar.thumbVisibility == true,
+        );
+    final Scrollbar horizontalBar = tester
+        .widgetList<Scrollbar>(find.byType(Scrollbar))
+        .firstWhere(
+          (Scrollbar bar) =>
+              bar.scrollbarOrientation == ScrollbarOrientation.bottom &&
+              bar.thumbVisibility == true,
+        );
+    final ScrollController vertical = verticalBar.controller!;
+    final ScrollController horizontal = horizontalBar.controller!;
+
+    final TestGesture down = await tester.startGesture(
+      tester.getCenter(find.byType(ContactTable)),
+      kind: PointerDeviceKind.mouse,
+    );
+    for (int i = 0; i < 6; i++) {
+      await down.moveBy(const Offset(0, -30));
+      await tester.pump(const Duration(milliseconds: 16));
+    }
+    await down.up();
+    await tester.pumpAndSettle();
+    expect(vertical.offset, greaterThan(0));
+
+    final TestGesture right = await tester.startGesture(
+      tester.getCenter(find.byType(ContactTable)),
+      kind: PointerDeviceKind.mouse,
+    );
+    for (int i = 0; i < 6; i++) {
+      await right.moveBy(const Offset(-30, 0));
+      await tester.pump(const Duration(milliseconds: 16));
+    }
+    await right.up();
+    await tester.pumpAndSettle();
+    expect(horizontal.offset, greaterThan(0));
   });
 
   testWidgets('控制器维护勾选与业务撤销栈', (WidgetTester tester) async {

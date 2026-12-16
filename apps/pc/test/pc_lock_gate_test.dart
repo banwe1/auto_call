@@ -73,6 +73,32 @@ void main() {
     controller.dispose();
   });
 
+  testWidgets('锁定保留主页状态，解锁后回到原内容', (WidgetTester tester) async {
+    final _FakePinStore store = _FakePinStore()..pin = '1234';
+    final PcSecurityController controller = PcSecurityController(store: store);
+    await tester.pumpWidget(_app(controller, const _CounterHome()));
+    await tester.pumpAndSettle();
+
+    await tester.enterText(find.byType(TextField), '1234');
+    await tester.tap(find.text('解锁'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('加一'));
+    await tester.pumpAndSettle();
+    expect(find.text('计数：1'), findsOneWidget);
+
+    await controller.requestLock();
+    await tester.pumpAndSettle();
+    expect(find.text('已锁定'), findsOneWidget);
+
+    await tester.enterText(find.byType(TextField), '1234');
+    await tester.tap(find.text('解锁'));
+    await tester.pumpAndSettle();
+
+    // 锁定不再销毁主页，解锁后计数器应保持 1 而不是重建为 0。
+    expect(find.text('计数：1'), findsOneWidget);
+    controller.dispose();
+  });
+
   testWidgets('锁定会覆盖已打开的设置页', (WidgetTester tester) async {
     final _FakePinStore store = _FakePinStore()..pin = '1234';
     final PcSecurityController controller = PcSecurityController(store: store);
@@ -107,6 +133,41 @@ void main() {
 
     expect(find.text('已锁定'), findsOneWidget);
     expect(find.text('SETTINGS'), findsNothing);
+
+    // 解锁后仍应回到锁屏前的设置页，而不是被重建回首页。
+    await tester.enterText(find.byType(TextField), '1234');
+    await tester.tap(find.text('解锁'));
+    await tester.pumpAndSettle();
+    expect(find.text('SETTINGS'), findsOneWidget);
     controller.dispose();
   });
+}
+
+class _CounterHome extends StatefulWidget {
+  const _CounterHome();
+
+  @override
+  State<_CounterHome> createState() => _CounterHomeState();
+}
+
+class _CounterHomeState extends State<_CounterHome> {
+  int _count = 0;
+
+  @override
+  Widget build(BuildContext context) {
+    return Scaffold(
+      body: Center(
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: <Widget>[
+            Text('计数：$_count'),
+            TextButton(
+              onPressed: () => setState(() => _count += 1),
+              child: const Text('加一'),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
 }
