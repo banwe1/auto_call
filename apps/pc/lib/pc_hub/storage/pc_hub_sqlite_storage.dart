@@ -1,8 +1,10 @@
 import 'dart:convert';
 import 'dart:io';
+import 'dart:typed_data';
 
 import 'package:auto_call_contract/auto_call_contract.dart';
 import 'package:auto_call_pc/pc_hub/pc_hub_storage.dart';
+import 'package:auto_call_pc/pc_hub/storage/pc_db_opener.dart';
 import 'package:sqlite3/sqlite3.dart';
 
 const Set<String> _recordNoteKeys = <String>{'records', 'records2', 'records3'};
@@ -23,18 +25,31 @@ class SqlitePcHubStorage
 
   Database? _db;
 
+  /// 数据库加密密钥；为空时按明文打开（测试或未启用加密的场景）。
+  Uint8List? _key;
+
+  /// 设置 SQLCipher 原始密钥；必须在首次访问 [database] 前调用。
+  void setDatabaseKey(Uint8List key) {
+    _key = key;
+  }
+
   Database get database => _db ??= _open();
 
   Database _open() {
     final File dbFile = File(path);
     dbFile.parent.createSync(recursive: true);
-    final Database db = sqlite3.open(path);
-    db.execute('PRAGMA journal_mode=WAL');
-    db.execute('PRAGMA synchronous=NORMAL');
-    db.execute('PRAGMA foreign_keys=ON');
-    db.execute('PRAGMA busy_timeout=5000');
-    _createSchema(db);
-    return db;
+    final Uint8List? key = _key;
+    Database? db;
+    try {
+      db = key != null ? PcDbOpener.openWithKey(path, key) : sqlite3.open(path);
+      PcDbOpener.applyConnectionPragmas(db);
+      _createSchema(db);
+      return db;
+    } catch (_) {
+      // 打开或校验失败（如不带密钥打开加密库）时关闭已获得的句柄，避免泄漏占用。
+      db?.close();
+      rethrow;
+    }
   }
 
   void _createSchema(Database db) {

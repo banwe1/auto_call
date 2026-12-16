@@ -371,3 +371,4 @@ call_logs(record_id TEXT PRIMARY KEY, payload TEXT NOT NULL);
 | 11 | 2026-12-15 | 手机本地 PIN / 应用锁 | plans/2026-12-15.md | 6 位 PIN、根级锁屏门、失败冷却、后台超时锁定、设置页卡片 |
 | 12 | 2026-12-15 | PC 表格滚动、解锁性能与分页恢复 | plans/2026-12-15.md | 鼠标上下拖、保留主页状态、懒行高与 itemExtentBuilder、分页恢复 |
 | 13 | 2026-12-16 | P1-1 M0：SQLCipher Windows 构建可行性验证 | plans/2026-12-16.md | vcpkg sqlcipher 4.6.1 在 windows-latest 编译通过，CMake 目标 sqlcipher::sqlcipher |
+| 14 | 2026-12-16 | P1-1 PC 数据库 SQLCipher 库级加密 | plans/2026-12-16.md | source:sqlcipher(4.21.0)、随机DB密钥存DPAPI、启动自动迁移、锁定关库 |

@@ -28,6 +28,8 @@ import 'package:auto_call_pc/pc_hub/pc_product_info.dart';
 import 'package:auto_call_pc/pc_hub/audit/pc_operation_log.dart';
 import 'package:auto_call_pc/pc_hub/storage/pc_hub_config.dart';
 import 'package:auto_call_pc/pc_hub/storage/pc_hub_sqlite_storage.dart';
+import 'package:auto_call_pc/pc_hub/storage/pc_database_key_store.dart';
+import 'package:auto_call_pc/pc_hub/storage/pc_db_migration.dart';
 import 'package:auto_call_pc/pc_hub/pc_hub_ui_state.dart';
 import 'package:auto_call_pc/pc_hub/table/contact_table.dart';
 import 'package:auto_call_pc/pc_hub/table/contact_table_columns.dart';
@@ -205,6 +207,12 @@ class PcHubHomePage extends StatefulWidget {
 class _PcHubHomePageState extends State<PcHubHomePage> {
   late final PcHubServer _server;
 
+  /// 自建的 SQLite 存储（注入 server 时为空），用于在开库前注入数据库密钥。
+  SqlitePcHubStorage? _sqliteStorage;
+
+  /// 数据库随机密钥存储（仅 secure storage）。
+  final PcDatabaseKeyStore _dbKeyStore = PcDatabaseKeyStore();
+
   bool _starting = true;
   bool _serverStarting = false;
   String? _error;
@@ -330,24 +338,29 @@ class _PcHubHomePageState extends State<PcHubHomePage> {
     final String dbPath = widget.storeFile == null
         ? config.dbPath
         : '${widget.storeFile!.path}.db';
-    _server =
-        widget.server ??
-        PcHubServer(
-          storage: SqlitePcHubStorage.atPath(
-            dbPath,
-            legacyStoreFile: legacyStore,
+    final PcHubServer? injectedServer = widget.server;
+    if (injectedServer != null) {
+      _server = injectedServer;
+    } else {
+      final SqlitePcHubStorage sqliteStorage = SqlitePcHubStorage.atPath(
+        dbPath,
+        legacyStoreFile: legacyStore,
+      );
+      _sqliteStorage = sqliteStorage;
+      _server = PcHubServer(
+        storage: sqliteStorage,
+        pairingCode: widget.credentials?.pairingCode,
+        deviceRegistry: PcHubDeviceRegistry(
+          storage: FilePcHubDeviceRegistryStorage(
+            File(_join(base, 'pc_hub_devices.json')),
           ),
-          pairingCode: widget.credentials?.pairingCode,
-          deviceRegistry: PcHubDeviceRegistry(
-            storage: FilePcHubDeviceRegistryStorage(
-              File(_join(base, 'pc_hub_devices.json')),
-            ),
-            identityMirror: SecurePcHubIdentityMirror(),
-          ),
-          tokenStore: SecurePcHubDeviceTokenStore(),
-          credentialStore: SecurePcHubCredentialStore(),
-          operationLog: PcOperationLog(File(_join(base, 'pc_hub_audit.jsonl'))),
-        );
+          identityMirror: SecurePcHubIdentityMirror(),
+        ),
+        tokenStore: SecurePcHubDeviceTokenStore(),
+        credentialStore: SecurePcHubCredentialStore(),
+        operationLog: PcOperationLog(File(_join(base, 'pc_hub_audit.jsonl'))),
+      );
+    }
     _uiStorage = FilePcHubUiStateStorage.atPath(
       widget.uiStateFile ?? File(_join(base, 'pc_hub_ui_state.json')),
     );
@@ -414,6 +427,17 @@ class _PcHubHomePageState extends State<PcHubHomePage> {
     await _saveViewState();
     await _stopBroadcasters();
     await _server.shutdown();
+  }
+
+  /// 打开数据库前：读取随机密钥、按需把旧明文库改名保留、再注入密钥。
+  ///
+  /// 仅对自建的 SQLite 存储生效；注入 server（测试）时不处理。
+  Future<void> _prepareDatabaseEncryption() async {
+    final SqlitePcHubStorage? storage = _sqliteStorage;
+    if (storage == null) return;
+    final key = await _dbKeyStore.getOrCreateKey();
+    PcDbMigration.backupPlaintextIfNeeded(storage.path);
+    storage.setDatabaseKey(key);
   }
 
   void _handleSecurityChanged() {
@@ -499,6 +523,7 @@ class _PcHubHomePageState extends State<PcHubHomePage> {
       });
     }
     try {
+      await _prepareDatabaseEncryption();
       await _server.start(loadPersisted: needsLoad);
       await _startMdns();
       await _startUdpResponder();

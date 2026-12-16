@@ -21,6 +21,13 @@ version: 1.0.0+1
 environment:
   sdk: ^3.14.0
 
+# 让 package:sqlite3 的构建钩子改用 SQLCipher（内置预编译 4.21.0 + OpenSSL）。
+# 见 pub.dev/sqlite3 的 "Build hook options"；改动对应 plans 2026-12-16 [增量 14]。
+hooks:
+  user_defines:
+    sqlite3:
+      source: sqlcipher
+
 # Dependencies specify other packages that your package needs in order to work.
 # To automatically upgrade your package dependencies to the latest versions
 # consider running `flutter pub upgrade --major-versions`. Alternatively,
