@@ -372,3 +372,7 @@ call_logs(record_id TEXT PRIMARY KEY, payload TEXT NOT NULL);
 | 12 | 2026-12-15 | PC 表格滚动、解锁性能与分页恢复 | plans/2026-12-15.md | 鼠标上下拖、保留主页状态、懒行高与 itemExtentBuilder、分页恢复 |
 | 13 | 2026-12-16 | P1-1 M0：SQLCipher Windows 构建可行性验证 | plans/2026-12-16.md | vcpkg sqlcipher 4.6.1 在 windows-latest 编译通过，CMake 目标 sqlcipher::sqlcipher |
 | 14 | 2026-12-16 | P1-1 PC 数据库 SQLCipher 库级加密 | plans/2026-12-16.md | source:sqlcipher(4.21.0)、随机DB密钥存DPAPI、启动自动迁移、锁定关库 |
+| 15 | 2026-12-16 | PC 表格排序改为按标签页独立、只排当前页 | plans/2026-12-16.md | 每标签排序状态、只排当前标签页、日期键预计算与过滤缓存优化 |
+| 16 | 2026-12-16 | 手机应用锁迁入服务中心，后台管理改为应用锁 | plans/2026-12-16.md | 新增 AppLockPage 与 /app-lock 路由，服务中心入口替换占位 |
+| 17 | 2026-12-16 | 按设计要求13统一命名与构建产物命名清理 | plans/2026-12-16.md | APK/PC 文件名、artifact、Release 名统一；不改标识/DB/EXE |
+| 18 | 2026-12-16 | 取消间隔最大值限制并允许负间隔（PC+手机） | plans/2026-12-16.md | 去掉3650上限与≥0裁剪，仅保留整数校验；计算下次联络防溢出 |
