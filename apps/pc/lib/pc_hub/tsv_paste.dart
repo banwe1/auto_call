@@ -170,7 +170,7 @@ class TsvPaste {
       'uid': uid,
       'type': type.isEmpty ? 'A' : type,
       'remark': _cell(cells, 5),
-      'intervalDays': interval.clamp(0, ContactGridAdapter.maxIntervalDays),
+      'intervalDays': interval,
     };
     if (contactAt == null) {
       note.remove('contactAt');

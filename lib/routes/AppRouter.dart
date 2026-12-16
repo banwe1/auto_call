@@ -9,6 +9,7 @@ import '../pages/settings/components/AssistSettingsPage.dart';
 import '../pages/settings/components/DialSettingsPage.dart';
 import '../pages/settings/components/PcSyncPage.dart';
 import '../pages/settings/components/DataManagementPage.dart';
+import '../pages/settings/components/AppLockPage.dart';
 import '../pages/settings/components/SmsSettingsPage.dart';
 import '../pages/settings/components/TagManagePage.dart';
 import '../pages/customer/AddCustomer.dart';
@@ -94,6 +95,12 @@ final router = GoRouter(
       path: '/tag-manage',
       parentNavigatorKey: _rootNavigatorKey,
       builder: (context, state) => const TagManagePage(),
+    ),
+    // 应用锁（服务中心入口）
+    GoRoute(
+      path: '/app-lock',
+      parentNavigatorKey: _rootNavigatorKey,
+      builder: (context, state) => const AppLockPage(),
     ),
     // 电脑同步（配对 + 手动同步）
     GoRoute(

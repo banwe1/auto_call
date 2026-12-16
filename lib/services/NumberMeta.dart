@@ -439,7 +439,7 @@ class NumberMeta {
     return contactAtOf(customer) ?? dialedAtOf(customer) ?? customer.createdAt;
   }
 
-  /// 间隔天数（默认 0，限制在 0 ~ MAX_INTERVAL_DAYS）
+  /// 间隔天数（可为任意整数，不设上下限；仅计算下次联络时防溢出）
   static int intervalDaysOf(Customer customer) =>
       _intervalDaysValue(raw(customer)['intervalDays']);
 
@@ -455,8 +455,12 @@ class NumberMeta {
     final DateTime effective = _dateValue(data['contactAt']) ??
         _dateValue(data['dialedAt']) ??
         customer.createdAt;
-    return effective
-        .add(Duration(days: _intervalDaysValue(data['intervalDays'])));
+    final int days = _intervalDaysValue(data['intervalDays']);
+    // 仅计算时对极端天数做溢出保护；存储值本身不限、可为负。
+    final int safeDays = days > 3000000
+        ? 3000000
+        : (days < -3000000 ? -3000000 : days);
+    return effective.add(Duration(days: safeDays));
   }
 
   static DateTime? _dateValue(dynamic value) {
@@ -465,11 +469,7 @@ class NumberMeta {
   }
 
   static int _intervalDaysValue(dynamic value) {
-    final int days = value is num ? value.toInt() : 0;
-    if (days <= 0) return 0;
-    return days > AppConstants.MAX_INTERVAL_DAYS
-        ? AppConstants.MAX_INTERVAL_DAYS
-        : days;
+    return value is num ? value.toInt() : 0;
   }
 
   static void setContactPlan(
@@ -482,11 +482,7 @@ class NumberMeta {
       data['contactAt'] = contactAt.toIso8601String();
     }
     if (intervalDays != null) {
-      int days = intervalDays < 0 ? 0 : intervalDays;
-      if (days > AppConstants.MAX_INTERVAL_DAYS) {
-        days = AppConstants.MAX_INTERVAL_DAYS;
-      }
-      data['intervalDays'] = days;
+      data['intervalDays'] = intervalDays;
     }
     _write(customer, data);
   }

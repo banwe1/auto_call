@@ -400,9 +400,6 @@ String? validateCellInput(ContactTableColumn column, String value) {
     case 'intervalDays':
       final int? days = int.tryParse(text);
       if (days == null) return '间隔必须是整数';
-      if (days < 0 || days > ContactGridAdapter.maxIntervalDays) {
-        return '间隔需在 0–${ContactGridAdapter.maxIntervalDays} 天';
-      }
       return null;
     case 'contactAt':
       if (text.isEmpty) return null;
@@ -474,10 +471,7 @@ CustomerContact buildContactWithCellEdit(
         note['contactAt'] = parsed.toIso8601String();
       }
     case 'intervalDays':
-      note['intervalDays'] = (int.tryParse(text) ?? 0).clamp(
-        0,
-        ContactGridAdapter.maxIntervalDays,
-      );
+      note['intervalDays'] = int.tryParse(text) ?? 0;
     default:
       break;
   }

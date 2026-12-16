@@ -144,7 +144,6 @@ class AppConstants {
   static const String MSG_DELETE_RECORD_CONFIRM = '删除该项目吗？';
   static const String MSG_PHONE2_NOT_FILLED = '未填写电话2';
   static const int DEFAULT_INTERVAL_DAYS = 30;
-  static const int MAX_INTERVAL_DAYS = 3650;
   static const String LABEL_DAYS_SUFFIX = '天';
 
   /// 客户列表批量加入自动拨号任务
@@ -268,7 +267,7 @@ class AppConstants {
   // 设置页与功能标签
   static const String LABEL_DIAL_SETTINGS = '拨号设置';
   static const String LABEL_ACCESSIBILITY = '辅助功能';
-  static const String LABEL_BACKEND_ADMIN = '后台管理';
+  static const String LABEL_APP_LOCK = '应用锁';
   static const String LABEL_SMS_SETTINGS = '短信设置';
 
   /// 手机端与 PC Hub 的配对/同步入口

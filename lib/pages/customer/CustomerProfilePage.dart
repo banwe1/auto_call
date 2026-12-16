@@ -113,7 +113,7 @@ class _CustomerProfilePageState extends ConsumerState<CustomerProfilePage> {
 
   Future<void> _saveInterval(String raw) async {
     final int parsed = int.tryParse(raw.trim()) ?? 0;
-    final int days = parsed.clamp(0, AppConstants.MAX_INTERVAL_DAYS).toInt();
+    final int days = parsed;
     if (days == NumberMeta.intervalDaysOf(_customer)) {
       if (mounted && days != _interval) setState(() => _interval = days);
       return;
@@ -576,10 +576,8 @@ class _CustomerProfilePageState extends ConsumerState<CustomerProfilePage> {
                       hintText: '0',
                     ),
                     onChanged: (String value) {
-                      final int days = (int.tryParse(value) ?? 0)
-                          .clamp(0, AppConstants.MAX_INTERVAL_DAYS)
-                          .toInt();
-                      setState(() => _interval = days);
+                      final int parsedDays = int.tryParse(value) ?? 0;
+                      setState(() => _interval = parsedDays);
                     },
                     onSubmitted: _saveInterval,
                     onEditingComplete: () =>

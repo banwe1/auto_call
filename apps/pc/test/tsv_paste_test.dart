@@ -123,7 +123,7 @@ void main() {
       expect(contact.note.containsKey('contactAt'), isFalse);
     });
 
-    test('间隔超上限被收敛，非法日期不写入', () {
+    test('间隔不再收敛上限，非法日期不写入', () {
       final TsvPasteResult result = TsvPaste.toContacts(
         <List<String>>[
           <String>['钱七', '13800000006', '', 'A', '客户', '', '不是日期', '999999'],
@@ -132,8 +132,19 @@ void main() {
         now: DateTime(2026, 12, 10),
       );
       final CustomerContact contact = result.contacts.single;
-      expect(contact.note['intervalDays'], 3650);
+      expect(contact.note['intervalDays'], 999999);
       expect(contact.note.containsKey('contactAt'), isFalse);
+    });
+
+    test('间隔允许为负', () {
+      final TsvPasteResult result = TsvPaste.toContacts(
+        <List<String>>[
+          <String>['孙八', '13800000007', '', 'A', '客户', '', '', '-5'],
+        ],
+        existing: const <CustomerContact>[],
+        now: DateTime(2026, 12, 10),
+      );
+      expect(result.contacts.single.note['intervalDays'], -5);
     });
   });
 }

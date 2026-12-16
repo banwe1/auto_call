@@ -30,7 +30,7 @@ class ContactGridAdapter {
   ContactGridAdapter._();
 
   static const List<String> types = <String>['A', 'B', 'C', 'D', 'E'];
-  static const int maxIntervalDays = 3650;
+  // 间隔天数不设上限（仅计算下次联系时做溢出保护）。
 
   /// 表格列定义（只创建一次，避免重建时丢失排序/筛选状态）。
   static List<TrinaColumn> columns() {
@@ -292,7 +292,11 @@ class ContactGridAdapter {
     final DateTime? base = contactTimeOf(contact);
     if (base == null) return null;
     final int days = (contact.note['intervalDays'] as num?)?.toInt() ?? 0;
-    return DateTime(base.year, base.month, base.day).add(Duration(days: days));
+    // 仅计算时对极端天数做溢出保护；存储值本身不限、可为负。
+    final int safeDays = days > 3000000
+        ? 3000000
+        : (days < -3000000 ? -3000000 : days);
+    return DateTime(base.year, base.month, base.day).add(Duration(days: safeDays));
   }
 
   /// 默认排序：按「下次联系」升序，无联系时间的排最后。
@@ -426,8 +430,6 @@ class ContactGridAdapter {
   ) {
     final int? days = value is num ? value.toInt() : int.tryParse('$value');
     if (days == null) return '间隔天数必须是整数';
-    if (days < 0) return '间隔天数不能为负';
-    if (days > maxIntervalDays) return '间隔天数不能超过 $maxIntervalDays';
     return null;
   }
 

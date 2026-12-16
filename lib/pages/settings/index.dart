@@ -1,12 +1,9 @@
-import 'package:auto_call/components/CommonToast.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 import '../../components/CustomAppBar.dart';
 import '../../components/GridItem.dart';
 import '../../constants/AppConstants.dart';
-import '../../security/MobileSecurityController.dart';
-import '../../security/MobileSecuritySettingsCard.dart';
 import 'components/SettingsGridSection.dart';
 
 /// 设置页面
@@ -15,8 +12,6 @@ class SettingsPage extends ConsumerWidget {
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
-    final MobileSecurityController mobileSecurity =
-        ref.watch(mobileSecurityControllerProvider);
     // 服务中心项：保留实际业务入口，移除遗留的登录、会员和团队空间内容。
     final serviceCenterItems = <Widget>[
       GridItem(AppConstants.LABEL_DIAL_SETTINGS, Icons.settings_phone,
@@ -29,12 +24,8 @@ class SettingsPage extends ConsumerWidget {
           onTap: () => context.push('/accessibility')),
       GridItem(AppConstants.LABEL_TAG_MANAGE, Icons.label_outline,
           onTap: () => context.push('/tag-manage')),
-      GridItem(AppConstants.LABEL_BACKEND_ADMIN, Icons.dashboard_customize,
-          onTap: () {
-        CommonToast.show(
-            '${AppConstants.LABEL_BACKEND_ADMIN}${AppConstants.MSG_NOT_IMPLEMENTED}',
-            context: context);
-      }),
+      GridItem(AppConstants.LABEL_APP_LOCK, Icons.lock_outline,
+          onTap: () => context.push('/app-lock')),
       GridItem(AppConstants.LABEL_SMS_SETTINGS, Icons.mail_outline,
           onTap: () => context.push('/sms-settings')),
       const GridItem(AppConstants.LABEL_LAYOUT_SETTINGS, Icons.grid_view),
@@ -72,8 +63,6 @@ class SettingsPage extends ConsumerWidget {
                 ],
               ),
             ),
-            const SizedBox(height: 16),
-            MobileSecuritySettingsCard(controller: mobileSecurity),
             const SizedBox(height: 16),
             SettingsGridSection(
               title: AppConstants.LABEL_SERVICE_CENTER,

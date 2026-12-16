@@ -200,9 +200,7 @@ class _AddCustomerPageState extends ConsumerState<AddCustomerPage> {
     final String phone1 = _phone1Controller.text.trim();
     final String phone2 = _phone2Controller.text.trim();
     final String remark = _remarkController.text.trim();
-    final int interval = (int.tryParse(_intervalController.text.trim()) ?? 0)
-        .clamp(0, AppConstants.MAX_INTERVAL_DAYS)
-        .toInt();
+    final int interval = int.tryParse(_intervalController.text.trim()) ?? 0;
 
     final Customer? existing = widget.initialCustomer;
     // 保留 note 里已有的键（批次归属、拨号状态、情况标记、跟进记录等）
