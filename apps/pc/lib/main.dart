@@ -761,6 +761,19 @@ class _PcHubHomePageState extends State<PcHubHomePage> {
         if (op == 'ge') return a >= b;
         if (op == 'lt') return a < b;
         return a <= b;
+      case 'inValues':
+        return value.split('\u0001').contains(raw.trim());
+      case 'dateBefore':
+        return raw.trim().isNotEmpty && raw.trim().compareTo(value) < 0;
+      case 'dateAfter':
+        return raw.trim().isNotEmpty && raw.trim().compareTo(value) > 0;
+      case 'dateBetween':
+        final int sep = value.indexOf('|');
+        if (sep <= 0) return true;
+        final String start = value.substring(0, sep);
+        final String end = value.substring(sep + 1);
+        final String r = raw.trim();
+        return r.isNotEmpty && r.compareTo(start) >= 0 && r.compareTo(end) <= 0;
       case 'contains':
       default:
         return text.contains(v);
@@ -1107,6 +1120,14 @@ class _PcHubHomePageState extends State<PcHubHomePage> {
         'le': '小于等于',
       }.entries)
         PopupMenuItem<String>(value: e.key, child: Text(e.value)),
+      const PopupMenuDivider(),
+      const PopupMenuItem<String>(value: 'inValues', child: Text('按值选择…')),
+      if (_isDateColumn(key)) ...<PopupMenuEntry<String>>[
+        const PopupMenuDivider(),
+        const PopupMenuItem<String>(value: 'dateBefore', child: Text('日期早于')),
+        const PopupMenuItem<String>(value: 'dateAfter', child: Text('日期晚于')),
+        const PopupMenuItem<String>(value: 'dateBetween', child: Text('日期介于')),
+      ],
     ];
     final String? op = await showMenu<String>(
       context: context,
@@ -1136,6 +1157,37 @@ class _PcHubHomePageState extends State<PcHubHomePage> {
       });
       _markViewStateDirty();
       _toast('已筛选：${column.title} ${op == 'blank' ? '为空' : '不为空'}');
+      return;
+    }
+    if (op == 'inValues') {
+      final List<String>? selected = await _pickColumnValues(column, key);
+      if (selected == null) return;
+      setState(() {
+        if (selected.isEmpty) {
+          _filters.remove(key);
+          _filterOps.remove(key);
+        } else {
+          _filterOps[key] = 'inValues';
+          _filters[key] = selected.join('\u0001');
+        }
+        _filterRowVisible = true;
+        _viewState = _viewState.copyWith(showFilterRow: true);
+        _resetPageState();
+      });
+      _markViewStateDirty();
+      return;
+    }
+    if (op == 'dateBefore' || op == 'dateAfter' || op == 'dateBetween') {
+      final String? range = await _pickDateRange(op, _filters[key]);
+      if (range == null) return;
+      setState(() {
+        _filterOps[key] = op;
+        _filters[key] = range;
+        _filterRowVisible = true;
+        _viewState = _viewState.copyWith(showFilterRow: true);
+        _resetPageState();
+      });
+      _markViewStateDirty();
       return;
     }
     final TextEditingController c = TextEditingController(
@@ -1176,6 +1228,229 @@ class _PcHubHomePageState extends State<PcHubHomePage> {
       _resetPageState();
     });
     _markViewStateDirty();
+  }
+
+  static const Set<String> _dateFilterKeys = <String>{
+    'contactAt',
+    'nextAt',
+    'reminder',
+    'lastDialedAt',
+  };
+  bool _isDateColumn(String key) => _dateFilterKeys.contains(key);
+
+  /// 按值多选：列出该列去重值供勾选。
+  Future<List<String>?> _pickColumnValues(
+    ContactTableColumn column,
+    String key,
+  ) async {
+    final Set<String> candidates = <String>{};
+    for (final CustomerContact c in _displayRecords) {
+      if (contactTagOf(c) != _activeTag) continue;
+      final String t = contactCellText(column, c).trim();
+      if (t.isNotEmpty) candidates.add(t);
+    }
+    final List<String> all = candidates.toList()..sort();
+    final Set<String> selected = <String>{
+      if (_filterOps[key] == 'inValues')
+        ...(_filters[key] ?? '').split('\u0001'),
+    };
+    return showDialog<List<String>>(
+      context: context,
+      builder: (BuildContext ctx) => StatefulBuilder(
+        builder: (BuildContext ctx, StateSetter setSt) => AlertDialog(
+          title: Text('按值筛选：${column.title}'),
+          content: SizedBox(
+            width: 360,
+            height: 420,
+            child: all.isEmpty
+                ? const Center(child: Text('无可选值'))
+                : ListView(
+                    children: <Widget>[
+                      Row(
+                        children: <Widget>[
+                          TextButton(
+                            onPressed: () => setSt(() => selected.addAll(all)),
+                            child: const Text('全选'),
+                          ),
+                          TextButton(
+                            onPressed: () => setSt(selected.clear),
+                            child: const Text('清空'),
+                          ),
+                        ],
+                      ),
+                      for (final String v in all)
+                        CheckboxListTile(
+                          dense: true,
+                          value: selected.contains(v),
+                          title: Text(
+                            v,
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                          ),
+                          onChanged: (bool? b) => setSt(() {
+                            if (b == true) {
+                              selected.add(v);
+                            } else {
+                              selected.remove(v);
+                            }
+                          }),
+                        ),
+                    ],
+                  ),
+          ),
+          actions: <Widget>[
+            TextButton(
+              onPressed: () => Navigator.of(ctx).pop(),
+              child: const Text('取消'),
+            ),
+            FilledButton(
+              onPressed: () => Navigator.of(ctx).pop(selected.toList()),
+              child: const Text('确定'),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  /// 日期范围：早于/晚于（单值）/ 介于（起|止）。
+  Future<String?> _pickDateRange(String op, String? current) async {
+    if (op == 'dateBetween') {
+      final List<String> parts = (current ?? '').split('|');
+      final TextEditingController a = TextEditingController(
+        text: parts.isNotEmpty ? parts[0] : '',
+      );
+      final TextEditingController b = TextEditingController(
+        text: parts.length > 1 ? parts[1] : '',
+      );
+      final String? r = await showDialog<String>(
+        context: context,
+        builder: (BuildContext ctx) => AlertDialog(
+          title: const Text('日期介于'),
+          content: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: <Widget>[
+              TextField(
+                controller: a,
+                decoration: const InputDecoration(labelText: '起始 yyyy-MM-dd'),
+              ),
+              const SizedBox(height: 8),
+              TextField(
+                controller: b,
+                decoration: const InputDecoration(labelText: '结束 yyyy-MM-dd'),
+              ),
+            ],
+          ),
+          actions: <Widget>[
+            TextButton(
+              onPressed: () => Navigator.of(ctx).pop(),
+              child: const Text('取消'),
+            ),
+            FilledButton(
+              onPressed: () =>
+                  Navigator.of(ctx).pop('${a.text.trim()}|${b.text.trim()}'),
+              child: const Text('确定'),
+            ),
+          ],
+        ),
+      );
+      a.dispose();
+      b.dispose();
+      return r;
+    }
+    final TextEditingController c = TextEditingController(text: current ?? '');
+    final String? r = await showDialog<String>(
+      context: context,
+      builder: (BuildContext ctx) => AlertDialog(
+        title: Text(op == 'dateBefore' ? '日期早于' : '日期晚于'),
+        content: TextField(
+          controller: c,
+          autofocus: true,
+          decoration: const InputDecoration(hintText: 'yyyy-MM-dd'),
+        ),
+        actions: <Widget>[
+          TextButton(
+            onPressed: () => Navigator.of(ctx).pop(),
+            child: const Text('取消'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.of(ctx).pop(c.text.trim()),
+            child: const Text('确定'),
+          ),
+        ],
+      ),
+    );
+    c.dispose();
+    return r;
+  }
+
+  /// 单元格右键菜单：按此值 / 排除此值 / 复制该值 + 行操作。
+  Future<void> _showCellContextMenu(
+    CustomerContact contact,
+    ContactTableColumn column,
+    Offset globalPosition,
+  ) async {
+    final RenderBox overlay =
+        Overlay.of(context).context.findRenderObject()! as RenderBox;
+    final String? action = await showMenu<String>(
+      context: context,
+      position: RelativeRect.fromRect(
+        Rect.fromLTWH(globalPosition.dx, globalPosition.dy, 1, 1),
+        Offset.zero & overlay.size,
+      ),
+      items: const <PopupMenuEntry<String>>[
+        PopupMenuItem<String>(value: 'filterValue', child: Text('按此值筛选')),
+        PopupMenuItem<String>(value: 'excludeValue', child: Text('排除此值')),
+        PopupMenuItem<String>(value: 'copyValue', child: Text('复制该值')),
+        PopupMenuDivider(),
+        PopupMenuItem<String>(value: 'edit', child: Text('编辑该行')),
+        PopupMenuItem<String>(value: 'dial', child: Text('加入拨号队列')),
+        PopupMenuItem<String>(value: 'deleteRow', child: Text('删除该行')),
+      ],
+    );
+    if (action == null || !mounted) return;
+    final String cellText = contactCellText(column, contact).trim();
+    switch (action) {
+      case 'filterValue':
+      case 'excludeValue':
+        setState(() {
+          _filterOps[column.key] = action == 'filterValue'
+              ? 'equals'
+              : 'notEquals';
+          if (cellText.isEmpty) {
+            _filters.remove(column.key);
+          } else {
+            _filters[column.key] = cellText;
+          }
+          _filterRowVisible = true;
+          _viewState = _viewState.copyWith(showFilterRow: true);
+          _resetPageState();
+        });
+        _markViewStateDirty();
+        break;
+      case 'copyValue':
+        await Clipboard.setData(ClipboardData(text: cellText));
+        _toast('已复制该值');
+        break;
+      case 'edit':
+        await _openEditor(existing: contact);
+        break;
+      case 'dial':
+        _handleQuickDial(contact);
+        break;
+      case 'deleteRow':
+        await _flushPendingEdits();
+        final CustomerContact before = _server.recordOf(contact.uid) ?? contact;
+        await _server.delete(contact.uid);
+        _tableController.removeUids(<String>[contact.uid]);
+        if (mounted) setState(() {});
+        _pushUndo(
+          '删除客户',
+          () => _revertSnapshot(<String, CustomerContact>{contact.uid: before}),
+        );
+        _toast('已删除：${contact.name}');
+        break;
+    }
   }
 
   void _setActiveTag(String tag) {
@@ -2537,6 +2812,7 @@ class _PcHubHomePageState extends State<PcHubHomePage> {
                             onSelectAllFiltered: _handleSelectAllFiltered,
                             onQuickDial: _handleQuickDial,
                             onRowContextMenu: _showRowContextMenu,
+                            onCellContextMenu: _showCellContextMenu,
                             restoreScrollOffset: _tableScrollRestoreOffset,
                             scrollRestoreToken: _tableScrollRestoreToken,
                             onScrollOffsetChanged: _handleTableScrollOffset,

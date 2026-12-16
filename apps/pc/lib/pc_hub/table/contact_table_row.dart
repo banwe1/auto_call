@@ -24,6 +24,7 @@ class ContactTableRow extends StatefulWidget {
     this.onFillChecked,
     this.onFillDown,
     this.onRowContextMenu,
+    this.onCellContextMenu,
     this.today,
     this.dataFontFamily = '',
     this.dataFontSize = 12.5,
@@ -88,6 +89,14 @@ class ContactTableRow extends StatefulWidget {
   /// 行右键菜单。
   final void Function(CustomerContact contact, Offset globalPosition)?
   onRowContextMenu;
+
+  /// 单元格右键菜单（contact, column, 全局坐标）。
+  final void Function(
+    CustomerContact contact,
+    ContactTableColumn column,
+    Offset globalPosition,
+  )?
+  onCellContextMenu;
 
   final DateTime? today;
 
@@ -159,7 +168,19 @@ class _ContactTableRowState extends State<ContactTableRow> {
     final List<Widget> children = <Widget>[];
     final double gap = widget.showGridBorders ? 0.0 : kColumnGap;
     for (int i = 0; i < widget.columns.length; i++) {
-      final Widget cell = _buildCell(widget.columns[i]);
+      final ContactTableColumn column = widget.columns[i];
+      Widget cell = _buildCell(column);
+      if (widget.onCellContextMenu != null) {
+        cell = GestureDetector(
+          behavior: HitTestBehavior.translucent,
+          onSecondaryTapDown: (TapDownDetails d) => widget.onCellContextMenu!(
+            widget.contact,
+            column,
+            d.globalPosition,
+          ),
+          child: cell,
+        );
+      }
       children.add(
         widget.showGridBorders
             ? Container(

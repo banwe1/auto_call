@@ -45,6 +45,7 @@ class ContactTable extends StatefulWidget {
     this.onSelectAllFiltered,
     this.onQuickDial,
     this.onRowContextMenu,
+    this.onCellContextMenu,
     this.restoreScrollOffset = 0,
     this.scrollRestoreToken = 0,
     this.onScrollOffsetChanged,
@@ -124,6 +125,14 @@ class ContactTable extends StatefulWidget {
   /// 行右键菜单回调（contact, 全局坐标）。
   final void Function(CustomerContact contact, Offset globalPosition)?
   onRowContextMenu;
+
+  /// 单元格右键菜单回调（contact, column, 全局坐标）。
+  final void Function(
+    CustomerContact contact,
+    ContactTableColumn column,
+    Offset globalPosition,
+  )?
+  onCellContextMenu;
 
   /// 首次/重启恢复时应用到的纵向滚动偏移。
   final double restoreScrollOffset;
@@ -556,6 +565,8 @@ class _ContactTableState extends State<ContactTable> {
                                                 },
                                             onRowContextMenu:
                                                 widget.onRowContextMenu,
+                                            onCellContextMenu:
+                                                widget.onCellContextMenu,
                                             columns: _scrollColumns,
                                             dataFontFamily:
                                                 widget.dataFontFamily,
