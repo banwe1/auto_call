@@ -379,3 +379,4 @@ call_logs(record_id TEXT PRIMARY KEY, payload TEXT NOT NULL);
 | 19 | 2026-12-16 | 表格快捷操作(设计要求14)第一批：全局快捷键路由 | plans/2026-12-16.md | Ctrl+C/X/V/A/F/H/N/O/Z、Delete、Ctrl+;；查找替换可撤销；第二批待做 |
 | 20 | 2026-12-16 | 表格快捷操作(设计要求14)第二批：多选/右键菜单/双击列宽/填充 | plans/2026-12-16.md | Ctrl+左键多选、行右键菜单、双击自适应列宽、编辑态Ctrl+D/Ctrl+Enter填充；光标导航/重做待做 |
 | 21 | 2026-12-16 | 电脑版启动程序(exe)统一为 AutoCallPC | plans/2026-12-16.md | BINARY_NAME/Runner.rc/workflow/README 统一为 AutoCallPC；包名与数据路径不变 |
+| 22 | 2026-12-16 | PC 表头筛选：文本条件+为空/不为空+数值比较 | plans/2026-12-16.md | 表头漏斗菜单：等于/不等于/开头/结尾/包含/不包含/为空/非空/>≥<≤；缓存签名含运算 |

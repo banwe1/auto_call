@@ -257,6 +257,8 @@ class _PcHubHomePageState extends State<PcHubHomePage> {
   String? _sortKey;
   bool _sortAscending = true;
   final Map<String, String> _filters = <String, String>{};
+  /// 各列筛选的运算方式（key→op；缺省 contains）。配合 _filters 的值。
+  final Map<String, String> _filterOps = <String, String>{};
   int _filterResetToken = 0;
   int _pageSize = 20;
   int _page = 0;
@@ -630,9 +632,15 @@ class _PcHubHomePageState extends State<PcHubHomePage> {
 
   /// 可见记录缓存签名：任一影响结果的条件变化都会失效。
   String _visibleCacheSignature() {
-    final List<String> keys = _filters.keys.toList()..sort();
+    final List<String> keys = <String>{
+      ..._filters.keys,
+      ..._filterOps.keys,
+    }.toList()..sort();
     final String filters = keys
-        .map((String key) => '$key=${_filters[key]}')
+        .map(
+          (String key) =>
+              '$key=${_filterOps[key] ?? 'contains'}:${_filters[key] ?? ''}',
+        )
         .join('&');
     return '${_server.recordsRevision}|$_draftsRevision|$_query|$filters|'
         '$_activeTag|${_viewState.reminderFilter}|$_sortKey|$_sortAscending';
@@ -650,9 +658,15 @@ class _PcHubHomePageState extends State<PcHubHomePage> {
 
   /// 过滤结果缓存签名：只覆盖过滤相关条件（不含排序），排序变化时可直接复用。
   String _filteredCacheSignature() {
-    final List<String> keys = _filters.keys.toList()..sort();
+    final List<String> keys = <String>{
+      ..._filters.keys,
+      ..._filterOps.keys,
+    }.toList()..sort();
     final String filters = keys
-        .map((String key) => '$key=${_filters[key]}')
+        .map(
+          (String key) =>
+              '$key=${_filterOps[key] ?? 'contains'}:${_filters[key] ?? ''}',
+        )
         .join('&');
     return '${_server.recordsRevision}|$_draftsRevision|$_query|$filters|'
         '$_activeTag|${_viewState.reminderFilter}';
@@ -715,6 +729,44 @@ class _PcHubHomePageState extends State<PcHubHomePage> {
     }
   }
 
+  /// 单列筛选：按 [_filterOps] 指定的运算方式判断是否命中。
+  bool _matchColumnFilter(ContactTableColumn column, CustomerContact contact) {
+    final String op = _filterOps[column.key] ?? 'contains';
+    final String raw = contactCellText(column, contact);
+    final String text = raw.toLowerCase();
+    if (op == 'blank') return raw.trim().isEmpty;
+    if (op == 'notBlank') return raw.trim().isNotEmpty;
+    final String value = (_filters[column.key] ?? '').trim();
+    if (value.isEmpty) return true; // 无关键字视为不筛选
+    final String v = value.toLowerCase();
+    switch (op) {
+      case 'equals':
+        return text == v;
+      case 'notEquals':
+        return text != v;
+      case 'startsWith':
+        return text.startsWith(v);
+      case 'endsWith':
+        return text.endsWith(v);
+      case 'notContains':
+        return !text.contains(v);
+      case 'gt':
+      case 'ge':
+      case 'lt':
+      case 'le':
+        final double? a = double.tryParse(text.replaceAll(',', ''));
+        final double? b = double.tryParse(v.replaceAll(',', ''));
+        if (a == null || b == null) return false;
+        if (op == 'gt') return a > b;
+        if (op == 'ge') return a >= b;
+        if (op == 'lt') return a < b;
+        return a <= b;
+      case 'contains':
+      default:
+        return text.contains(v);
+    }
+  }
+
   /// 过滤（页签 + 提醒 + 搜索 + 列筛选），不含排序。
   List<CustomerContact> _filteredContacts() {
     final String query = _query.trim().toLowerCase();
@@ -735,19 +787,16 @@ class _PcHubHomePageState extends State<PcHubHomePage> {
           return haystack.contains(query);
         })
         .where((CustomerContact contact) {
-          for (final MapEntry<String, String> entry in _filters.entries) {
-            final String needle = entry.value.trim().toLowerCase();
-            if (needle.isEmpty) continue;
+          final Set<String> keys = <String>{
+            ..._filters.keys,
+            ..._filterOps.keys,
+          };
+          for (final String key in keys) {
             final ContactTableColumn? column = kContactTableColumns
-                .where((ContactTableColumn item) => item.key == entry.key)
+                .where((ContactTableColumn item) => item.key == key)
                 .firstOrNull;
             if (column == null) continue;
-            if (!contactCellText(
-              column,
-              contact,
-            ).toLowerCase().contains(needle)) {
-              return false;
-            }
+            if (!_matchColumnFilter(column, contact)) return false;
           }
           return true;
         })
@@ -990,9 +1039,140 @@ class _PcHubHomePageState extends State<PcHubHomePage> {
     setState(() {
       if (value.trim().isEmpty) {
         _filters.remove(key);
+        final String? op = _filterOps[key];
+        if (op != 'blank' && op != 'notBlank') _filterOps.remove(key);
+      } else {
+        _filters[key] = value;
+        _filterOps.putIfAbsent(key, () => 'contains');
+      }
+      _resetPageState();
+    });
+    _markViewStateDirty();
+  }
+
+  String _filterOpLabel(String op) {
+    switch (op) {
+      case 'equals':
+        return '等于';
+      case 'notEquals':
+        return '不等于';
+      case 'startsWith':
+        return '开头是';
+      case 'endsWith':
+        return '结尾是';
+      case 'contains':
+        return '包含';
+      case 'notContains':
+        return '不包含';
+      case 'blank':
+        return '为空';
+      case 'notBlank':
+        return '不为空';
+      case 'gt':
+        return '大于';
+      case 'ge':
+        return '大于等于';
+      case 'lt':
+        return '小于';
+      case 'le':
+        return '小于等于';
+      default:
+        return op;
+    }
+  }
+
+  /// 表头筛选菜单：文本条件（等于/不等于/开头是/结尾是/包含/不包含）+ 为空/不为空 + 数值比较。
+  Future<void> _showFilterMenu(String key, Offset globalPosition) async {
+    final ContactTableColumn? column = kContactTableColumns
+        .where((ContactTableColumn item) => item.key == key)
+        .firstOrNull;
+    if (column == null) return;
+    final RenderBox overlay =
+        Overlay.of(context).context.findRenderObject()! as RenderBox;
+    final List<PopupMenuEntry<String>> items = <PopupMenuEntry<String>>[
+      const PopupMenuItem<String>(value: 'clear', child: Text('清除此列筛选')),
+      const PopupMenuDivider(),
+      for (final MapEntry<String, String> e in const <String, String>{
+        'equals': '等于',
+        'notEquals': '不等于',
+        'startsWith': '开头是',
+        'endsWith': '结尾是',
+        'contains': '包含',
+        'notContains': '不包含',
+        'blank': '为空',
+        'notBlank': '不为空',
+        'gt': '大于',
+        'ge': '大于等于',
+        'lt': '小于',
+        'le': '小于等于',
+      }.entries)
+        PopupMenuItem<String>(value: e.key, child: Text(e.value)),
+    ];
+    final String? op = await showMenu<String>(
+      context: context,
+      position: RelativeRect.fromRect(
+        Rect.fromLTWH(globalPosition.dx, globalPosition.dy, 1, 1),
+        Offset.zero & overlay.size,
+      ),
+      items: items,
+    );
+    if (op == null || !mounted) return;
+    if (op == 'clear') {
+      setState(() {
+        _filters.remove(key);
+        _filterOps.remove(key);
+        _resetPageState();
+      });
+      _markViewStateDirty();
+      return;
+    }
+    if (op == 'blank' || op == 'notBlank') {
+      setState(() {
+        _filters.remove(key);
+        _filterOps[key] = op;
+        _filterRowVisible = true;
+        _viewState = _viewState.copyWith(showFilterRow: true);
+        _resetPageState();
+      });
+      _markViewStateDirty();
+      _toast('已筛选：${column.title} ${op == 'blank' ? '为空' : '不为空'}');
+      return;
+    }
+    final TextEditingController c = TextEditingController(
+      text: _filters[key] ?? '',
+    );
+    final String? value = await showDialog<String>(
+      context: context,
+      builder: (BuildContext ctx) => AlertDialog(
+        title: Text('筛选：${column.title}（${_filterOpLabel(op)}）'),
+        content: TextField(
+          controller: c,
+          autofocus: true,
+          decoration: const InputDecoration(hintText: '输入筛选值'),
+        ),
+        actions: <Widget>[
+          TextButton(
+            onPressed: () => Navigator.of(ctx).pop(),
+            child: const Text('取消'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.of(ctx).pop(c.text),
+            child: const Text('确定'),
+          ),
+        ],
+      ),
+    );
+    c.dispose();
+    if (value == null || !mounted) return;
+    setState(() {
+      _filterOps[key] = op;
+      if (value.trim().isEmpty) {
+        _filters.remove(key);
       } else {
         _filters[key] = value;
       }
+      _filterRowVisible = true;
+      _viewState = _viewState.copyWith(showFilterRow: true);
       _resetPageState();
     });
     _markViewStateDirty();
@@ -1006,6 +1186,7 @@ class _PcHubHomePageState extends State<PcHubHomePage> {
       _applyTagSort(tag);
       _resetPageState();
       _filters.clear();
+      _filterOps.clear();
       _filterResetToken += 1;
       _tableController.clearChecked();
     });
@@ -1391,6 +1572,7 @@ class _PcHubHomePageState extends State<PcHubHomePage> {
   void _handleClearFilters() {
     setState(() {
       _filters.clear();
+      _filterOps.clear();
       _filterResetToken += 1;
       _resetPageState();
     });
@@ -2339,6 +2521,7 @@ class _PcHubHomePageState extends State<PcHubHomePage> {
                             filterValues: _filters,
                             filterResetToken: _filterResetToken,
                             onFilterChanged: _handleFilterChanged,
+                            onFilterMenuRequested: _showFilterMenu,
                             columnOrder: _viewState.columnOrder,
                             columnWidths: _viewState.columnWidths,
                             hiddenColumns: _viewState.hiddenColumns.toSet(),
@@ -2357,7 +2540,10 @@ class _PcHubHomePageState extends State<PcHubHomePage> {
                             restoreScrollOffset: _tableScrollRestoreOffset,
                             scrollRestoreToken: _tableScrollRestoreToken,
                             onScrollOffsetChanged: _handleTableScrollOffset,
-                            emptyText: _query.trim().isEmpty && _filters.isEmpty
+                            emptyText:
+                                _query.trim().isEmpty &&
+                                    _filters.isEmpty &&
+                                    _filterOps.isEmpty
                                 ? '暂无客户'
                                 : '没有匹配的客户',
                           ),

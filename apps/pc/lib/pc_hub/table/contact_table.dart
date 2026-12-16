@@ -29,6 +29,7 @@ class ContactTable extends StatefulWidget {
     this.filterValues = const <String, String>{},
     this.filterResetToken = 0,
     this.onFilterChanged,
+    this.onFilterMenuRequested,
     this.emptyText = '暂无客户',
     this.today,
     this.columnOrder = const <String>[],
@@ -78,6 +79,9 @@ class ContactTable extends StatefulWidget {
   final Map<String, String> filterValues;
   final int filterResetToken;
   final void Function(String key, String value)? onFilterChanged;
+
+  /// 表头筛选菜单回调（列 key, 全局坐标）。
+  final void Function(String key, Offset globalPosition)? onFilterMenuRequested;
   final String emptyText;
   final DateTime? today;
 
@@ -923,6 +927,22 @@ class _ContactTableState extends State<ContactTable> {
                     : Icons.arrow_downward,
                 size: 13,
                 color: const Color(0xFF344054),
+              ),
+            if (widget.onFilterMenuRequested != null)
+              GestureDetector(
+                behavior: HitTestBehavior.opaque,
+                onTapDown: (TapDownDetails d) => widget.onFilterMenuRequested!(
+                  column.key,
+                  d.globalPosition,
+                ),
+                child: const Padding(
+                  padding: EdgeInsets.only(left: 2),
+                  child: Icon(
+                    Icons.filter_alt_outlined,
+                    size: 14,
+                    color: Color(0xFF98A2B3),
+                  ),
+                ),
               ),
           ],
         ),
