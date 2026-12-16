@@ -2638,6 +2638,9 @@ class _PcHubHomePageState extends State<PcHubHomePage> {
       ]);
       if (mounted) setState(() {});
       _refreshTrashDialog();
+    }, reapply: () async {
+      await _server.restore(contact.uid);
+      if (mounted) setState(() {});
     });
     if (!mounted) return;
     setDialogState(() {});

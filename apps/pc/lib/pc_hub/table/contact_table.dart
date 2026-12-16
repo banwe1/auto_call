@@ -215,6 +215,10 @@ class _ContactTableState extends State<ContactTable> {
       oldWidget.controller.removeListener(_onSelectionChanged);
       widget.controller.addListener(_onSelectionChanged);
     }
+    if (oldWidget.activeRow != widget.activeRow ||
+        oldWidget.activeColKey != widget.activeColKey) {
+      _scrollActiveIntoView();
+    }
     if (oldWidget.scrollRestoreToken != widget.scrollRestoreToken) {
       _pendingRestoreOffset = widget.restoreScrollOffset;
       _scrollRestored = false;
@@ -391,6 +395,42 @@ class _ContactTableState extends State<ContactTable> {
 
   /// 列间距：开网格边框时归零，形成连续 Excel 网格；否则用默认间距。
   double get _effectiveGap => widget.showGridBorders ? 0.0 : kColumnGap;
+
+  /// 让当前活动单元格滚入可视区（纵向行 + 横向列）。
+  void _scrollActiveIntoView() {
+    if (widget.activeRow < 0 || widget.activeRow >= widget.rows.length) return;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted) return;
+      double y = 0;
+      for (int i = 0; i < widget.activeRow; i++) {
+        y += _heightOf(widget.rows[i]);
+      }
+      if (_rightV.hasClients) {
+        final double vy = y
+            .clamp(0.0, _rightV.position.maxScrollExtent)
+            .toDouble();
+        _rightV.jumpTo(vy);
+      }
+      final String? key = widget.activeColKey;
+      if (key != null) {
+        final int idx = _scrollColumns.indexWhere(
+          (ContactTableColumn c) => c.key == key,
+        );
+        double x = 0;
+        if (idx > 0) {
+          for (int i = 0; i < idx; i++) {
+            x += _widthOf(_scrollColumns[i]) + _effectiveGap;
+          }
+        }
+        if (_bodyH.hasClients) {
+          final double vx = x
+              .clamp(0.0, _bodyH.position.maxScrollExtent)
+              .toDouble();
+          _bodyH.jumpTo(vx);
+        }
+      }
+    });
+  }
 
   /// 开网格边框时给单元格右侧补一条 1px 竖线（行底边框由行容器提供）。
   Widget _withRightBorder(Widget child) => widget.showGridBorders
