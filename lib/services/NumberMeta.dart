@@ -457,9 +457,8 @@ class NumberMeta {
         customer.createdAt;
     final int days = _intervalDaysValue(data['intervalDays']);
     // 仅计算时对极端天数做溢出保护；存储值本身不限、可为负。
-    final int safeDays = days > 3000000
-        ? 3000000
-        : (days < -3000000 ? -3000000 : days);
+    final int safeDays =
+        days > 3000000 ? 3000000 : (days < -3000000 ? -3000000 : days);
     return effective.add(Duration(days: safeDays));
   }
 
