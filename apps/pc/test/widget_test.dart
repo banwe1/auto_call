@@ -640,6 +640,74 @@ void main() {
     expect(find.text('李四'), findsOneWidget);
   });
 
+  testWidgets('页签排序相互独立，只排当前标签页并各自记忆', (
+    WidgetTester tester,
+  ) async {
+    final PcHubServer server = PcHubServer(
+      port: 0,
+      storage: InMemoryPcHubStorage(),
+    );
+    addTearDown(server.stop);
+    final DateTime at = DateTime(2026, 12, 1);
+    CustomerContact mk(String uid, String name, String tag, String phone,
+            DateTime updated) =>
+        CustomerContact(
+          uid: uid,
+          name: name,
+          phone: phone,
+          tag: tag,
+          rating: 1,
+          createdAt: at,
+          note: <String, dynamic>{'uid': uid, 'type': 'A'},
+          version: 1,
+          updatedAt: updated,
+        );
+    // 默认顺序 = 下次联系升序（这里都无联系时间）→ 按更新时间倒序。
+    // 客户页期望默认 [B, A]，VIP 页期望默认 [D, C]。
+    await server.upsertMany(<CustomerContact>[
+      mk('u_c_b', 'B', '客户', '13800000001', DateTime(2026, 1, 2)),
+      mk('u_c_a', 'A', '客户', '13800000002', DateTime(2026, 1, 1)),
+      mk('u_v_d', 'D', 'VIP', '13800000003', DateTime(2026, 1, 4)),
+      mk('u_v_c', 'C', 'VIP', '13800000004', DateTime(2026, 1, 3)),
+    ]);
+
+    await tester.pumpWidget(
+      buildHome(server, makeTempDir('pc_hub_tab_sort')),
+    );
+    await tester.pumpAndSettle();
+
+    List<String> rowNames() => tester
+        .widget<ContactTable>(find.byType(ContactTable))
+        .rows
+        .map((CustomerContact c) => c.name)
+        .toList();
+
+    // 客户页默认顺序。
+    expect(rowNames(), <String>['B', 'A']);
+    // 客户页按姓名升序 → [A, B]。
+    tester.widget<ContactTable>(find.byType(ContactTable)).onSortRequested!(
+      'name',
+    );
+    await tester.pumpAndSettle();
+    expect(rowNames(), <String>['A', 'B']);
+
+    // 切到 VIP：不受客户页排序影响，仍是自己的默认顺序 [D, C]。
+    await tester.tap(find.text('VIP'));
+    await tester.pumpAndSettle();
+    expect(rowNames(), <String>['D', 'C']);
+    // VIP 自己按姓名升序 → [C, D]。
+    tester.widget<ContactTable>(find.byType(ContactTable)).onSortRequested!(
+      'name',
+    );
+    await tester.pumpAndSettle();
+    expect(rowNames(), <String>['C', 'D']);
+
+    // 切回客户：保持客户页自己的排序 [A, B]（各页独立记忆）。
+    await tester.tap(find.text('客户'));
+    await tester.pumpAndSettle();
+    expect(rowNames(), <String>['A', 'B']);
+  });
+
   testWidgets('提醒筛选只看逾期', (WidgetTester tester) async {
     final PcHubServer server = PcHubServer(
       port: 0,

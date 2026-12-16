@@ -251,6 +251,8 @@ class _PcHubHomePageState extends State<PcHubHomePage> {
   bool _tagCanLeft = false;
   bool _tagCanRight = false;
 
+  /// 各标签页独立的排序状态（key=标签名）。切页恢复该页自己的排序，互不影响。
+  final Map<String, _TagSort> _tagSorts = <String, _TagSort>{};
   String? _sortKey;
   bool _sortAscending = true;
   final Map<String, String> _filters = <String, String>{};
@@ -268,6 +270,7 @@ class _PcHubHomePageState extends State<PcHubHomePage> {
   List<String> _orderSnapshot = <String>[];
   String? _appliedSortKey;
   bool _appliedSortAscending = true;
+  String? _appliedTag;
   bool _orderInitialized = false;
 
   /// 行内草稿版本号：草稿变更时递增，用于派生缓存失效（见 plan.md §22.3）。
@@ -278,6 +281,10 @@ class _PcHubHomePageState extends State<PcHubHomePage> {
   /// 可见记录缓存：key 覆盖数据版本、草稿版本、搜索/筛选/页签/排序。
   String? _visibleCacheKey;
   List<CustomerContact>? _visibleCache;
+
+  /// 过滤结果缓存（不含排序）：排序变化时复用，避免每次点表头都全量重过滤。
+  String? _filteredCacheKey;
+  List<CustomerContact>? _filteredCache;
 
   /// 页签与页签计数缓存：避免每个页签都全量扫描联系人。
   String? _tagsCacheKey;
@@ -633,6 +640,26 @@ class _PcHubHomePageState extends State<PcHubHomePage> {
     return result;
   }
 
+  /// 过滤结果缓存签名：只覆盖过滤相关条件（不含排序），排序变化时可直接复用。
+  String _filteredCacheSignature() {
+    final List<String> keys = _filters.keys.toList()..sort();
+    final String filters = keys
+        .map((String key) => '$key=${_filters[key]}')
+        .join('&');
+    return '${_server.recordsRevision}|$_draftsRevision|$_query|$filters|'
+        '$_activeTag|${_viewState.reminderFilter}';
+  }
+
+  List<CustomerContact> _cachedFilteredContacts() {
+    final String key = _filteredCacheSignature();
+    final List<CustomerContact>? cached = _filteredCache;
+    if (key == _filteredCacheKey && cached != null) return cached;
+    final List<CustomerContact> result = _filteredContacts();
+    _filteredCacheKey = key;
+    _filteredCache = result;
+    return result;
+  }
+
   String _tagsCacheSignature() {
     final List<String> extra = _extraTags.toList()..sort();
     return '${_server.recordsRevision}|${extra.join(',')}|${_tagOrder.join(',')}';
@@ -720,53 +747,48 @@ class _PcHubHomePageState extends State<PcHubHomePage> {
     return result;
   }
 
-  /// 当前可见记录：过滤后按“全量顺序快照”输出。
-  /// 仅当用户点击表头切换排序（或整体数据集切换）时才重新排序；
+  /// 当前可见记录：只对**当前标签页**的记录过滤 + 排序后，按顺序快照输出。
+  /// 排序仅作用于当前标签页（不再全库排序），各标签页互不影响；
   /// 行内编辑/新增只增删快照条目，保持既有行位置，避免输入后跳动。
   List<CustomerContact> _visibleContacts() {
-    final List<CustomerContact> filtered = _filteredContacts();
-    final List<CustomerContact> all = _displayRecords;
-    if (all.isEmpty) {
+    final List<CustomerContact> filtered = _cachedFilteredContacts();
+    if (filtered.isEmpty) {
       _orderSnapshot = <String>[];
       _orderInitialized = false;
       return filtered;
     }
-    final Set<String> allUids = all.map((CustomerContact c) => c.uid).toSet();
+    final Set<String> filteredUids = filtered
+        .map((CustomerContact c) => c.uid)
+        .toSet();
     bool sortNeeded =
         !_orderInitialized ||
         _appliedSortKey != _sortKey ||
-        _appliedSortAscending != _sortAscending;
+        _appliedSortAscending != _sortAscending ||
+        _appliedTag != _activeTag;
     if (!sortNeeded) {
-      // 数据集整体切换（如导入/切换来源）时与旧快照无交集，重算一次顺序。
-      final int overlap = _orderSnapshot.where(allUids.contains).length;
+      // 当前标签页数据整体切换（如导入/切换来源）时与旧快照无交集，重算一次顺序。
+      final int overlap = _orderSnapshot.where(filteredUids.contains).length;
       if (overlap == 0) sortNeeded = true;
     }
     if (sortNeeded) {
-      final List<CustomerContact> ordered = List<CustomerContact>.of(all);
-      final String? sortKey = _sortKey;
-      if (sortKey == null) {
-        ordered.sort(ContactGridAdapter.compareByNextContact);
-      } else {
-        ordered.sort((CustomerContact a, CustomerContact b) {
-          final int value = compareContacts(a, b, sortKey);
-          return _sortAscending ? value : -value;
-        });
-      }
+      final List<CustomerContact> ordered = List<CustomerContact>.of(filtered);
+      _sortContacts(ordered);
       _orderSnapshot = ordered
           .map((CustomerContact c) => c.uid)
           .toList(growable: true);
       _appliedSortKey = _sortKey;
       _appliedSortAscending = _sortAscending;
+      _appliedTag = _activeTag;
       _orderInitialized = true;
     } else {
       // 保留既有顺序：删除已消失记录；新增记录前插到顶部（保持可见、不打断编辑行）。
       final Set<String> seen = <String>{};
       final List<String> next = <String>[];
       for (final String uid in _orderSnapshot) {
-        if (allUids.contains(uid) && seen.add(uid)) next.add(uid);
+        if (filteredUids.contains(uid) && seen.add(uid)) next.add(uid);
       }
       final List<String> newcomers = <String>[];
-      for (final CustomerContact c in all) {
+      for (final CustomerContact c in filtered) {
         if (seen.add(c.uid)) newcomers.add(c.uid);
       }
       _orderSnapshot = <String>[...newcomers, ...next];
@@ -782,6 +804,58 @@ class _PcHubHomePageState extends State<PcHubHomePage> {
     // 兜底：快照尚未收录的可见记录（正常已在上方追加）。
     result.addAll(byUid.values);
     return result;
+  }
+
+  /// 对当前标签页的记录排序：日期类排序键预计算，避免 O(N log N) 次重复解析。
+  void _sortContacts(List<CustomerContact> rows) {
+    final String? key = _sortKey;
+    final bool asc = _sortAscending;
+    if (key == null) {
+      // 默认：按下次联系升序，同天按更新时间倒序（与 compareByNextContact 一致）。
+      final Map<String, DateTime?> next = <String, DateTime?>{
+        for (final CustomerContact c in rows)
+          c.uid: ContactGridAdapter.nextContactAt(c),
+      };
+      rows.sort((CustomerContact a, CustomerContact b) {
+        final DateTime? na = next[a.uid];
+        final DateTime? nb = next[b.uid];
+        if (na == null && nb == null) return 0;
+        if (na == null) return 1;
+        if (nb == null) return -1;
+        final int byDate = na.compareTo(nb);
+        if (byDate != 0) return byDate;
+        return b.updatedAt.compareTo(a.updatedAt);
+      });
+      return;
+    }
+    if (key == 'contactAt' || key == 'nextAt' || key == 'reminder') {
+      final Map<String, DateTime?> dates = <String, DateTime?>{
+        for (final CustomerContact c in rows)
+          c.uid: key == 'contactAt'
+              ? ContactGridAdapter.contactTimeOf(c)
+              : ContactGridAdapter.nextContactAt(c),
+      };
+      rows.sort((CustomerContact a, CustomerContact b) {
+        final DateTime? x = dates[a.uid];
+        final DateTime? y = dates[b.uid];
+        int v;
+        if (x == null && y == null) {
+          v = 0;
+        } else if (x == null) {
+          v = 1;
+        } else if (y == null) {
+          v = -1;
+        } else {
+          v = x.compareTo(y);
+        }
+        return asc ? v : -v;
+      });
+      return;
+    }
+    rows.sort((CustomerContact a, CustomerContact b) {
+      final int value = compareContacts(a, b, key);
+      return asc ? value : -value;
+    });
   }
 
   /// 所有标签页：数据里出现的标签 + 空白页签；「客户」固定第一，
@@ -874,11 +948,13 @@ class _PcHubHomePageState extends State<PcHubHomePage> {
   }
 
   void _persistSortKeys() {
-    _viewState = _viewState.copyWith(
-      sortKeys: _sortKey == null
-          ? const <String>[]
-          : <String>['$_sortKey:${_sortAscending ? 'asc' : 'desc'}'],
-    );
+    // 各标签页排序独立持久化：编码为「标签名\u0001key:asc/desc」。
+    final List<String> encoded = <String>[
+      for (final MapEntry<String, _TagSort> entry in _tagSorts.entries)
+        if (entry.value.key != null)
+          '${entry.key}\u0001${entry.value.key}:${entry.value.ascending ? 'asc' : 'desc'}',
+    ];
+    _viewState = _viewState.copyWith(sortKeys: encoded);
     _markViewStateDirty();
   }
 
@@ -895,6 +971,8 @@ class _PcHubHomePageState extends State<PcHubHomePage> {
         _sortKey = key;
         _sortAscending = true;
       }
+      // 只更新当前标签页自己的排序，其它标签页不受影响。
+      _tagSorts[_activeTag] = _TagSort(_sortKey, _sortAscending);
       _resetPageState();
     });
     _persistSortKeys();
@@ -917,6 +995,7 @@ class _PcHubHomePageState extends State<PcHubHomePage> {
       _draft = null;
       _autoEditUid = null;
       _activeTag = tag;
+      _applyTagSort(tag);
       _resetPageState();
       _filters.clear();
       _filterResetToken += 1;
@@ -924,6 +1003,13 @@ class _PcHubHomePageState extends State<PcHubHomePage> {
     });
     _viewState = _viewState.copyWith(activeTag: tag);
     _markViewStateDirty();
+  }
+
+  /// 恢复某标签页自己的排序到当前生效状态（无记录则回到默认顺序）。
+  void _applyTagSort(String tag) {
+    final _TagSort? sort = _tagSorts[tag];
+    _sortKey = sort?.key;
+    _sortAscending = sort?.ascending ?? true;
   }
 
   /// 打开 Hub 设置页（端口 / 配对码 / mDNS / 持久化状态）。
@@ -1226,11 +1312,23 @@ class _PcHubHomePageState extends State<PcHubHomePage> {
       _tableScrollRestoreOffset = state.scrollOffset;
       _tableScrollRestoreToken += 1;
       if (state.sortKeys.isNotEmpty) {
-        final List<String> parts = state.sortKeys.first.split(':');
-        if (parts.length == 2) {
-          _sortKey = parts.first;
-          _sortAscending = parts.last != 'desc';
+        for (final String entry in state.sortKeys) {
+          final int sep = entry.indexOf('\u0001');
+          if (sep > 0) {
+            final String tag = entry.substring(0, sep);
+            final List<String> parts = entry.substring(sep + 1).split(':');
+            if (parts.length == 2 && parts.first.isNotEmpty) {
+              _tagSorts[tag] = _TagSort(parts.first, parts.last != 'desc');
+            }
+          } else {
+            // 兼容旧格式 "key:asc"：作为当前标签页的排序。
+            final List<String> parts = entry.split(':');
+            if (parts.length == 2 && parts.first.isNotEmpty) {
+              _tagSorts[_activeTag] = _TagSort(parts.first, parts.last != 'desc');
+            }
+          }
         }
+        _applyTagSort(_activeTag);
       }
     });
     widget.security?.updateAutoLockMinutes(state.autoLockMinutes);
@@ -1493,7 +1591,7 @@ class _PcHubHomePageState extends State<PcHubHomePage> {
 
   /// 当前页记录（未勾选时的复制 / 剪切来源）。
   List<CustomerContact> _currentPageRecords() {
-    return _pageRows(_visibleContacts());
+    return _pageRows(_cachedVisibleContacts());
   }
 
   /// 复制 / 剪切：有勾选用勾选行，否则用当前页；剪切额外删除勾选行。
@@ -1969,7 +2067,10 @@ class _PcHubHomePageState extends State<PcHubHomePage> {
     final String activeTag = tags.contains(_activeTag)
         ? _activeTag
         : tags.first;
-    _activeTag = activeTag;
+    if (_activeTag != activeTag) {
+      _activeTag = activeTag;
+      _applyTagSort(activeTag);
+    }
     final List<CustomerContact> visible = _cachedVisibleContacts();
     final List<CustomerContact> pageRows = _withDraftRow(_pageRows(visible));
     final int pages = _pagesFor(visible.length);
@@ -3186,6 +3287,7 @@ class _PcHubHomePageState extends State<PcHubHomePage> {
       _extraTags.add(name);
       if (!_tagOrder.contains(name)) _tagOrder.add(name);
       _activeTag = name;
+      _applyTagSort(name);
       _resetPageState();
     });
     _persistActiveTag();
@@ -3227,7 +3329,11 @@ class _PcHubHomePageState extends State<PcHubHomePage> {
       } else if (!_tagOrder.contains(name)) {
         _tagOrder.add(name);
       }
+      // 重命名把该页原有排序带到新名称；切到新名称时恢复它。
+      final _TagSort? carriedSort = _tagSorts.remove(oldTag);
+      if (carriedSort != null) _tagSorts[name] = carriedSort;
       _activeTag = name;
+      _applyTagSort(name);
       _resetPageState();
     });
     _persistActiveTag();
@@ -3240,7 +3346,9 @@ class _PcHubHomePageState extends State<PcHubHomePage> {
     setState(() {
       _extraTags.remove(tag);
       _tagOrder.remove(tag);
+      _tagSorts.remove(tag);
       if (_activeTag == tag) _activeTag = '客户';
+      _applyTagSort(_activeTag);
       _resetPageState();
     });
     _persistActiveTag();
@@ -3649,4 +3757,12 @@ class _PendingAuthorization {
 
   final PcHubAuthorizationRequest request;
   final Completer<bool> completer;
+}
+
+/// 单个标签页的排序状态：排序键为 null 表示默认顺序（下次联系升序）。
+class _TagSort {
+  const _TagSort(this.key, this.ascending);
+
+  final String? key;
+  final bool ascending;
 }
