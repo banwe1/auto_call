@@ -2353,6 +2353,7 @@ class _PcHubHomePageState extends State<PcHubHomePage> {
                             onColumnReordered: _handleColumnReordered,
                             onSelectAllFiltered: _handleSelectAllFiltered,
                             onQuickDial: _handleQuickDial,
+                            onRowContextMenu: _showRowContextMenu,
                             restoreScrollOffset: _tableScrollRestoreOffset,
                             scrollRestoreToken: _tableScrollRestoreToken,
                             onScrollOffsetChanged: _handleTableScrollOffset,
@@ -2733,6 +2734,56 @@ class _PcHubHomePageState extends State<PcHubHomePage> {
     }
     _tableController.setAll(uids, true);
     _toast('已勾选 ${uids.length} 个客户（约 $numbers 个号码，上限 $limit）');
+  }
+
+  /// 行右键菜单：复制该行 / 编辑 / 加入拨号队列 / 删除该行。
+  Future<void> _showRowContextMenu(
+    CustomerContact contact,
+    Offset globalPosition,
+  ) async {
+    final RenderBox overlay =
+        Overlay.of(context).context.findRenderObject()! as RenderBox;
+    final String? action = await showMenu<String>(
+      context: context,
+      position: RelativeRect.fromRect(
+        Rect.fromLTWH(globalPosition.dx, globalPosition.dy, 1, 1),
+        Offset.zero & overlay.size,
+      ),
+      items: const <PopupMenuEntry<String>>[
+        PopupMenuItem<String>(value: 'copy', child: Text('复制该行')),
+        PopupMenuItem<String>(value: 'edit', child: Text('编辑')),
+        PopupMenuItem<String>(value: 'dial', child: Text('加入拨号队列')),
+        PopupMenuDivider(),
+        PopupMenuItem<String>(value: 'delete', child: Text('删除该行')),
+      ],
+    );
+    if (action == null || !mounted) return;
+    switch (action) {
+      case 'copy':
+        await Clipboard.setData(
+          ClipboardData(text: TsvPaste.toTsv(<CustomerContact>[contact])),
+        );
+        _toast('已复制该行');
+        break;
+      case 'edit':
+        await _openEditor(existing: contact);
+        break;
+      case 'dial':
+        _handleQuickDial(contact);
+        break;
+      case 'delete':
+        await _flushPendingEdits();
+        final CustomerContact before = _server.recordOf(contact.uid) ?? contact;
+        await _server.delete(contact.uid);
+        _tableController.removeUids(<String>[contact.uid]);
+        if (mounted) setState(() {});
+        _pushUndo(
+          '删除客户',
+          () => _revertSnapshot(<String, CustomerContact>{contact.uid: before}),
+        );
+        _toast('已删除：${contact.name}');
+        break;
+    }
   }
 
   /// 行 Hover「📞+」：把该客户加入本次拨号队列（不改变表格勾选）。

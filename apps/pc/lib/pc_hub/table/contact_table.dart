@@ -43,6 +43,7 @@ class ContactTable extends StatefulWidget {
     this.dataAreaBackground,
     this.onSelectAllFiltered,
     this.onQuickDial,
+    this.onRowContextMenu,
     this.restoreScrollOffset = 0,
     this.scrollRestoreToken = 0,
     this.onScrollOffsetChanged,
@@ -115,6 +116,10 @@ class ContactTable extends StatefulWidget {
 
   /// 行 Hover 快捷拨号：把该客户加入本次拨号队列。
   final ValueChanged<CustomerContact>? onQuickDial;
+
+  /// 行右键菜单回调（contact, 全局坐标）。
+  final void Function(CustomerContact contact, Offset globalPosition)?
+  onRowContextMenu;
 
   /// 首次/重启恢复时应用到的纵向滚动偏移。
   final double restoreScrollOffset;
@@ -496,6 +501,57 @@ class _ContactTableState extends State<ContactTable> {
                                                     contact.uid
                                                 ? 'name'
                                                 : null,
+                                            onCtrlTap:
+                                                (
+                                                  CustomerContact c,
+                                                  ContactTableColumn col,
+                                                ) => widget.controller
+                                                    .toggleChecked(c.uid, pageUids),
+                                            onFillChecked:
+                                                (
+                                                  CustomerContact c,
+                                                  ContactTableColumn col,
+                                                  String v,
+                                                ) {
+                                                  for (final CustomerContact t
+                                                      in widget.controller
+                                                          .checkedContacts(
+                                                            widget.rows,
+                                                          )) {
+                                                    if (t.uid == c.uid) continue;
+                                                    widget.onCellCommit?.call(
+                                                      t,
+                                                      col,
+                                                      v,
+                                                    );
+                                                  }
+                                                },
+                                            onFillDown:
+                                                (
+                                                  CustomerContact c,
+                                                  ContactTableColumn col,
+                                                  String v,
+                                                ) {
+                                                  final int idx = widget.rows
+                                                      .indexWhere(
+                                                        (CustomerContact x) =>
+                                                            x.uid == c.uid,
+                                                      );
+                                                  if (idx < 0) return;
+                                                  for (
+                                                    int j = idx + 1;
+                                                    j < widget.rows.length;
+                                                    j++
+                                                  ) {
+                                                    widget.onCellCommit?.call(
+                                                      widget.rows[j],
+                                                      col,
+                                                      v,
+                                                    );
+                                                  }
+                                                },
+                                            onRowContextMenu:
+                                                widget.onRowContextMenu,
                                             columns: _scrollColumns,
                                             dataFontFamily:
                                                 widget.dataFontFamily,
@@ -777,6 +833,20 @@ class _ContactTableState extends State<ContactTable> {
     );
   }
 
+  /// 双击列边界：按本列内容估算自适应宽度。
+  double _autoFitWidth(ContactTableColumn column) {
+    double maxChars = column.title.length.toDouble();
+    for (final CustomerContact c in widget.rows) {
+      final String t = contactCellText(column, c);
+      for (final String line in t.split('\n')) {
+        if (line.length > maxChars) maxChars = line.length.toDouble();
+      }
+    }
+    final double w =
+        maxChars * widget.dataFontSize * 0.95 + kCellHorizontalPadding * 2 + 24;
+    return w.clamp(60.0, 600.0);
+  }
+
   Widget _frozenCell(ContactTableColumn column, CustomerContact contact) {
     if (contactCellEditable(column) && widget.onCellCommit != null) {
       return EditableCell(
@@ -935,6 +1005,8 @@ class _ContactTableState extends State<ContactTable> {
                 widget.onColumnResized?.call(column.key, value);
                 if (mounted) setState(() => _liveWidths.remove(column.key));
               },
+              onAutoFit: () =>
+                  widget.onColumnResized?.call(column.key, _autoFitWidth(column)),
             ),
           ),
         ],
@@ -984,11 +1056,13 @@ class _ColumnResizeHandle extends StatefulWidget {
     required this.width,
     required this.onChanged,
     required this.onCommit,
+    this.onAutoFit,
   });
 
   final double width;
   final ValueChanged<double> onChanged;
   final ValueChanged<double> onCommit;
+  final VoidCallback? onAutoFit;
 
   @override
   State<_ColumnResizeHandle> createState() => _ColumnResizeHandleState();
@@ -1009,6 +1083,7 @@ class _ColumnResizeHandleState extends State<_ColumnResizeHandle> {
       onExit: (_) => setState(() => _hovered = false),
       child: GestureDetector(
         behavior: HitTestBehavior.opaque,
+        onDoubleTap: widget.onAutoFit,
         onHorizontalDragStart: (_) => _dragWidth = widget.width,
         onHorizontalDragUpdate: (DragUpdateDetails details) {
           _dragWidth = (_dragWidth + details.delta.dx).clamp(

@@ -19,6 +19,11 @@ class ContactTableRow extends StatefulWidget {
     this.onRecordAppend,
     this.onRecordDelete,
     this.autoEditKey,
+    this.activeColKey,
+    this.onCtrlTap,
+    this.onFillChecked,
+    this.onFillDown,
+    this.onRowContextMenu,
     this.today,
     this.dataFontFamily = '',
     this.dataFontSize = 12.5,
@@ -56,6 +61,34 @@ class ContactTableRow extends StatefulWidget {
 
   /// 需要自动进入编辑的列 key（新增草稿行自动聚焦姓名）。
   final String? autoEditKey;
+
+  /// 当前活动列 key（高亮边框）。
+  final String? activeColKey;
+
+  /// Ctrl+左键：切换该行勾选。
+  final void Function(CustomerContact contact, ContactTableColumn column)?
+  onCtrlTap;
+
+  /// Ctrl+Enter：填充到已勾选行同一列。
+  final void Function(
+    CustomerContact contact,
+    ContactTableColumn column,
+    String value,
+  )?
+  onFillChecked;
+
+  /// Ctrl+D：向下填充本列后续行。
+  final void Function(
+    CustomerContact contact,
+    ContactTableColumn column,
+    String value,
+  )?
+  onFillDown;
+
+  /// 行右键菜单。
+  final void Function(CustomerContact contact, Offset globalPosition)?
+  onRowContextMenu;
+
   final DateTime? today;
 
   /// 数据字体名；空串表示系统默认。
@@ -104,6 +137,8 @@ class _ContactTableRowState extends State<ContactTableRow> {
       child: GestureDetector(
         behavior: HitTestBehavior.opaque,
         onDoubleTap: () => widget.onEdit(widget.contact),
+        onSecondaryTapDown: (TapDownDetails d) =>
+            widget.onRowContextMenu?.call(widget.contact, d.globalPosition),
         child: Container(
           height: widget.height,
           decoration: BoxDecoration(
@@ -220,8 +255,18 @@ class _ContactTableRowState extends State<ContactTableRow> {
           multiline: column.key == 'remark',
           foreground: statusForeground,
           startEditing: widget.autoEditKey == column.key,
+          highlighted: widget.activeColKey == column.key,
           fontFamily: widget.dataFontFamily,
           fontSize: widget.dataFontSize,
+          onCtrlTap: widget.onCtrlTap == null
+              ? null
+              : () => widget.onCtrlTap!(widget.contact, column),
+          onFillChecked: widget.onFillChecked == null
+              ? null
+              : (String v) => widget.onFillChecked!(widget.contact, column, v),
+          onFillDown: widget.onFillDown == null
+              ? null
+              : (String v) => widget.onFillDown!(widget.contact, column, v),
         ),
       );
     }

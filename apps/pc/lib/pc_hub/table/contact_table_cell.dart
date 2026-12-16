@@ -19,6 +19,10 @@ class EditableCell extends StatefulWidget {
     this.startEditing = false,
     this.fontFamily = '',
     this.fontSize = 12.5,
+    this.highlighted = false,
+    this.onCtrlTap,
+    this.onFillChecked,
+    this.onFillDown,
   });
 
   /// 当前展示文本。
@@ -45,6 +49,18 @@ class EditableCell extends StatefulWidget {
 
   /// 数据字号。
   final double fontSize;
+
+  /// 是否为当前活动单元格（高亮边框）。
+  final bool highlighted;
+
+  /// Ctrl+左键点击：切换该行勾选（多选），不进入编辑。
+  final VoidCallback? onCtrlTap;
+
+  /// Ctrl+Enter：把当前编辑值批量填充到“已勾选行”的同一列。
+  final void Function(String value)? onFillChecked;
+
+  /// Ctrl+D：把当前编辑值向下填充到“本列后续行”。
+  final void Function(String value)? onFillDown;
 
   @override
   State<EditableCell> createState() => _EditableCellState();
@@ -158,6 +174,22 @@ class _EditableCellState extends State<EditableCell> {
       );
       return KeyEventResult.handled;
     }
+    // Ctrl+Enter：提交并把该值填充到“已勾选行”同一列。
+    if (HardwareKeyboard.instance.isControlPressed &&
+        event.logicalKey == LogicalKeyboardKey.enter) {
+      final String value = _controller.text;
+      widget.onFillChecked?.call(value);
+      _commit();
+      return KeyEventResult.handled;
+    }
+    // Ctrl+D：提交并把该值向下填充到本列后续行。
+    if (HardwareKeyboard.instance.isControlPressed &&
+        event.logicalKey == LogicalKeyboardKey.keyD) {
+      final String value = _controller.text;
+      widget.onFillDown?.call(value);
+      _commit();
+      return KeyEventResult.handled;
+    }
     return KeyEventResult.ignored;
   }
 
@@ -240,14 +272,26 @@ class _EditableCellState extends State<EditableCell> {
       onExit: (_) => setState(() => _hovered = false),
       child: GestureDetector(
         behavior: HitTestBehavior.opaque,
-        onTap: _start,
+        onTap: () {
+          if (HardwareKeyboard.instance.isControlPressed &&
+              widget.onCtrlTap != null) {
+            widget.onCtrlTap!();
+            return;
+          }
+          _start();
+        },
         child: Container(
           padding: const EdgeInsets.symmetric(
             horizontal: kCellHorizontalPadding,
             vertical: kCellVerticalPadding,
           ),
           alignment: _alignment,
-          color: _hovered ? _hover : null,
+          decoration: BoxDecoration(
+            color: _hovered ? _hover : null,
+            border: widget.highlighted
+                ? Border.all(color: const Color(0xFF175CD3), width: 1.5)
+                : null,
+          ),
           child: widget.text.isEmpty
               ? label
               : Tooltip(
