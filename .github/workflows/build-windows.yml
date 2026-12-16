@@ -137,7 +137,7 @@ jobs:
           tag_name: pc-v${{ needs.build-windows.outputs.version }}
           name: 外呼助手电脑端 v${{ needs.build-windows.outputs.version }}
           body: |
-            外呼助手电脑端自动构建产物（解压后运行 auto_call_pc.exe）。
+            外呼助手电脑端自动构建产物（解压后运行 AutoCallPC.exe）。
 
             - 版本：pc-v${{ needs.build-windows.outputs.version }}
             - 提交：${{ github.sha }}
