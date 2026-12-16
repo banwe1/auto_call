@@ -240,6 +240,7 @@ class _PcHubHomePageState extends State<PcHubHomePage> {
 
   /// 当前搜索（仅作用于选中页签）。
   bool _searchExpanded = false;
+  final FocusNode _searchFocus = FocusNode();
   String _activeTag = '客户';
   final Set<String> _extraTags = <String>{};
 
@@ -323,7 +324,14 @@ class _PcHubHomePageState extends State<PcHubHomePage> {
 
   /// 快捷键说明（帮助对话框按两列渲染）。
   static const List<List<String>> _shortcutRows = <List<String>>[
-    <String>['Ctrl + Z', '撤销最近一步：删除 / 恢复 / 查重合并'],
+    <String>['Ctrl + C / X / V', '复制 / 剪切 / 粘贴（Excel 表格内容）'],
+    <String>['Ctrl + A', '全选当前筛选结果'],
+    <String>['Ctrl + F', '展开并聚焦搜索框'],
+    <String>['Ctrl + H', '查找替换（当前筛选结果）'],
+    <String>['Ctrl + N / O', '新增一行 / 导入 Excel'],
+    <String>['Ctrl + ;', '在单元格编辑时插入今天日期'],
+    <String>['Delete', '删除已勾选的行（可 Ctrl+Z 撤销）'],
+    <String>['Ctrl + Z', '撤销最近一步：删除 / 恢复 / 查重合并 / 替换'],
     <String>['双击行', '打开编辑弹窗'],
     <String>['点击列标题', '排序：升序 → 降序 → 取消'],
     <String>['底部页签', '单击切换；按住约 150ms 拖动排序；右键重命名；+ 新建空页签'],
@@ -1489,19 +1497,186 @@ class _PcHubHomePageState extends State<PcHubHomePage> {
     _toast('已撤销：$label');
   }
 
-  /// Ctrl+Z 兜底：输入框（搜索 / 编辑弹窗）里让位给文本框自身的撤销。
+  /// 全局快捷键路由（表格类 Excel 快捷键）。
+  ///
+  /// 正在编辑文本框时让位给文本框本身（仅 Ctrl+Z 走文本撤销）；
+  /// 其余组合在此统一分发到已有操作（复制/剪切/粘贴/全选/查找/替换/新增/导入/删除）。
   bool _handleGlobalKey(KeyEvent event) {
     if (event is! KeyDownEvent) return false;
-    if (event.logicalKey != LogicalKeyboardKey.keyZ) return false;
-    if (!HardwareKeyboard.instance.isControlPressed) return false;
-    if (!_tableController.canUndo) return false;
+    final bool ctrl = HardwareKeyboard.instance.isControlPressed;
+    final LogicalKeyboardKey key = event.logicalKey;
     final BuildContext? focus = FocusManager.instance.primaryFocus?.context;
-    if (focus != null &&
-        focus.findAncestorStateOfType<EditableTextState>() != null) {
+    final bool editingText = focus != null &&
+        focus.findAncestorStateOfType<EditableTextState>() != null;
+
+    if (ctrl && key == LogicalKeyboardKey.keyZ) {
+      if (editingText) return false;
+      if (!_tableController.canUndo) return false;
+      unawaited(_handleUndo());
+      return true;
+    }
+    if (editingText) return false;
+
+    if (ctrl) {
+      if (key == LogicalKeyboardKey.keyC) {
+        unawaited(_copyRows(cut: false));
+        return true;
+      }
+      if (key == LogicalKeyboardKey.keyX) {
+        unawaited(_copyRows(cut: true));
+        return true;
+      }
+      if (key == LogicalKeyboardKey.keyV) {
+        unawaited(_handlePasteRows());
+        return true;
+      }
+      if (key == LogicalKeyboardKey.keyA) {
+        _handleSelectAllVisible();
+        return true;
+      }
+      if (key == LogicalKeyboardKey.keyF) {
+        _openSearchField();
+        return true;
+      }
+      if (key == LogicalKeyboardKey.keyH) {
+        unawaited(_showFindReplaceDialog());
+        return true;
+      }
+      if (key == LogicalKeyboardKey.keyN) {
+        _handleAddRow();
+        return true;
+      }
+      if (key == LogicalKeyboardKey.keyO) {
+        unawaited(_importTemplate());
+        return true;
+      }
       return false;
     }
-    unawaited(_handleUndo());
-    return true;
+    if (key == LogicalKeyboardKey.delete) {
+      final bool hasChecked =
+          _tableController.checkedContacts(_displayRecords).isNotEmpty;
+      if (hasChecked) {
+        unawaited(_handleDeleteSelected());
+        return true;
+      }
+    }
+    return false;
+  }
+
+  /// Ctrl+A：全选当前筛选结果（全部可见行）。
+  void _handleSelectAllVisible() {
+    final List<String> uids = _cachedVisibleContacts()
+        .map((CustomerContact c) => c.uid)
+        .toList();
+    if (uids.isEmpty) {
+      _toast('当前没有可全选的记录');
+      return;
+    }
+    _tableController.setAll(uids, true);
+    _toast('已全选当前 ${uids.length} 行');
+  }
+
+  /// Ctrl+F：展开搜索栏并聚焦。
+  void _openSearchField() {
+    setState(() {
+      _searchExpanded = true;
+    });
+    _viewState = _viewState.copyWith(searchExpanded: true);
+    _markViewStateDirty();
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted) _searchFocus.requestFocus();
+    });
+  }
+
+  /// Ctrl+H：在当前筛选结果内查找替换（姓名 / 电话1 / 电话2 / 电话3 / 类型 / 备注）。
+  Future<void> _showFindReplaceDialog() async {
+    final TextEditingController findC = TextEditingController();
+    final TextEditingController replC = TextEditingController();
+    final bool? ok = await showDialog<bool>(
+      context: context,
+      builder: (BuildContext ctx) => AlertDialog(
+        title: const Text('查找替换（当前筛选结果）'),
+        content: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: <Widget>[
+            TextField(
+              controller: findC,
+              autofocus: true,
+              decoration: const InputDecoration(labelText: '查找'),
+            ),
+            const SizedBox(height: 8),
+            TextField(
+              controller: replC,
+              decoration: const InputDecoration(labelText: '替换为'),
+            ),
+          ],
+        ),
+        actions: <Widget>[
+          TextButton(
+            onPressed: () => Navigator.of(ctx).pop(false),
+            child: const Text('取消'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.of(ctx).pop(true),
+            child: const Text('替换'),
+          ),
+        ],
+      ),
+    );
+    final String find = findC.text;
+    final String repl = replC.text;
+    findC.dispose();
+    replC.dispose();
+    if (ok != true || find.isEmpty) return;
+    String rep(String s) => s.contains(find) ? s.replaceAll(find, repl) : s;
+
+    final DateTime now = DateTime.now();
+    final Map<String, CustomerContact> before = <String, CustomerContact>{};
+    final List<CustomerContact> updated = <CustomerContact>[];
+    for (final CustomerContact c in _cachedVisibleContacts()) {
+      final String name = rep(c.name);
+      final String phone = rep(c.phone);
+      final String phone2 = rep(c.phone2 ?? '');
+      final Map<String, dynamic> note = Map<String, dynamic>.of(c.note);
+      bool diff = name != c.name ||
+          phone != c.phone ||
+          (c.phone2 ?? '') != phone2;
+      for (final String k in <String>['phone3', 'type', 'remark']) {
+        final dynamic old = note[k];
+        if (old is String) {
+          final String next = rep(old);
+          if (next != old) {
+            note[k] = next;
+            diff = true;
+          }
+        }
+      }
+      if (!diff) continue;
+      before[c.uid] = _server.recordOf(c.uid) ?? c;
+      updated.add(
+        CustomerContact(
+          uid: c.uid,
+          name: name,
+          phone: phone,
+          phone2: phone2.isEmpty ? null : phone2,
+          tag: c.tag,
+          rating: c.rating,
+          createdAt: c.createdAt,
+          note: note,
+          version: c.version + 1,
+          updatedAt: now,
+        ),
+      );
+    }
+    if (updated.isEmpty) {
+      _toast('未找到「$find」');
+      return;
+    }
+    await _flushPendingEdits();
+    await _server.upsertMany(updated);
+    if (mounted) setState(() {});
+    _pushUndo('查找替换', () => _revertSnapshot(before));
+    _toast('已替换 ${updated.length} 条（可 Ctrl+Z 撤销）');
   }
 
   /// 重建一条记录：`copyWith` 无法把 `deletedAt` 清回 null，只能整对象重造。
@@ -2243,6 +2418,7 @@ class _PcHubHomePageState extends State<PcHubHomePage> {
       },
       child: TextField(
         autofocus: true,
+        focusNode: _searchFocus,
         decoration: const InputDecoration(
           isDense: true,
           border: OutlineInputBorder(),

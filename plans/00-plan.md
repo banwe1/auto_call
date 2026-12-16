@@ -376,3 +376,4 @@ call_logs(record_id TEXT PRIMARY KEY, payload TEXT NOT NULL);
 | 16 | 2026-12-16 | 手机应用锁迁入服务中心，后台管理改为应用锁 | plans/2026-12-16.md | 新增 AppLockPage 与 /app-lock 路由，服务中心入口替换占位 |
 | 17 | 2026-12-16 | 按设计要求13统一命名与构建产物命名清理 | plans/2026-12-16.md | APK/PC 文件名、artifact、Release 名统一；不改标识/DB/EXE |
 | 18 | 2026-12-16 | 取消间隔最大值限制并允许负间隔（PC+手机） | plans/2026-12-16.md | 去掉3650上限与≥0裁剪，仅保留整数校验；计算下次联络防溢出 |
+| 19 | 2026-12-16 | 表格快捷操作(设计要求14)第一批：全局快捷键路由 | plans/2026-12-16.md | Ctrl+C/X/V/A/F/H/N/O/Z、Delete、Ctrl+;；查找替换可撤销；第二批待做 |

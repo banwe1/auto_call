@@ -138,12 +138,33 @@ class _EditableCellState extends State<EditableCell> {
   }
 
   KeyEventResult _onKey(FocusNode node, KeyEvent event) {
-    if (event is KeyDownEvent &&
-        event.logicalKey == LogicalKeyboardKey.escape) {
+    if (event is! KeyDownEvent) return KeyEventResult.ignored;
+    if (event.logicalKey == LogicalKeyboardKey.escape) {
       _cancel();
       return KeyEventResult.handled;
     }
+    // Ctrl+; 插入今天日期（yyyy-MM-dd）
+    if (HardwareKeyboard.instance.isControlPressed &&
+        event.logicalKey == LogicalKeyboardKey.semicolon) {
+      final String d = _todayText();
+      final String text = _controller.text;
+      final TextSelection sel = _controller.selection;
+      final int start = sel.start >= 0 ? sel.start : text.length;
+      final int end = sel.end >= 0 ? sel.end : text.length;
+      final String next = text.replaceRange(start, end, d);
+      _controller.value = TextEditingValue(
+        text: next,
+        selection: TextSelection.collapsed(offset: start + d.length),
+      );
+      return KeyEventResult.handled;
+    }
     return KeyEventResult.ignored;
+  }
+
+  static String _todayText() {
+    final DateTime n = DateTime.now();
+    String two(int v) => v.toString().padLeft(2, '0');
+    return '${n.year}-${two(n.month)}-${two(n.day)}';
   }
 
   Alignment get _alignment => widget.align == TextAlign.center
