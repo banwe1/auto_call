@@ -8,8 +8,7 @@ import 'device/pc_device_registry.dart';
 import 'device/pc_device_registry_storage.dart';
 import 'device/pc_device_token_store.dart';
 import 'audit/pc_operation_log.dart';
-import 'dial/dial_task_distributor.dart';
-import 'wps/wps_number_cleaner.dart';
+import 'wps/wps_dial_planner.dart';
 import 'pc_hub_credentials.dart';
 import 'pc_hub_storage.dart';
 import 'storage/pc_hub_sqlite_storage.dart';
@@ -622,6 +621,11 @@ class PcHubServer {
 
       if (path == WpsApi.dialTaskPath) {
         await _handleWpsDialTask(request);
+        return;
+      }
+
+      if (path == WpsApi.devicesPath) {
+        await _handleWpsDevices(request);
         return;
       }
 
@@ -1729,49 +1733,106 @@ class PcHubServer {
     );
   }
 
-  /// 处理 WPS 表格接入的拨号任务提交（仅本机回环 + 固定 Token）。
-  Future<void> _handleWpsDialTask(HttpRequest request) async {
-    // 仅允许本机回环调用，避免暴露到局域网。
+  /// /api/wps/* 回环校验：非本机回环返回 false 并写 403。
+  Future<bool> _wpsEnsureLoopback(HttpRequest request) async {
     final bool loopback =
         request.connectionInfo?.remoteAddress.isLoopback ?? false;
-    if (!loopback) {
-      await _json(request.response, HttpStatus.forbidden, <String, dynamic>{
+    if (loopback) return true;
+    await _json(request.response, HttpStatus.forbidden, <String, dynamic>{
+      'success': false,
+      'code': WpsApi.codeNotLoopback,
+      'message': '仅允许本机回环调用',
+    });
+    return false;
+  }
+
+  /// 读取 `Authorization: Bearer <token>` 中的 token；无则返回空串。
+  String _bearerToken(HttpRequest request) {
+    final String header =
+        request.headers.value(HttpHeaders.authorizationHeader) ?? '';
+    const String prefix = 'bearer ';
+    if (header.toLowerCase().startsWith(prefix)) {
+      return header.substring(prefix.length).trim();
+    }
+    return '';
+  }
+
+  /// WPS Token 校验：Token 必须启用；未配置或为空一律拒绝（不放行）；
+  /// 启用后匹配 Authorization: Bearer 或旧 X-Autocall-Token。
+  bool _wpsTokenOk(HttpRequest request) {
+    final String expected = (wpsToken ?? '').trim();
+    if (expected.isEmpty) return false;
+    final String bearer = _bearerToken(request);
+    final String legacy =
+        (request.headers.value(WpsApi.tokenHeader) ?? '').trim();
+    final String provided = bearer.isNotEmpty ? bearer : legacy;
+    return provided.isNotEmpty && _constantTimeEquals(provided, expected);
+  }
+
+  /// 处理 GET /api/wps/devices：返回已知手机的在线状态。
+  Future<void> _handleWpsDevices(HttpRequest request) async {
+    if (!await _wpsEnsureLoopback(request)) return;
+    if (request.method != 'GET') {
+      await _json(
+        request.response,
+        HttpStatus.methodNotAllowed,
+        <String, dynamic>{
+          'success': false,
+          'code': WpsApi.codeInvalidBody,
+          'message': '请使用 GET',
+        },
+      );
+      return;
+    }
+    if (!_wpsTokenOk(request)) {
+      await _json(request.response, HttpStatus.unauthorized, <String, dynamic>{
         'success': false,
-        'error': WpsApi.errorNotLoopback,
-        'message': '仅允许本机回环调用',
+        'code': WpsApi.codeInvalidToken,
+        'message': '电脑端未启用 Token 或 Token 不匹配',
       });
       return;
     }
+    final Set<String> online = _sendableDeviceIdSet();
+    final List<Map<String, dynamic>> devices = <Map<String, dynamic>>[];
+    for (final PcDeviceRecord record in deviceRegistry.records) {
+      if (!record.isTrusted || record.isBlacklisted) continue;
+      final bool isOnline = online.contains(record.deviceId);
+      devices.add(<String, dynamic>{
+        'deviceId': record.deviceId,
+        'alias': record.displayAlias,
+        'online': isOnline,
+        'status': isOnline ? '在线' : '离线',
+      });
+    }
+    final bool hasOnline =
+        devices.any((Map<String, dynamic> d) => d['online'] == true);
+    await _json(request.response, HttpStatus.ok, <String, dynamic>{
+      'success': true,
+      'code': hasOnline ? WpsApi.codeOk : WpsApi.codeNoOnlinePhone,
+      'devices': devices,
+    });
+  }
+
+  /// 处理 WPS 表格接入的拨号任务提交（仅本机回环 + Token）。
+  Future<void> _handleWpsDialTask(HttpRequest request) async {
+    if (!await _wpsEnsureLoopback(request)) return;
     if (request.method != 'POST') {
       await _json(
         request.response,
         HttpStatus.methodNotAllowed,
         <String, dynamic>{
           'success': false,
-          'error': WpsApi.errorMethodNotAllowed,
+          'code': WpsApi.codeInvalidBody,
           'message': '请使用 POST',
         },
       );
       return;
     }
-
-    // Token 校验：未配置视为未启用。
-    final String expected = (wpsToken ?? '').trim();
-    if (expected.isEmpty) {
+    if (!_wpsTokenOk(request)) {
       await _json(request.response, HttpStatus.unauthorized, <String, dynamic>{
         'success': false,
-        'error': WpsApi.errorInvalidToken,
-        'message': 'WPS 接入未启用或未配置 Token',
-      });
-      return;
-    }
-    final String provided = (request.headers.value(WpsApi.tokenHeader) ?? '')
-        .trim();
-    if (provided.isEmpty || !_constantTimeEquals(provided, expected)) {
-      await _json(request.response, HttpStatus.unauthorized, <String, dynamic>{
-        'success': false,
-        'error': WpsApi.errorInvalidToken,
-        'message': 'Token 错误',
+        'code': WpsApi.codeInvalidToken,
+        'message': '电脑端未启用 Token 或 Token 不匹配',
       });
       return;
     }
@@ -1780,102 +1841,173 @@ class PcHubServer {
     try {
       body = await _readJson(request);
     } catch (_) {
-      await _json(request.response, HttpStatus.badRequest, <String, dynamic>{
-        'success': false,
-        'error': WpsApi.errorInvalidBody,
-        'message': '请求体不是合法 JSON 对象',
-      });
-      return;
+      return _wpsBad(
+        request.response,
+        WpsApi.codeInvalidBody,
+        '请求体不是合法 JSON 对象',
+      );
     }
 
     final dynamic rawNumbers = body['numbers'];
     if (rawNumbers is! List) {
-      await _json(request.response, HttpStatus.badRequest, <String, dynamic>{
-        'success': false,
-        'error': WpsApi.errorInvalidBody,
-        'message': 'numbers 必须是字符串数组',
-      });
-      return;
+      return _wpsBad(request.response, WpsApi.codeInvalidBody, 'numbers 必须是数组');
+    }
+    if (rawNumbers.isEmpty) {
+      return _wpsBad(request.response, WpsApi.codeEmptyNumbers, 'numbers 不能为空');
     }
     final List<String> numbers = rawNumbers
         .map((dynamic item) => '${item ?? ''}')
         .toList(growable: false);
-    final WpsCleanResult cleaned = cleanWpsNumbers(
-      numbers,
-      maxNumbers: WpsApi.maxNumbers,
-    );
-    if (cleaned.isEmpty) {
-      await _json(request.response, HttpStatus.badRequest, <String, dynamic>{
-        'success': false,
-        'error': WpsApi.errorInvalidBody,
-        'message': '没有有效号码（非法 ${cleaned.rejected}，重复 ${cleaned.duplicated}）',
-      });
-      return;
+
+    final int perPhoneLimit = _intField(body['perPhoneLimit'], 10);
+    final int roundsPerPhone = _intField(body['roundsPerPhone'], 1);
+    final int totalLimit = _intField(body['totalLimit'], 0);
+    if (perPhoneLimit < 0 || perPhoneLimit > 1000) {
+      return _wpsBad(
+        request.response,
+        WpsApi.codeInvalidBody,
+        'perPhoneLimit 需在 0..1000',
+      );
+    }
+    if (roundsPerPhone < 1 || roundsPerPhone > 100) {
+      return _wpsBad(
+        request.response,
+        WpsApi.codeInvalidBody,
+        'roundsPerPhone 需在 1..100',
+      );
+    }
+    if (totalLimit < 0) {
+      return _wpsBad(request.response, WpsApi.codeInvalidBody, 'totalLimit 不能为负');
     }
 
-    // 可发送设备集：在线 + 可信 + 非黑名单 + 非待擦除 + socket 打开。
-    final List<String> deviceIds = _sendableDeviceIds();
-    if (deviceIds.isEmpty) {
+    final Set<String> sendable = _sendableDeviceIdSet();
+    final dynamic rawTargets = body['targetDeviceIds'];
+    List<String> targets;
+    if (rawTargets is List && rawTargets.isNotEmpty) {
+      targets = rawTargets.map((dynamic e) => '${e ?? ''}').toList();
+      final List<String> offline = <String>[
+        for (final String id in targets)
+          if (!sendable.contains(id)) id,
+      ];
+      if (offline.isNotEmpty) {
+        await _json(request.response, HttpStatus.conflict, <String, dynamic>{
+          'success': false,
+          'code': WpsApi.codeDeviceOffline,
+          'message': '目标手机已离线，请重新勾选',
+          'offlineDeviceIds': offline,
+        });
+        return;
+      }
+    } else if (rawTargets is List && rawTargets.isEmpty) {
+      await _json(request.response, HttpStatus.badRequest, <String, dynamic>{
+        'success': false,
+        'code': WpsApi.codeNoTargetDevice,
+        'message': '请至少选择一台在线手机',
+      });
+      return;
+    } else {
+      targets = sendable.toList();
+    }
+    if (targets.isEmpty) {
       await _json(request.response, HttpStatus.conflict, <String, dynamic>{
         'success': false,
-        'error': WpsApi.errorNoOnlineDevice,
+        'code': WpsApi.codeNoOnlinePhone,
         'message': '没有在线的手机，请先在手机端连接本机',
       });
       return;
     }
 
-    final String batchName = _wpsBatchName(body['batchName']);
-    final bool autoStart = body['autoStart'] is bool
-        ? body['autoStart'] as bool
-        : true;
-    final int stamp = DateTime.now().millisecondsSinceEpoch;
-    final String batchId = 'wps_$stamp';
-    final List<DialTaskItem> items = <DialTaskItem>[
-      for (final String phone in cleaned.accepted)
-        DialTaskItem(uid: '', phone: phone, name: ''),
-    ];
-    final List<List<DialTaskItem>> groups = distributeItems<DialTaskItem>(
-      items,
-      deviceIds.length,
+    final WpsPlanResult plan = validateAndPlan(
+      rawNumbers: numbers,
+      deviceIds: targets,
+      perPhoneLimit: perPhoneLimit,
+      roundsPerPhone: roundsPerPhone,
+      totalLimit: totalLimit,
     );
-    int sentDevices = 0;
-    for (int i = 0; i < deviceIds.length; i++) {
-      final List<DialTaskItem> group = groups[i];
-      if (group.isEmpty) continue;
-      final bool ok = sendDialTaskTo(
-        <String>[deviceIds[i]],
-        DialTask(
-          taskId: '${batchId}_$i',
-          batchName: batchName,
-          items: group,
-          autoStart: autoStart,
-        ),
-      );
-      if (ok) sentDevices++;
+    if (plan.limitExceeded) {
+      await _json(request.response, HttpStatus.badRequest, <String, dynamic>{
+        'success': false,
+        'code': WpsApi.codeLimitExceeded,
+        'message': '本次总数量超过所选手机容量（容量 ${plan.capacity}）',
+        'capacity': plan.capacity,
+      });
+      return;
     }
-    if (sentDevices == 0) {
+    if (plan.accepted.isEmpty) {
+      await _json(request.response, HttpStatus.badRequest, <String, dynamic>{
+        'success': false,
+        'code': WpsApi.codeEmptyNumbers,
+        'message': '没有有效号码（非法 ${plan.rejected.length}，重复 ${plan.duplicated}）',
+        'rejected': plan.rejected,
+      });
+      return;
+    }
+
+    final String batchName = _wpsBatchName(body['batchName']);
+    final bool autoStart =
+        body['autoStart'] is bool ? body['autoStart'] as bool : false;
+    final String batchId = 'wps_${DateTime.now().millisecondsSinceEpoch}';
+    final Set<String> sentDeviceSet = <String>{};
+    for (final WpsDevicePlan dp in plan.deviceTasks) {
+      for (int r = 0; r < dp.rounds.length; r++) {
+        final List<DialTaskItem> items = <DialTaskItem>[
+          for (final String phone in dp.rounds[r])
+            DialTaskItem(uid: '', phone: phone),
+        ];
+        if (items.isEmpty) continue;
+        final bool ok = sendDialTaskTo(
+          <String>[dp.deviceId],
+          DialTask(
+            taskId: '${batchId}_${_shortDeviceId(dp.deviceId)}_$r',
+            batchName: batchName,
+            items: items,
+            autoStart: autoStart,
+          ),
+        );
+        if (ok) sentDeviceSet.add(dp.deviceId);
+      }
+    }
+    if (sentDeviceSet.isEmpty) {
       await _json(request.response, HttpStatus.conflict, <String, dynamic>{
         'success': false,
-        'error': WpsApi.errorNoOnlineDevice,
+        'code': WpsApi.codeNoOnlinePhone,
         'message': '目标手机已离线',
       });
       return;
     }
-    final String extra = cleaned.rejected > 0
-        ? '，已过滤/超限 ${cleaned.rejected} 个'
-        : '';
+    final String extra =
+        plan.rejected.isNotEmpty ? '，已过滤非法 ${plan.rejected.length} 个' : '';
     await _json(request.response, HttpStatus.ok, <String, dynamic>{
       'success': true,
+      'code': WpsApi.codeOk,
       'batchId': batchId,
-      'accepted': cleaned.accepted.length,
-      'duplicated': cleaned.duplicated,
-      'rejected': cleaned.rejected,
-      'message': '已下发 ${cleaned.accepted.length} 个号码到 $sentDevices 台手机$extra',
+      'accepted': plan.accepted.length,
+      'duplicated': plan.duplicated,
+      'rejected': plan.rejected,
+      'message':
+          '已下发 ${plan.accepted.length} 个号码到 ${sentDeviceSet.length} 台手机$extra',
     });
   }
 
-  /// 当前可接收拨号任务的设备（在线、可信、非黑名单、非待擦除、socket 打开）。
-  List<String> _sendableDeviceIds() {
+  /// 校验失败时统一返回 400 + code。
+  Future<void> _wpsBad(HttpResponse response, String code, String message) =>
+      _json(response, HttpStatus.badRequest, <String, dynamic>{
+        'success': false,
+        'code': code,
+        'message': message,
+      });
+
+  int _intField(dynamic raw, int fallback) {
+    if (raw is int) return raw;
+    if (raw is num) return raw.toInt();
+    if (raw is String) return int.tryParse(raw.trim()) ?? fallback;
+    return fallback;
+  }
+
+  String _shortDeviceId(String id) => id.length >= 6 ? id.substring(0, 6) : id;
+
+  /// 当前可接收拨号任务的设备集合（在线、可信、非黑名单、非待擦除、socket 打开）。
+  Set<String> _sendableDeviceIdSet() {
     final Set<String> ids = <String>{};
     for (final PcDeviceSession session in _sessions.values) {
       if (session.socket.readyState != WebSocket.open) continue;
@@ -1885,7 +2017,7 @@ class PcHubServer {
       }
       ids.add(session.deviceId);
     }
-    return ids.toList(growable: false);
+    return ids;
   }
 
   /// WPS 批次名：优先用请求里的 batchName，否则按时间生成。

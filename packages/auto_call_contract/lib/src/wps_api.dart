@@ -17,6 +17,26 @@ class WpsApi {
   /// 请求来源标识。
   static const String sourceWps = 'wps';
 
+  /// 在线手机列表接口路径。
+  static const String devicesPath = '/api/wps/devices';
+
+  /// 鉴权方案（`Authorization: Bearer <token>`）。
+  static const String authScheme = 'Bearer';
+
+  // 统一响应 code 取值（与任务书一致）。
+  static const String codeOk = 'OK';
+  static const String codeEmptyNumbers = 'EMPTY_NUMBERS';
+  static const String codeNoOnlinePhone = 'NO_ONLINE_PHONE';
+  static const String codeNoTargetDevice = 'NO_TARGET_DEVICE';
+  static const String codeDeviceOffline = 'DEVICE_OFFLINE';
+  static const String codeInvalidToken = 'INVALID_TOKEN'; // security-ignore 错误码常量值，非真实凭据
+  static const String codeInvalidBody = 'INVALID_BODY';
+  static const String codeLimitExceeded = 'LIMIT_EXCEEDED';
+  static const String codeInternalError = 'INTERNAL_ERROR';
+
+  /// 非回环来源（403）时的附加 code，非任务书枚举但便于排错。
+  static const String codeNotLoopback = 'NOT_LOOPBACK';
+
   // 统一错误码（响应体 error 字段）。
   static const String errorInvalidBody = 'invalid_body';
   static const String errorInvalidToken =

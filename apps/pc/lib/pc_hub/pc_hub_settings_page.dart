@@ -352,7 +352,7 @@ class _PcHubSettingsPageState extends State<PcHubSettingsPage> {
             const SizedBox(height: 8),
             Text(
               '允许本机 WPS 表格把选中号码提交为拨号任务。仅本机回环可用，'
-              '请求需携带 Token；插件只选号与提交，不管理拨号队列。',
+              '请求需携带 Authorization: Bearer <Token>；插件只选号与提交，不管理拨号队列。',
               style: theme.textTheme.bodySmall?.copyWith(
                 color: theme.colorScheme.onSurfaceVariant,
               ),
@@ -364,7 +364,9 @@ class _PcHubSettingsPageState extends State<PcHubSettingsPage> {
                 Expanded(
                   child: SelectableText(
                     'http://127.0.0.1:${widget.server.port}'
-                    '${WpsApi.dialTaskPath}',
+                    '${WpsApi.dialTaskPath}\n'
+                    'http://127.0.0.1:${widget.server.port}'
+                    '${WpsApi.devicesPath}',
                   ),
                 ),
               ],
