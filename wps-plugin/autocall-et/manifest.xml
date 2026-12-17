@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<JsPlugin>
+  <ApiVersion>1.0.0</ApiVersion>
+  <Name>AutoCallEt</Name>
+  <Description>AutoCall 表格选号提交本地 PC Hub 拨号任务</Description>
+  <Functions>
+    <Uri>/functions.json</Uri>
+    <Namespace>AutoCallEt</Namespace>
+  </Functions>
+</JsPlugin>
