@@ -438,6 +438,7 @@ class _DialRunPageState extends ConsumerState<DialRunPage> {
       color: Colors.white,
       padding: const EdgeInsets.fromLTRB(18, 8, 18, 8),
       child: Row(
+        mainAxisAlignment: MainAxisAlignment.center,
         children: <Widget>[
           Text(
             '${runtime.countdown}',
@@ -452,41 +453,37 @@ class _DialRunPageState extends ConsumerState<DialRunPage> {
             '秒后自动拨打下一个',
             style: TextStyle(fontSize: 16, color: _textMain),
           ),
-          const Spacer(),
-          GestureDetector(
-            onTap: () => ref.read(dialEngineProvider.notifier).pause(),
-            child: const Column(
-              mainAxisSize: MainAxisSize.min,
-              children: <Widget>[
-                Icon(Icons.pause, size: 22, color: _accent),
-                SizedBox(height: 2),
-                Text('暂停', style: TextStyle(fontSize: 12, color: _accent)),
-              ],
-            ),
-          ),
         ],
       ),
     );
   }
 
   Widget _buildActions(DialRuntime runtime) {
+    final bool paused = runtime.paused;
     return SafeArea(
       top: false,
       child: Container(
         color: Colors.white,
-        padding: const EdgeInsets.fromLTRB(14, 10, 14, 10),
+        padding: const EdgeInsets.fromLTRB(8, 8, 8, 8),
         child: Row(
           mainAxisAlignment: MainAxisAlignment.spaceAround,
           children: <Widget>[
+            _circleAction(
+              Icons.refresh,
+              '重拨',
+              () => ref.read(dialEngineProvider.notifier).redial(),
+            ),
             _circleAction(
               Icons.stop,
               '停止',
               () => ref.read(dialEngineProvider.notifier).stop(),
             ),
             _circleAction(
-              Icons.refresh,
-              '重拨',
-              () => ref.read(dialEngineProvider.notifier).redial(),
+              paused ? Icons.play_arrow : Icons.pause,
+              paused ? '继续' : '暂停',
+              () => paused
+                  ? ref.read(dialEngineProvider.notifier).resume()
+                  : ref.read(dialEngineProvider.notifier).pause(),
             ),
             _circleAction(
               Icons.skip_next,
@@ -502,25 +499,25 @@ class _DialRunPageState extends ConsumerState<DialRunPage> {
   Widget _circleAction(IconData icon, String label, VoidCallback onTap) {
     return InkWell(
       onTap: onTap,
-      borderRadius: BorderRadius.circular(32),
+      borderRadius: BorderRadius.circular(28),
       child: Padding(
-        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
+        padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 4),
         child: Column(
           mainAxisSize: MainAxisSize.min,
           children: <Widget>[
             Container(
-              width: 56,
-              height: 56,
+              width: 48,
+              height: 48,
               decoration: const BoxDecoration(
                 color: _accent,
                 shape: BoxShape.circle,
               ),
-              child: Icon(icon, size: 28, color: Colors.white),
+              child: Icon(icon, size: 24, color: Colors.white),
             ),
-            const SizedBox(height: 6),
+            const SizedBox(height: 4),
             Text(
               label,
-              style: const TextStyle(fontSize: 13, color: _accent),
+              style: const TextStyle(fontSize: 12, color: _accent),
             ),
           ],
         ),

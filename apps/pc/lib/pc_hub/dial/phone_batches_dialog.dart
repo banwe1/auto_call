@@ -46,11 +46,46 @@ class _PhoneBatchesDialogState extends State<PhoneBatchesDialog> {
     );
   }
 
-  void _sendControl(PcDeviceSession session, String action) {
+  void _sendControl(
+    PcDeviceSession session,
+    String action, {
+    String batchId = '',
+  }) {
     final String taskId = session.status?.taskId ?? session.lastDialTaskId;
     widget.server.sendControlTo(<String>[
       session.deviceId,
-    ], DialControl(taskId: taskId, action: action));
+    ], DialControl(taskId: taskId, action: action, batchId: batchId));
+  }
+
+  /// 开始：有暂停/待启动任务则继续，否则选批次后按批次开始。
+  Future<void> _onStart(PcDeviceSession session) async {
+    final DialStatus? status = session.status;
+    if (status != null && (status.paused || status.phase == 'pending')) {
+      _sendControl(session, 'resume');
+      return;
+    }
+    if (session.batches.isEmpty) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('该手机暂无批次，请先点右上角刷新或在手机端建立批次')),
+      );
+      return;
+    }
+    final BatchSummary? picked = await showDialog<BatchSummary>(
+      context: context,
+      builder: (BuildContext ctx) => SimpleDialog(
+        title: const Text('选择要开始的批次'),
+        children: <Widget>[
+          for (final BatchSummary b in session.batches)
+            SimpleDialogOption(
+              onPressed: () => Navigator.of(ctx).pop(b),
+              child: Text('${b.name}（${b.dialed}/${b.total}）'),
+            ),
+        ],
+      ),
+    );
+    if (picked != null) {
+      _sendControl(session, 'start_batch', batchId: picked.id);
+    }
   }
 
   @override
@@ -108,7 +143,9 @@ class _PhoneBatchesDialogState extends State<PhoneBatchesDialog> {
         ? '暂无进度'
         : '${status.running ? (status.paused ? '已暂停' : '拨号中') : '空闲'}'
               ' · ${status.index}/${status.total}'
-              '${status.phase.trim().isEmpty ? '' : ' · ${status.phase}'}';
+              '${status.phase.trim().isEmpty ? '' : ' · ${status.phase}'}'
+              '${status.countdown > 0 ? ' · 倒计时 ${status.countdown}s' : ''}'
+              '${status.nextPhone.trim().isEmpty ? '' : ' · 下一个 ${status.nextPhone}'}';
     final String ackText = session.lastDialAccepted == null
         ? '尚未收到任务回执'
         : (session.lastDialAccepted == true
@@ -152,12 +189,24 @@ class _PhoneBatchesDialogState extends State<PhoneBatchesDialog> {
               spacing: 4,
               children: <Widget>[
                 TextButton(
+                  onPressed: () => _onStart(session),
+                  child: const Text('开始'),
+                ),
+                TextButton(
                   onPressed: () => _sendControl(session, 'pause'),
                   child: const Text('暂停'),
                 ),
                 TextButton(
                   onPressed: () => _sendControl(session, 'resume'),
                   child: const Text('继续'),
+                ),
+                TextButton(
+                  onPressed: () => _sendControl(session, 'redial'),
+                  child: const Text('重拨'),
+                ),
+                TextButton(
+                  onPressed: () => _sendControl(session, 'next'),
+                  child: const Text('下一个'),
                 ),
                 TextButton(
                   onPressed: () => _sendControl(session, 'stop'),

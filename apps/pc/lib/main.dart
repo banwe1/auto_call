@@ -2422,14 +2422,6 @@ class _PcHubHomePageState extends State<PcHubHomePage> {
     await _handleDeleteSelected();
   }
 
-  void _handleCopyRows() {
-    unawaited(_copyRows(cut: false));
-  }
-
-  void _handleCutRows() {
-    unawaited(_copyRows(cut: true));
-  }
-
   /// 批量移动到其它页签：勾选行改 tag（版本 +1），并写入撤销快照。
   Future<void> _moveCheckedToTag(String target) async {
     if (target == _activeTag) return;
@@ -3105,21 +3097,6 @@ class _PcHubHomePageState extends State<PcHubHomePage> {
         _toolbarDivider(),
         _toolbarGroup(<Widget>[
           _toolbarButton(
-            icon: Icons.copy_outlined,
-            label: '复制',
-            onPressed: _starting ? null : _handleCopyRows,
-          ),
-          _toolbarButton(
-            icon: Icons.content_cut,
-            label: '剪切',
-            onPressed: _starting ? null : _handleCutRows,
-          ),
-          _toolbarButton(
-            icon: Icons.content_paste,
-            label: '粘贴',
-            onPressed: _starting ? null : _handlePasteRows,
-          ),
-          _toolbarButton(
             icon: Icons.cleaning_services_outlined,
             label: '查重合并',
             onPressed: _starting ? null : _handleDedupe,
@@ -3223,7 +3200,7 @@ class _PcHubHomePageState extends State<PcHubHomePage> {
           ),
           _toolbarButton(
             icon: Icons.list_alt_outlined,
-            label: '手机批次',
+            label: '拨号控制台',
             onPressed: _requestBatches,
           ),
           _toolbarButton(

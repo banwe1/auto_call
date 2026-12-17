@@ -73,23 +73,32 @@ class DialTask {
   }
 }
 
-/// 拨号控制动作（暂停 / 继续 / 停止）。
+/// 拨号控制动作（暂停 / 继续 / 停止 / 下一个 / 重拨 / 按批次开始）。
 class DialControl {
-  const DialControl({required this.taskId, required this.action});
+  const DialControl({
+    required this.taskId,
+    required this.action,
+    this.batchId = '',
+  });
 
   final String taskId;
 
-  /// `pause` / `resume` / `stop`。
+  /// `pause` / `resume` / `stop` / `next` / `redial` / `start_batch`。
   final String action;
+
+  /// `start_batch` 时指定的手机本地批次编号；其余动作为空。
+  final String batchId;
 
   Map<String, dynamic> toJson() => <String, dynamic>{
         'taskId': taskId,
         'action': action,
+        if (batchId.isNotEmpty) 'batchId': batchId,
       };
 
   factory DialControl.fromJson(Map<String, dynamic> json) => DialControl(
         taskId: '${json['taskId'] ?? ''}',
         action: '${json['action'] ?? ''}',
+        batchId: '${json['batchId'] ?? ''}',
       );
 }
 
@@ -133,6 +142,8 @@ class DialStatus {
     this.total = 0,
     this.phase = '',
     this.lastPhone = '',
+    this.countdown = 0,
+    this.nextPhone = '',
     this.lastResult,
   });
 
@@ -144,6 +155,12 @@ class DialStatus {
   final int total;
   final String phase;
   final String lastPhone;
+
+  /// 距下次自动拨号的剩余秒数（倒计时阶段有效，其余为 0）。
+  final int countdown;
+
+  /// 下一个待拨号码（无则为空）。
+  final String nextPhone;
   final DialResult? lastResult;
 
   Map<String, dynamic> toJson() => <String, dynamic>{
@@ -155,6 +172,8 @@ class DialStatus {
         'total': total,
         'phase': phase,
         'lastPhone': lastPhone,
+        'countdown': countdown,
+        'nextPhone': nextPhone,
         if (lastResult != null) 'lastResult': lastResult!.toJson(),
       };
 
@@ -167,6 +186,8 @@ class DialStatus {
         total: (json['total'] as num?)?.toInt() ?? 0,
         phase: '${json['phase'] ?? ''}',
         lastPhone: '${json['lastPhone'] ?? ''}',
+        countdown: (json['countdown'] as num?)?.toInt() ?? 0,
+        nextPhone: '${json['nextPhone'] ?? ''}',
         lastResult: json['lastResult'] is Map
             ? DialResult.fromJson(
                 Map<String, dynamic>.from(json['lastResult'] as Map),

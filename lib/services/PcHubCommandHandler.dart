@@ -198,6 +198,15 @@ class PcHubCommandHandler {
   }
 
   Future<void> _onControl(contract.DialControl control) async {
+    final DialServiceEngine engine = _ref.read(dialEngineProvider.notifier);
+
+    // 按手机本地批次编号开始：新建本地任务，不受当前任务号约束。
+    if (control.action == 'start_batch') {
+      await _startBatchById(engine, control.batchId);
+      _sendStatus();
+      return;
+    }
+
     // 带 taskId 的控制只作用于当前任务，避免多设备/多任务时误停。
     if (control.taskId.isNotEmpty &&
         _taskId != null &&
@@ -206,7 +215,6 @@ class PcHubCommandHandler {
       return;
     }
 
-    final DialServiceEngine engine = _ref.read(dialEngineProvider.notifier);
     if (control.action == 'pause') {
       await engine.pause();
     } else if (control.action == 'resume') {
@@ -232,8 +240,51 @@ class PcHubCommandHandler {
       _pendingPhones = const <String>[];
       _statusTimer?.cancel();
       _statusTimer = null;
+    } else if (control.action == 'next') {
+      await engine.skipNext();
+    } else if (control.action == 'redial') {
+      await engine.redial();
     }
     _sendStatus();
+  }
+
+  /// 按手机本地批次编号装载号码并开始拨号（供 PC / WPS「开始-选批次」）。
+  Future<void> _startBatchById(
+    DialServiceEngine engine,
+    String batchId,
+  ) async {
+    if (batchId.isEmpty) return;
+    // 已有任务在拨时忽略，避免互相抢占。
+    if (_ref.read(dialEngineProvider).running) return;
+
+    final List<DialBatch> batches = _ref.read(batchProvider).valueOrNull ??
+        await _ref.read(batchServiceProvider).load();
+    DialBatch? target;
+    for (final DialBatch batch in batches) {
+      if (batch.id == batchId) {
+        target = batch;
+        break;
+      }
+    }
+    if (target == null) return;
+
+    final List<Customer> list = await _ref
+        .read(customerListProvider.notifier)
+        .customersOfBatch(batchId);
+    final List<String> phones = list
+        .map((Customer customer) => customer.phone)
+        .where((String phone) => phone.trim().isNotEmpty)
+        .toList(growable: false);
+    if (phones.isEmpty) return;
+
+    _taskId = '';
+    _batchId = batchId;
+    final bool started = await engine.start(batch: target, phones: phones);
+    if (started) {
+      _pendingBatch = null;
+      _pendingPhones = const <String>[];
+      _startStatusTimer();
+    }
   }
 
   Future<void> _onBatchQuery(String requestId) async {
@@ -272,7 +323,7 @@ class PcHubCommandHandler {
     _statusTimer?.cancel();
     _sendStatus();
     _statusTimer = Timer.periodic(
-      const Duration(seconds: 2),
+      const Duration(seconds: 1),
       (Timer _) => _sendStatus(),
     );
   }
@@ -292,6 +343,8 @@ class PcHubCommandHandler {
         total: pending ? _pendingPhones.length : runtime.total,
         phase: pending ? 'pending' : runtime.phase,
         lastPhone: runtime.phone ?? '',
+        countdown: runtime.countdown,
+        nextPhone: runtime.nextPhone ?? '',
         lastResult: last == null
             ? null
             : contract.DialResult(

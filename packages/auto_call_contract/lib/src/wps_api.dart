@@ -20,6 +20,12 @@ class WpsApi {
   /// 在线手机列表接口路径。
   static const String devicesPath = '/api/wps/devices';
 
+  /// 单机拨号控制接口路径（开始/暂停/继续/停止/重播/下一个）。
+  static const String dialControlPath = '/api/wps/dial-control';
+
+  /// 手机拨号实时状态（含倒计时）查询接口路径。
+  static const String statusPath = '/api/wps/status';
+
   /// 鉴权方案（`Authorization: Bearer <token>`）。
   static const String authScheme = 'Bearer';
 
@@ -29,7 +35,8 @@ class WpsApi {
   static const String codeNoOnlinePhone = 'NO_ONLINE_PHONE';
   static const String codeNoTargetDevice = 'NO_TARGET_DEVICE';
   static const String codeDeviceOffline = 'DEVICE_OFFLINE';
-  static const String codeInvalidToken = 'INVALID_TOKEN'; // security-ignore 错误码常量值，非真实凭据
+  static const String codeInvalidToken =
+      'INVALID_TOKEN'; // security-ignore 错误码常量值，非真实凭据
   static const String codeInvalidBody = 'INVALID_BODY';
   static const String codeLimitExceeded = 'LIMIT_EXCEEDED';
   static const String codeInternalError = 'INTERNAL_ERROR';

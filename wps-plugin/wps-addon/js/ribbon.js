@@ -18,6 +18,13 @@ function OnAction(control) {
                 760 * dpr, 640 * dpr, false
             );
             break;
+        case "btnControl":
+            window.Application.ShowDialog(
+                GetUrlPath() + "/ui/control.html",
+                "AutoCall · 拨号控制台",
+                600 * dpr, 640 * dpr, false
+            );
+            break;
         case "btnSettings":
             window.Application.ShowDialog(
                 GetUrlPath() + "/ui/settings.html",
