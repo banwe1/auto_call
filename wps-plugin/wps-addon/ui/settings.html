@@ -1,0 +1,75 @@
+<!DOCTYPE html>
+<html>
+<head>
+<meta charset="utf-8">
+<style>
+  body { font-family: "Microsoft YaHei", "Segoe UI", sans-serif; font-size: 13px; margin: 12px; color: #222; }
+  h3 { margin: 2px 0 12px; font-size: 15px; }
+  .f { margin: 8px 0; }
+  .f label { display: inline-block; width: 150px; color: #555; vertical-align: top; }
+  .f input[type=text], .f input[type=password], .f input[type=number], .f select { width: 300px; padding: 3px; }
+  .warn { color: #b60; font-size: 12px; margin-top: 4px; }
+  .footer { margin-top: 16px; }
+  #msg { margin-left: 10px; color: #07a; }
+</style>
+</head>
+<body>
+  <h3>AutoCall · 设置</h3>
+
+  <div class="f"><label>本机 Hub 地址</label><input id="hubUrl" type="text"></div>
+  <div class="f"><label>Token（可留空）</label><input id="token" type="password"></div>
+  <div class="warn">Token 以明文存于本机加载项存储，仅本机使用；如电脑端未启用 Token 请留空。</div>
+  <div class="f"><label>电话列（如 F,H,J）</label><input id="phoneColumns" type="text" placeholder="留空则按表头自动匹配 电话1/2/3"></div>
+  <div class="f"><label>姓名列（默认 E）</label><input id="nameColumn" type="text" placeholder="本模板姓名固定 E 列；留空则按表头(姓名/名称/客户/联系人)自动识别"></div>
+  <div class="f"><label>读取策略</label>
+    <select id="readStrategy">
+      <option value="prefer">优先电话1，缺失补电话2/3（每行一个号）</option>
+      <option value="merge">合并电话1/2/3（每行可多个号）</option>
+    </select>
+  </div>
+  <div class="f"><label>单台单次上限(0不限)</label><input id="per" type="number" min="0" max="1000"></div>
+  <div class="f"><label>每台发送次数(1-100)</label><input id="rounds" type="number" min="1" max="100"></div>
+  <div class="f"><label>本次总数量(0不限)</label><input id="total" type="number" min="0"></div>
+  <div class="f"><label>发送前确认</label><input id="confirm" type="checkbox"></div>
+
+  <div class="footer">
+    <button onclick="save()">保存</button>
+    <button onclick="closeWin()">关闭</button>
+    <span id="msg"></span>
+  </div>
+
+<script type="text/javascript" src="../js/util.js"></script>
+<script type="text/javascript" src="../js/config-store.js"></script>
+<script type="text/javascript">
+  var cfg = null;
+  function el(id) { return document.getElementById(id); }
+  function init() {
+    cfg = loadConfig();
+    el("hubUrl").value = cfg.hubUrl;
+    el("token").value = cfg.token;
+    el("phoneColumns").value = cfg.phoneColumns;
+    el("nameColumn").value = cfg.nameColumn || "";
+    el("readStrategy").value = cfg.readStrategy || "prefer";
+    el("per").value = cfg.perPhoneLimit;
+    el("rounds").value = cfg.roundsPerPhone;
+    el("total").value = cfg.totalLimit;
+    el("confirm").checked = !!cfg.confirmBeforeSend;
+  }
+  function save() {
+    cfg.hubUrl = (el("hubUrl").value || "").trim() || "http://127.0.0.1:47832";
+    cfg.token = (el("token").value || "").trim();
+    cfg.phoneColumns = (el("phoneColumns").value || "").trim();
+    cfg.nameColumn = (el("nameColumn").value || "").trim();
+    cfg.readStrategy = el("readStrategy").value;
+    cfg.perPhoneLimit = clampInt(el("per").value, 0, 1000, 10);
+    cfg.roundsPerPhone = clampInt(el("rounds").value, 1, 100, 1);
+    cfg.totalLimit = clampInt(el("total").value, 0, 1000000, 0);
+    cfg.confirmBeforeSend = el("confirm").checked;
+    saveConfig(cfg);
+    el("msg").textContent = "已保存";
+  }
+  function closeWin() { try { window.close(); } catch (e) {} }
+  window.onload = init;
+</script>
+</body>
+</html>

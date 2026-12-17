@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<JsPlugin>
+  <ApiVersion>1.0.0</ApiVersion>
+  <Name>autocall-wps</Name>
+  <Description>AutoCall WPS 表格加载项</Description>
+</JsPlugin>

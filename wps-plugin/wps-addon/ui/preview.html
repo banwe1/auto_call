@@ -1,0 +1,230 @@
+<!DOCTYPE html>
+<html>
+<head>
+<meta charset="utf-8">
+<style>
+  body { font-family: "Microsoft YaHei", "Segoe UI", sans-serif; font-size: 13px; margin: 10px; color: #222; }
+  h3 { margin: 2px 0 8px; font-size: 15px; }
+  .row { display: flex; gap: 12px; }
+  .box { border: 1px solid #ddd; border-radius: 6px; padding: 8px; }
+  .grow { flex: 1; }
+  .lbl { color: #555; }
+  label.dev { display: block; padding: 2px 0; }
+  label.dev.off { color: #bbb; }
+  table { border-collapse: collapse; width: 100%; }
+  th, td { border-bottom: 1px solid #eee; padding: 3px 6px; text-align: left; }
+  th { background: #f6f8fa; font-weight: 600; }
+  #numWrap { max-height: 260px; overflow: auto; }
+  .rm { font-size: 12px; }
+  #stats { margin-top: 8px; color: #333; font-weight: 600; }
+  #result { margin-top: 6px; min-height: 18px; color: #b00; white-space: pre-wrap; }
+  .footer { margin-top: 10px; display: flex; gap: 10px; align-items: center; }
+  input[type=number] { width: 90px; }
+  .msg { color: #888; }
+</style>
+</head>
+<body>
+  <h3>AutoCall · 预览并提交拨号任务</h3>
+  <div id="extractMsg" class="msg"></div>
+
+  <div class="row" style="margin-top:8px;">
+    <div class="box grow">
+      <div class="lbl">在线手机（离线置灰不可选）</div>
+      <div id="devMsg" class="msg"></div>
+      <div id="devices" style="max-height:130px;overflow:auto;margin-top:4px;"></div>
+    </div>
+    <div class="box" style="width:260px;">
+      <div class="lbl">数量与次数</div>
+      <div style="margin-top:6px;">单台单次上限(0不限)：<input id="per" type="number" min="0" max="1000"></div>
+      <div style="margin-top:6px;">每台发送次数(1-100)：<input id="rounds" type="number" min="1" max="100"></div>
+      <div style="margin-top:6px;">本次总数量(0不限)：<input id="total" type="number" min="0"></div>
+      <div id="stats"></div>
+    </div>
+  </div>
+
+  <div class="box" style="margin-top:10px;">
+    <div class="lbl">号码预览（可移除不发送的号码）</div>
+    <div id="numWrap">
+      <table>
+        <thead><tr><th style="width:44px;">序号</th><th>姓名</th><th>电话号码</th><th>来源列</th><th style="width:60px;">操作</th></tr></thead>
+        <tbody id="nums"></tbody>
+      </table>
+    </div>
+  </div>
+
+  <div class="footer">
+    <button id="submitBtn" onclick="submitTask()">确认发送</button>
+    <button onclick="closeWin()">关闭</button>
+    <span id="result"></span>
+  </div>
+
+<script type="text/javascript" src="../js/util.js"></script>
+<script type="text/javascript" src="../js/config-store.js"></script>
+<script type="text/javascript" src="../js/allocator.js"></script>
+<script type="text/javascript" src="../js/phone-extract.js"></script>
+<script type="text/javascript" src="../js/hub-client.js"></script>
+<script type="text/javascript">
+  var cfg = null, rows = [], devices = [];
+  function el(id) { return document.getElementById(id); }
+  function esc(s) { return (s || "").replace(/[&<>]/g, function (c) { return { "&": "&amp;", "<": "&lt;", ">": "&gt;" }[c]; }); }
+
+  function init() {
+    cfg = loadConfig();
+    var ex = extractPhones(window.Application, cfg);
+    rows = ex.rows || [];
+    el("extractMsg").textContent = ex.error ? ("读取提示：" + ex.error) : ("已提取 " + rows.length + " 个号码");
+    el("per").value = cfg.perPhoneLimit;
+    el("rounds").value = cfg.roundsPerPhone;
+    el("total").value = cfg.totalLimit;
+    el("per").oninput = updateStats;
+    el("rounds").oninput = updateStats;
+    el("total").oninput = updateStats;
+    renderNumbers();
+    updateStats();
+    loadDevices();
+  }
+
+  function loadDevices() {
+    el("devMsg").textContent = "正在获取在线手机…";
+    hubGetDevices(cfg).then(function (res) {
+      if (!res || (res.success === false && res.code !== "NO_ONLINE_PHONE")) {
+        var c = res && res.code;
+        el("devMsg").textContent = (c === "INVALID_TOKEN")
+          ? "电脑端未启用 Token 或 Token 不匹配，请在「设置」填写电脑端显示的 Token。"
+          : ("获取手机失败：" + ((res && (res.message || res.code)) || "未知"));
+        devices = [];
+      } else {
+        devices = (res && res.devices) ? res.devices : [];
+        el("devMsg").textContent = devices.length === 0 ? "无在线手机（请先在电脑端连接手机）" : "";
+      }
+      renderDevices();
+      updateStats();
+    });
+  }
+
+  function renderDevices() {
+    var box = el("devices");
+    box.innerHTML = "";
+    var last = (cfg.lastDeviceIds || "").split(/[,;]/).map(function (s) { return s.trim(); }).filter(Boolean);
+    devices.forEach(function (d) {
+      var label = document.createElement("label");
+      label.className = "dev" + (d.online ? "" : " off");
+      var cb = document.createElement("input");
+      cb.type = "checkbox";
+      cb.id = "dev_" + d.deviceId;
+      cb.value = d.deviceId;
+      cb.disabled = !d.online;
+      if (d.online && (last.length === 0 ? true : last.indexOf(d.deviceId) >= 0)) cb.checked = true;
+      cb.onchange = updateStats;
+      var sid = d.deviceId ? d.deviceId.substring(0, 8) : "";
+      label.appendChild(cb);
+      label.appendChild(document.createTextNode(" " + (d.alias || d.deviceId) + " [" + sid + "] " + (d.online ? "在线" : "离线")));
+      box.appendChild(label);
+    });
+  }
+
+  function selectedOnlineDevices() {
+    var out = [];
+    devices.forEach(function (d) {
+      if (d.online) {
+        var cb = el("dev_" + d.deviceId);
+        if (cb && cb.checked) out.push(d.deviceId);
+      }
+    });
+    return out;
+  }
+
+  function renderNumbers() {
+    var tb = el("nums");
+    while (tb.firstChild) tb.removeChild(tb.firstChild);
+    rows.forEach(function (r, i) {
+      var tr = document.createElement("tr");
+      function cell(text) {
+        var td = document.createElement("td");
+        td.textContent = text;
+        tr.appendChild(td);
+      }
+      cell(String(i + 1));
+      cell(r.name || "");
+      cell(r.phone || "");
+      cell(r.sourceColumn || "");
+      var td = document.createElement("td");
+      var b = document.createElement("button");
+      b.textContent = "移除"; b.className = "rm";
+      b.onclick = function () { rows.splice(i, 1); renderNumbers(); updateStats(); };
+      td.appendChild(b);
+      tr.appendChild(td);
+      tb.appendChild(tr);
+    });
+  }
+
+  function readNums() {
+    return {
+      per: parseInt(el("per").value || "0", 10),
+      rounds: parseInt(el("rounds").value || "1", 10),
+      total: parseInt(el("total").value || "0", 10)
+    };
+  }
+
+  function updateStats() {
+    var n = readNums();
+    var online = selectedOnlineDevices().length;
+    var avail = rows.length;
+    var cap = allocCapacity(n.per, n.rounds, online);
+    var planned = allocPlannedCount(avail, n.total, cap);
+    var capText = (cap === Number.MAX_SAFE_INTEGER) ? "不限" : String(cap);
+    el("stats").textContent = "已选在线手机：" + online + " 台 ｜ 总容量：" + capText + " ｜ 将发送：" + planned + " / 可用：" + avail;
+  }
+
+  function mapCode(res) {
+    if (!res) return "未知错误";
+    var c = res.code || "";
+    var m = {
+      INVALID_TOKEN: "Token 无效，请在“设置”中填写正确 Token",
+      NO_ONLINE_PHONE: "无在线手机",
+      NO_TARGET_DEVICE: "未选择目标手机",
+      DEVICE_OFFLINE: "所选手机已离线，请重选",
+      LIMIT_EXCEEDED: "超过容量限制",
+      INVALID_BODY: "请求参数不完整",
+      EMPTY_NUMBERS: "没有有效号码",
+      NETWORK: "无法连接本机 Hub"
+    };
+    return (m[c] || (res.message || c || "未知")) + "（" + c + "）";
+  }
+
+  function submitTask() {
+    if (!cfg.token) { el("result").textContent = "请先在「设置」填写电脑端显示的 Token。"; return; }
+    var n = readNums();
+    var ids = selectedOnlineDevices();
+    if (ids.length === 0) { el("result").textContent = "请至少勾选一台在线手机。"; return; }
+    if (rows.length === 0) { el("result").textContent = "没有可发送的号码。"; return; }
+    var cap = allocCapacity(n.per, n.rounds, ids.length);
+    if (n.total > 0 && cap !== Number.MAX_SAFE_INTEGER && n.total > cap) {
+      el("result").textContent = "本次总数量（" + n.total + "）超过所选手机容量（" + cap + "），请调整。";
+      return;
+    }
+    var payload = {
+      numbers: rows.map(function (r) { return r.phone; }),
+      source: "wps", autoStart: true, targetDeviceIds: ids,
+      perPhoneLimit: n.per, roundsPerPhone: n.rounds, totalLimit: n.total
+    };
+    el("submitBtn").disabled = true;
+    el("result").textContent = "提交中…";
+    hubSubmitDialTask(cfg, payload).then(function (res) {
+      el("submitBtn").disabled = false;
+      if (res && res.success) {
+        cfg.lastDeviceIds = ids.join(",");
+        saveConfig(cfg);
+        el("result").textContent = "提交成功：批次 " + (res.batchId || "") + "，受理 " + (res.accepted || 0) +
+          "，重复 " + (res.duplicated || 0) + "，拒绝 " + (((res.rejected && res.rejected.length) || 0));
+      } else {
+        el("result").textContent = "提交失败：" + mapCode(res);
+      }
+    });
+  }
+
+  function closeWin() { try { window.close(); } catch (e) {} }
+  window.onload = init;
+</script>
+</body>
+</html>
