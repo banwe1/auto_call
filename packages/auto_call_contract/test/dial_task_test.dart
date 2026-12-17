@@ -108,6 +108,12 @@ void main() {
     expect(SyncProtocol.msgDialStatus, 'dial_status');
     expect(SyncProtocol.msgBatchQuery, 'batch_query');
     expect(SyncProtocol.msgBatchList, 'batch_list');
+    expect(SyncProtocol.msgSyncMode, 'sync_mode');
+    expect(SyncProtocol.msgSyncModeAck, 'sync_mode_ack');
+    expect(SyncProtocol.msgSyncModeSet, 'sync_mode_set');
+    expect(SyncProtocol.syncModeAuto, 'auto');
+    expect(SyncProtocol.syncModeManual, 'manual');
+    expect(SyncProtocol.syncModes, <String>['auto', 'manual']);
   });
 
   test('CallBatch 同步实体 JSON round-trip 与冲突判定', () {

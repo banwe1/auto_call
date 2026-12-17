@@ -40,6 +40,7 @@ class PcHubAutoSync {
     Future<PcHubDeviceIdentity> Function()? loadIdentity,
     Future<int?> Function()? batteryLevelLoader,
     PcHubOutbox? outbox,
+    Future<void> Function(PcHubSyncMode mode, int version)? saveMode,
     PcHubLiveSync Function(Future<Uri> Function() endpoint)? liveSyncBuilder,
     this.interval = const Duration(minutes: 5),
     this.retryBase = const Duration(seconds: 30),
@@ -52,6 +53,7 @@ class PcHubAutoSync {
         _loadIdentity = loadIdentity,
         _batteryLevelLoader = batteryLevelLoader,
         _outbox = outbox ?? PcHubOutbox(),
+        _saveMode = saveMode,
         _createLive = liveSyncBuilder;
 
   final Future<PcHubSettings> Function() _loadSettings;
@@ -60,6 +62,7 @@ class PcHubAutoSync {
   final Future<PcHubDeviceIdentity> Function()? _loadIdentity;
   final Future<int?> Function()? _batteryLevelLoader;
   final PcHubOutbox _outbox;
+  final Future<void> Function(PcHubSyncMode mode, int version)? _saveMode;
   final PcHubLiveSync Function(Future<Uri> Function() endpoint)? _createLive;
 
   /// 长连接创建后回调（用于注入命令处理器）。
@@ -82,6 +85,13 @@ class PcHubAutoSync {
   final ValueNotifier<PcHubLiveStatus> liveStatus =
       ValueNotifier<PcHubLiveStatus>(PcHubLiveStatus.stopped);
 
+  /// 当前业务数据同步模式（auto/manual），供设置页监听。默认手动。
+  final ValueNotifier<PcHubSyncMode> syncMode =
+      ValueNotifier<PcHubSyncMode>(PcHubSyncMode.manual);
+
+  PcHubSyncMode _mode = PcHubSyncMode.manual;
+  int _modeVersion = 0;
+
   /// 长连接状态（未启用实时同步时为 null）。
   PcHubLiveSync? _live;
 
@@ -101,6 +111,9 @@ class PcHubAutoSync {
   int _failures = 0;
 
   bool get wipeBlocked => _wipeBlocked;
+
+  /// 最近一次成功同步的结果（推/拉计数），供界面提示。
+  PcHubSyncOutcome? get lastOutcome => _lastOutcome;
 
   /// 远程擦除期间阻断普通同步；可选拉取必须在置位前完成。
   void setWipeBlocked(bool value) {
@@ -138,6 +151,10 @@ class PcHubAutoSync {
 
     final PcHubSettings settings = await _loadSettings();
     if (_disposed) return;
+    // 每次（重）配置都从持久化读取当前模式，保证重连对齐最新值。
+    _mode = settings.syncMode;
+    _modeVersion = settings.syncModeVersion;
+    syncMode.value = _mode;
     if (!settings.paired) {
       phase.value = PcHubAutoSyncPhase.unpaired;
       return;
@@ -151,7 +168,8 @@ class PcHubAutoSync {
       onLiveCreated?.call(live);
       unawaited(live.start());
     }
-    _scheduleNext(interval);
+    // 仅自动模式才安排定时兜底同步；手动模式只保留长连接。
+    if (_mode == PcHubSyncMode.auto) _scheduleNext(interval);
   }
 
   void _onLiveStatusChanged() {
@@ -169,9 +187,49 @@ class PcHubAutoSync {
   }
 
   /// 收到远端变更（WebSocket 广播）后调用：去抖合并成一次同步。
+  /// 手动模式不自动同步，直接忽略广播。
   void notifyRemoteChanged() {
+    if (_mode != PcHubSyncMode.auto) return;
     _liveTimer?.cancel();
     _liveTimer = Timer(liveDebounce, () => unawaited(syncNow()));
+  }
+
+  /// 应用对端（PC）下发的模式：版本较新才生效，并回写持久化。
+  Future<void> applyPeerMode(String wireMode, int version) async {
+    if (_disposed) return;
+    if (version < _modeVersion) return; // 丢弃过期指令，保证“最新生效”
+    final PcHubSyncMode incoming = parsePcHubSyncMode(wireMode);
+    _mode = incoming;
+    _modeVersion = version;
+    syncMode.value = incoming;
+    await _saveMode?.call(incoming, version);
+    _applyModeScheduling();
+  }
+
+  /// 用户在手机端切换模式：本地立即生效，并上报 PC 持久化。
+  Future<void> setLocalMode(PcHubSyncMode mode) async {
+    if (_disposed) return;
+    final int version = DateTime.now().millisecondsSinceEpoch;
+    _mode = mode;
+    _modeVersion = version;
+    syncMode.value = mode;
+    await _saveMode?.call(mode, version);
+    _applyModeScheduling();
+    _live?.reportLocalMode(pcHubSyncModeToWire(mode), version);
+  }
+
+  /// 依据当前模式调整定时与去抖：auto 排定时，manual 全部取消。
+  void _applyModeScheduling() {
+    if (_mode == PcHubSyncMode.auto) {
+      if (phase.value != PcHubAutoSyncPhase.unpaired) {
+        _scheduleNext(interval);
+      }
+    } else {
+      _timer?.cancel();
+      _timer = null;
+      _liveTimer?.cancel();
+      _liveTimer = null;
+    }
   }
 
   /// PC 远程请求立即同步：执行一次并返回 ok 与本次推/拉实体数，用于回执。
@@ -236,7 +294,7 @@ class PcHubAutoSync {
       lastError.value = null;
       lastSyncedAt.value = DateTime.now();
       phase.value = PcHubAutoSyncPhase.ready;
-      _scheduleNext(interval);
+      if (_mode == PcHubSyncMode.auto) _scheduleNext(interval);
     } catch (error) {
       if (_disposed) return;
       _failures++;
@@ -248,7 +306,8 @@ class PcHubAutoSync {
         // 记录队列失败不影响重试安排。
       }
       if (_disposed) return;
-      _scheduleNext(_backoff());
+      // 手动模式不自动重试，等待用户下次手动 / 强制同步。
+      if (_mode == PcHubSyncMode.auto) _scheduleNext(_backoff());
     } finally {
       _syncing = false;
       if (_queued) {

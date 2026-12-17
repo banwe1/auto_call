@@ -70,6 +70,7 @@ class PcHubLiveSync {
     this.reconnectMax = const Duration(seconds: 60),
     this.onCommand,
     this.onSyncRequest,
+    this.onSyncMode,
     this.onWipeRequest,
     Future<String> Function()? deviceIdLoader,
     Future<String> Function()? deviceNameLoader,
@@ -107,6 +108,9 @@ class PcHubLiveSync {
 
   /// PC 请求手机立即执行 Push + Pull；返回 ok 与本次推/拉条数用于回执。
   Future<({bool ok, int pushed, int pulled})> Function()? onSyncRequest;
+
+  /// PC 下发同步模式变更（auto / manual）；回调负责持久化与应用。
+  Future<void> Function(String mode, int version)? onSyncMode;
 
   /// PC 下发远程擦除；处理器负责暂停同步、执行擦除并回执。
   Future<void> Function(Map<String, dynamic> message)? onWipeRequest;
@@ -318,7 +322,23 @@ class PcHubLiveSync {
       });
       return;
     }
-    if (type == SyncProtocol.msgHelloAck) return;
+    if (type == SyncProtocol.msgHelloAck) {
+      // 握手回执可携带 PC 记录的同步模式，手机重连即对齐。
+      final String mode = '${body['syncMode'] ?? ''}'.trim();
+      final int version = (body['syncModeVersion'] as num?)?.toInt() ?? 0;
+      if (mode == SyncProtocol.syncModeAuto ||
+          mode == SyncProtocol.syncModeManual) {
+        final Future<void> Function(String, int)? handler = onSyncMode;
+        if (handler != null) {
+          unawaited(
+            handler(mode, version).catchError((Object error, StackTrace stack) {
+              debugPrint('PcHub sync mode apply (hello) failed: $error');
+            }),
+          );
+        }
+      }
+      return;
+    }
     if (type == SyncProtocol.msgWipeRequest) {
       final Future<void> Function(Map<String, dynamic>)? wipe = onWipeRequest;
       if (wipe != null) {
@@ -332,6 +352,10 @@ class PcHubLiveSync {
     }
     if (type == SyncProtocol.msgSyncRequest) {
       unawaited(_handleSyncRequest(body));
+      return;
+    }
+    if (type == SyncProtocol.msgSyncMode) {
+      _handleSyncMode(body);
       return;
     }
     if (type == SyncProtocol.msgDialTask ||
@@ -377,6 +401,38 @@ class PcHubLiveSync {
       'ok': ok,
       'pushed': pushed,
       'pulled': pulled,
+    });
+  }
+
+  /// 处理 PC 下发的同步模式变更：应用并回执。
+  void _handleSyncMode(Map<String, dynamic> message) {
+    final String mode = '${message['mode'] ?? ''}'.trim();
+    final int version = (message['version'] as num?)?.toInt() ?? 0;
+    if (mode == SyncProtocol.syncModeAuto ||
+        mode == SyncProtocol.syncModeManual) {
+      final Future<void> Function(String, int)? handler = onSyncMode;
+      if (handler != null) {
+        unawaited(
+          handler(mode, version).catchError((Object error, StackTrace stack) {
+            debugPrint('PcHub sync mode apply failed: $error');
+          }),
+        );
+      }
+    }
+    sendMessage(<String, dynamic>{
+      'type': SyncProtocol.msgSyncModeAck,
+      'mode': mode,
+      'version': version,
+      if (message['requestId'] != null) 'requestId': message['requestId'],
+    });
+  }
+
+  /// 手机用户切换模式后上报 PC（双向同步，按版本取最新生效）。
+  void reportLocalMode(String mode, int version) {
+    sendMessage(<String, dynamic>{
+      'type': SyncProtocol.msgSyncModeSet,
+      'mode': mode,
+      'version': version,
     });
   }
 

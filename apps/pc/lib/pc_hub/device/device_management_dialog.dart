@@ -114,6 +114,41 @@ class _DeviceManagementDialogState extends State<DeviceManagementDialog> {
     );
   }
 
+  Future<void> _changeMode(PcDeviceRecord record, String mode) async {
+    final bool ok = await _server.setDeviceSyncMode(record.deviceId, mode);
+    if (!ok || !mounted) return;
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(
+        content: Text(
+          mode == SyncProtocol.syncModeAuto ? '已切换为自动同步' : '已切换为手动同步',
+        ),
+      ),
+    );
+  }
+
+  Widget _buildModeMenu(PcDeviceRecord record) {
+    final bool auto = record.syncMode == SyncProtocol.syncModeAuto;
+    return PopupMenuButton<String>(
+      tooltip: '同步模式',
+      initialValue: record.syncMode,
+      onSelected: (String mode) => unawaited(_changeMode(record, mode)),
+      itemBuilder: (BuildContext _) => const <PopupMenuEntry<String>>[
+        PopupMenuItem<String>(
+          value: SyncProtocol.syncModeAuto,
+          child: Text('自动同步'),
+        ),
+        PopupMenuItem<String>(
+          value: SyncProtocol.syncModeManual,
+          child: Text('手动同步'),
+        ),
+      ],
+      child: Chip(
+        label: Text(auto ? '自动' : '手动'),
+        visualDensity: VisualDensity.compact,
+      ),
+    );
+  }
+
   Future<void> _reconnect(PcDeviceRecord record) async {
     final bool online = await _server.refreshDeviceSession(record.deviceId);
     if (!mounted) return;
@@ -450,6 +485,7 @@ class _DeviceManagementDialogState extends State<DeviceManagementDialog> {
             trailing: Wrap(
               spacing: 4,
               children: <Widget>[
+                if (record != null) _buildModeMenu(record),
                 TextButton.icon(
                   onPressed: syncing
                       ? null
@@ -538,6 +574,7 @@ class _DeviceManagementDialogState extends State<DeviceManagementDialog> {
               child: Text(online ? '刷新会话' : '重连'),
             ),
           );
+          actions.add(_buildModeMenu(record));
           actions.add(
             TextButton(
               onPressed: online ? null : () => unawaited(_delete(record)),

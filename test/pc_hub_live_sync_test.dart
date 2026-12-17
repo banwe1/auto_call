@@ -146,6 +146,48 @@ void main() {
     expect(ack['pulled'], 2);
   });
 
+  test('接收 sync_mode 下发时回调并回执，reportLocalMode 发送上报', () async {
+    final _FakeSocket socket = _FakeSocket();
+    final List<(String, int)> applied = <(String, int)>[];
+    final PcHubLiveSync sync = PcHubLiveSync(
+      endpoint: () async => Uri.parse('ws://127.0.0.1:1/ws'),
+      onRecords: (List<CustomerSyncRecord> records) async {},
+      connect: (Uri uri) async => socket,
+      heartbeat: const Duration(seconds: 30),
+      onSyncMode: (String mode, int version) async {
+        applied.add((mode, version));
+      },
+    );
+    addTearDown(sync.dispose);
+
+    await sync.start();
+    socket.controller.add(
+      jsonEncode(<String, dynamic>{
+        'type': SyncProtocol.msgSyncMode,
+        'mode': SyncProtocol.syncModeAuto,
+        'version': 123,
+        'requestId': 'm-1',
+      }),
+    );
+    await Future<void>.delayed(const Duration(milliseconds: 20));
+    expect(applied, <(String, int)>[(SyncProtocol.syncModeAuto, 123)]);
+    final Map<String, dynamic> ack = socket.sent
+        .map((String raw) => jsonDecode(raw) as Map<String, dynamic>)
+        .firstWhere((Map<String, dynamic> body) =>
+            body['type'] == SyncProtocol.msgSyncModeAck);
+    expect(ack['mode'], SyncProtocol.syncModeAuto);
+    expect(ack['version'], 123);
+    expect(ack['requestId'], 'm-1');
+
+    sync.reportLocalMode(SyncProtocol.syncModeManual, 456);
+    final Map<String, dynamic> set = socket.sent
+        .map((String raw) => jsonDecode(raw) as Map<String, dynamic>)
+        .firstWhere((Map<String, dynamic> body) =>
+            body['type'] == SyncProtocol.msgSyncModeSet);
+    expect(set['mode'], SyncProtocol.syncModeManual);
+    expect(set['version'], 456);
+  });
+
   test('收到 wipe_request 时交给远程擦除处理器', () async {
     final _FakeSocket socket = _FakeSocket();
     final List<Map<String, dynamic>> handled = <Map<String, dynamic>>[];

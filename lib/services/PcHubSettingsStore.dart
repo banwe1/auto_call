@@ -4,6 +4,20 @@ import 'package:auto_call_contract/auto_call_contract.dart';
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
+/// 业务数据同步模式：自动（广播 + 定时自动同步）与手动（仅手动 / 强制时同步）。
+enum PcHubSyncMode { auto, manual }
+
+/// 解析持久化 / 网络传输的同步模式字符串；非法值回退手动（默认）。
+PcHubSyncMode parsePcHubSyncMode(String? raw) =>
+    (raw ?? '').trim().toLowerCase() == SyncProtocol.syncModeAuto
+        ? PcHubSyncMode.auto
+        : PcHubSyncMode.manual;
+
+/// 同步模式转网络传输字符串。
+String pcHubSyncModeToWire(PcHubSyncMode mode) => mode == PcHubSyncMode.auto
+    ? SyncProtocol.syncModeAuto
+    : SyncProtocol.syncModeManual;
+
 /// 手机端本机身份：UUID 持久化，名称可编辑。
 class PcHubDeviceIdentity {
   const PcHubDeviceIdentity({required this.deviceId, required this.name});
@@ -107,6 +121,8 @@ class PcHubSettings {
     this.lastSyncAt,
     this.serverDeviceId,
     this.serverName,
+    this.syncMode = PcHubSyncMode.manual,
+    this.syncModeVersion = 0,
   });
 
   final String? baseUrl;
@@ -114,6 +130,12 @@ class PcHubSettings {
   final DateTime? lastSyncAt;
   final String? serverDeviceId;
   final String? serverName;
+
+  /// 业务数据同步模式，默认手动。
+  final PcHubSyncMode syncMode;
+
+  /// 模式版本（毫秒时间戳），用于两端按“最新生效”合并。
+  final int syncModeVersion;
 
   bool get paired =>
       baseUrl != null &&
@@ -139,6 +161,8 @@ class PcHubSettingsStore {
   static const String _keyDeviceName = 'pc_hub_device_name';
   static const String _keyRecentServers = 'pc_hub_recent_servers_v1';
   static const String _keyBlacklist = 'pc_hub_blacklist_v1';
+  static const String _keySyncMode = 'pc_hub_sync_mode_v1';
+  static const String _keySyncModeVersion = 'pc_hub_sync_mode_version_v1';
   static const String _credentialKey = 'pc_hub_credential_v1';
   static const int _maxRecent = 20;
 
@@ -155,6 +179,8 @@ class PcHubSettingsStore {
           DateTime.tryParse(prefs.getString(_keyLastSync) ?? '')?.toLocal(),
       serverDeviceId: prefs.getString(_keyServerDeviceId),
       serverName: prefs.getString(_keyServerName),
+      syncMode: parsePcHubSyncMode(prefs.getString(_keySyncMode)),
+      syncModeVersion: prefs.getInt(_keySyncModeVersion) ?? 0,
     );
   }
 
@@ -204,6 +230,15 @@ class PcHubSettingsStore {
 
   Future<void> saveToken(String token) =>
       _secure.write(key: _credentialKey, value: token);
+
+  /// 持久化同步模式；[version] 为空时保持已有版本不变。
+  Future<void> saveSyncMode(PcHubSyncMode mode, {int? version}) async {
+    final SharedPreferences prefs = await _preferences();
+    await prefs.setString(_keySyncMode, pcHubSyncModeToWire(mode));
+    if (version != null) {
+      await prefs.setInt(_keySyncModeVersion, version);
+    }
+  }
 
   Future<void> saveLastSyncAt(DateTime? at) async {
     final SharedPreferences prefs = await _preferences();
@@ -367,6 +402,8 @@ class PcHubSettingsStore {
     await prefs.remove(_keyLastSync);
     await prefs.remove(_keyServerDeviceId);
     await prefs.remove(_keyServerName);
+    await prefs.remove(_keySyncMode);
+    await prefs.remove(_keySyncModeVersion);
     await _secure.delete(key: _credentialKey);
   }
 

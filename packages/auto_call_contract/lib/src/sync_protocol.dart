@@ -78,6 +78,20 @@ class SyncProtocol {
   /// 上行：手机完成强制同步后的回执。
   static const String msgSyncRequestAck = 'sync_request_ack';
 
+  /// 下行：PC 通知手机切换业务数据同步模式（auto / manual）。
+  static const String msgSyncMode = 'sync_mode';
+
+  /// 上行：手机确认已应用同步模式（回执）。
+  static const String msgSyncModeAck = 'sync_mode_ack';
+
+  /// 上行：手机用户切换模式后上报 PC（双向同步，按版本取最新生效）。
+  static const String msgSyncModeSet = 'sync_mode_set';
+
+  /// 同步模式取值：自动（广播+定时自动同步）与手动（仅手动/强制时同步）。
+  static const String syncModeAuto = 'auto';
+  static const String syncModeManual = 'manual';
+  static const List<String> syncModes = <String>[syncModeAuto, syncModeManual];
+
   /// 下行：PC 请求手机擦除本地业务数据与配对信息。
   static const String msgWipeRequest = 'wipe_request';
 

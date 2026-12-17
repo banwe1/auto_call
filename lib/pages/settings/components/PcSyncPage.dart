@@ -47,6 +47,7 @@ class _PcSyncPageState extends ConsumerState<PcSyncPage> {
   bool _busy = false;
   bool _uploading = false;
   bool _pulling = false;
+  bool _instantSyncing = false;
   int _pendingUpload = 0;
   bool _searching = false;
   bool _searched = false;
@@ -191,6 +192,43 @@ class _PcSyncPageState extends ConsumerState<PcSyncPage> {
       _fail('获取失败：$error');
     } finally {
       if (mounted) setState(() => _pulling = false);
+    }
+  }
+
+  /// 立即同步：一键执行一次增量 Push + Pull，完成后保持原模式。
+  Future<void> _instantSync() async {
+    if (_instantSyncing || _busy) return;
+    setState(() {
+      _instantSyncing = true;
+      _error = null;
+      _info = null;
+    });
+    try {
+      await _autoSync.syncNow();
+      await _refreshPending();
+      await _reload();
+      if (!mounted) return;
+      final String? err = _autoSync.lastError.value;
+      if (err != null) {
+        _fail('立即同步失败：$err');
+        return;
+      }
+      final outcome = _autoSync.lastOutcome;
+      final int pushed = (outcome?.pushed ?? 0) +
+          (outcome?.batchesPushed ?? 0) +
+          (outcome?.callsPushed ?? 0);
+      final int pulled = (outcome?.pulled ?? 0) +
+          (outcome?.batchesPulled ?? 0) +
+          (outcome?.callsPulled ?? 0);
+      final String summary = (pushed == 0 && pulled == 0)
+          ? '已是最新数据'
+          : '同步完成：上传 $pushed 条、更新 $pulled 条';
+      setState(() => _info = summary);
+      CommonToast.success(summary, context: context);
+    } catch (error) {
+      _fail('立即同步失败：$error');
+    } finally {
+      if (mounted) setState(() => _instantSyncing = false);
     }
   }
 
@@ -717,6 +755,7 @@ class _PcSyncPageState extends ConsumerState<PcSyncPage> {
               _autoSync.phase,
               _autoSync.liveStatus,
               _autoSync.lastSyncedAt,
+              _autoSync.syncMode,
             ]),
             builder: (BuildContext _, Widget? __) =>
                 _buildStatusCard(theme, settings, paired),
@@ -934,6 +973,7 @@ class _PcSyncPageState extends ConsumerState<PcSyncPage> {
                 label: const Text('配对'),
               ),
             ),
+          if (paired) _buildModeCard(theme),
           if (paired)
             Align(
               alignment: Alignment.centerRight,
@@ -1124,14 +1164,71 @@ class _PcSyncPageState extends ConsumerState<PcSyncPage> {
     );
   }
 
+  Widget _buildModeCard(ThemeData theme) {
+    return Card(
+      margin: const EdgeInsets.only(top: 12),
+      child: Padding(
+        padding: const EdgeInsets.all(12),
+        child: Column(
+          children: <Widget>[
+            ValueListenableBuilder<PcHubSyncMode>(
+              valueListenable: _autoSync.syncMode,
+              builder: (BuildContext _, PcHubSyncMode mode, Widget? __) {
+                final bool auto = mode == PcHubSyncMode.auto;
+                return SwitchListTile(
+                  contentPadding: EdgeInsets.zero,
+                  title: const Text('自动同步'),
+                  subtitle: Text(
+                    auto ? '自动接收电脑变更并定时同步' : '手动模式：点「立即同步」才上传/拉取',
+                  ),
+                  value: auto,
+                  onChanged: _busy
+                      ? null
+                      : (bool value) {
+                          unawaited(
+                            _autoSync.setLocalMode(
+                              value ? PcHubSyncMode.auto : PcHubSyncMode.manual,
+                            ),
+                          );
+                        },
+                );
+              },
+            ),
+            const SizedBox(height: 4),
+            SizedBox(
+              width: double.infinity,
+              child: FilledButton.icon(
+                onPressed: (_busy || _instantSyncing) ? null : _instantSync,
+                icon: _instantSyncing
+                    ? const SizedBox(
+                        width: 16,
+                        height: 16,
+                        child: CircularProgressIndicator(
+                          strokeWidth: 2,
+                          color: Colors.white,
+                        ),
+                      )
+                    : const Icon(Icons.sync),
+                label: Text(
+                  _pendingUpload > 0 ? '立即同步（待上传 $_pendingUpload）' : '立即同步',
+                ),
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
   (String, Color) _autoSyncBadge(bool paired) {
     if (!paired) return ('未配对', Colors.orange);
     final PcHubAutoSyncPhase phase = _autoSync.phase.value;
     final PcHubLiveStatus live = _autoSync.liveStatus.value;
+    final bool auto = _autoSync.syncMode.value == PcHubSyncMode.auto;
     if (phase == PcHubAutoSyncPhase.syncing) return ('同步中', Colors.blue);
     if (phase == PcHubAutoSyncPhase.retrying) return ('同步失败', Colors.red);
     if (live == PcHubLiveStatus.offline) return ('重连中', Colors.orange);
-    return ('自动同步已开启', Colors.green);
+    return auto ? ('自动同步已开启', Colors.green) : ('手动同步模式', Colors.blueGrey);
   }
 
   String _statusSubtitle(PcHubSettings? settings) {

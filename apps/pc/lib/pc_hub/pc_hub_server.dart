@@ -1253,6 +1253,23 @@ class PcHubServer {
       _notifyDevices();
       return;
     }
+    if (type == SyncProtocol.msgSyncModeSet) {
+      // 手机用户切换模式后上报，PC 侧持久化为权威记录。
+      final PcDeviceSession? session = _sessions[socket];
+      final String deviceId = session?.deviceId ?? auth.deviceId;
+      final String mode = '${body['mode'] ?? ''}'.trim();
+      final int version = (body['version'] as num?)?.toInt() ?? 0;
+      if (mode == SyncProtocol.syncModeAuto ||
+          mode == SyncProtocol.syncModeManual) {
+        await deviceRegistry.setSyncMode(deviceId, mode, version: version);
+        _notifyDevices();
+      }
+      return;
+    }
+    if (type == SyncProtocol.msgSyncModeAck) {
+      // 模式回执无需额外处理：手机已应用并持久化。
+      return;
+    }
     if (type == SyncProtocol.msgHello) {
       final PcHubAuthContext? auth = _socketAuth[socket];
       if (auth == null) {
@@ -1304,6 +1321,8 @@ class PcHubServer {
           'protocol': SyncProtocol.version,
           'port': port,
           'trusted': true,
+          'syncMode': record.syncMode,
+          'syncModeVersion': record.syncModeVersion,
           'serverTime': DateTime.now().toUtc().toIso8601String(),
         }),
       );
@@ -1435,6 +1454,36 @@ class PcHubServer {
     return sent;
   }
 
+  /// PC 端切换某设备的业务同步模式：持久化，并在设备在线时实时下发。
+  /// 离线时仅更新记录，手机下次 hello 握手会拿到最新模式。
+  Future<bool> setDeviceSyncMode(
+    String deviceId,
+    String mode, {
+    int? version,
+  }) async {
+    final String safeMode = mode == SyncProtocol.syncModeAuto
+        ? SyncProtocol.syncModeAuto
+        : SyncProtocol.syncModeManual;
+    final int v = version ?? DateTime.now().millisecondsSinceEpoch;
+    final bool ok =
+        await deviceRegistry.setSyncMode(deviceId, safeMode, version: v);
+    if (!ok) return false;
+    for (final PcDeviceSession session in _sessions.values) {
+      if (session.deviceId != deviceId) continue;
+      final WebSocket socket = session.socket;
+      if (socket.readyState != WebSocket.open) continue;
+      socket.add(
+        jsonEncode(<String, dynamic>{
+          'type': SyncProtocol.msgSyncMode,
+          'mode': safeMode,
+          'version': v,
+        }),
+      );
+    }
+    _notifyDevices();
+    return true;
+  }
+
   /// 发起远程擦除：在线立即下发，离线记录待执行。
   Future<PcRemoteWipeDispatchResult> requestRemoteWipe(
     String deviceId, {
@@ -1563,6 +1612,7 @@ class PcHubServer {
           'ts': DateTime.now().toUtc().toIso8601String(),
         }),
       );
+      final PcDeviceRecord? rec = deviceRegistry.byDeviceId(deviceId);
       session.socket.add(
         jsonEncode(<String, dynamic>{
           'type': SyncProtocol.msgHelloAck,
@@ -1571,6 +1621,8 @@ class PcHubServer {
           'protocol': SyncProtocol.version,
           'port': port,
           'trusted': true,
+          if (rec != null) 'syncMode': rec.syncMode,
+          if (rec != null) 'syncModeVersion': rec.syncModeVersion,
           'serverTime': DateTime.now().toUtc().toIso8601String(),
         }),
       );

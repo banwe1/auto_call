@@ -152,6 +152,8 @@ final pcHubAutoSyncProvider = Provider<PcHubAutoSync>((ref) {
     loadIdentity: store.loadIdentity,
     batteryLevelLoader: DeviceTelemetry.batteryLevel,
     outbox: outbox,
+    saveMode: (PcHubSyncMode mode, int version) =>
+        store.saveSyncMode(mode, version: version),
     liveSyncBuilder: (Future<Uri> Function() endpoint) => PcHubLiveSync(
       endpoint: endpoint,
       deviceIdLoader: () async => (await store.loadIdentity()).deviceId,
@@ -161,6 +163,8 @@ final pcHubAutoSyncProvider = Provider<PcHubAutoSync>((ref) {
         coordinator.notifyRemoteChanged();
       },
       onSyncRequest: () => coordinator.forceSync(),
+      onSyncMode: (String mode, int version) =>
+          coordinator.applyPeerMode(mode, version),
     ),
     onLiveCreated: (PcHubLiveSync live) {
       final PcHubCommandHandler handler = PcHubCommandHandler(

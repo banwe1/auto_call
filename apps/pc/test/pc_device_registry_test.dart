@@ -136,6 +136,50 @@ void main() {
       expect(registry.byDeviceId(deviceId)!.hasPendingWipe, isFalse);
       registry.dispose();
     });
+
+    test('同步模式默认 manual，可切换并持久化', () async {
+      final InMemoryPcHubDeviceRegistryStorage storage =
+          InMemoryPcHubDeviceRegistryStorage();
+      final PcHubDeviceRegistry registry = PcHubDeviceRegistry(
+        storage: storage,
+        identityMirror: InMemoryPcHubIdentityMirror(),
+      );
+      await registry.load();
+      final String deviceId = generateDeviceUuidV4();
+      await registry.approve(deviceId, alias: '同步手机', ip: '10.0.0.9');
+
+      // 新设备默认手动。
+      expect(
+        registry.byDeviceId(deviceId)!.syncMode,
+        SyncProtocol.syncModeManual,
+      );
+
+      final bool ok = await registry.setSyncMode(
+        deviceId,
+        SyncProtocol.syncModeAuto,
+        version: 100,
+      );
+      expect(ok, isTrue);
+      expect(
+        registry.byDeviceId(deviceId)!.syncMode,
+        SyncProtocol.syncModeAuto,
+      );
+      expect(registry.byDeviceId(deviceId)!.syncModeVersion, 100);
+      await registry.saveNow();
+
+      final PcHubDeviceRegistry reloaded = PcHubDeviceRegistry(
+        storage: storage,
+        identityMirror: InMemoryPcHubIdentityMirror(),
+      );
+      await reloaded.load();
+      expect(
+        reloaded.byDeviceId(deviceId)!.syncMode,
+        SyncProtocol.syncModeAuto,
+      );
+      expect(reloaded.byDeviceId(deviceId)!.syncModeVersion, 100);
+      reloaded.dispose();
+      registry.dispose();
+    });
   });
 
   group('PcHubDeviceTokenStore', () {

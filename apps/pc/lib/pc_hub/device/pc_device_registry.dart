@@ -67,6 +67,8 @@ class PcDeviceRecord {
     this.wipeRequestedAt,
     this.wipeId,
     this.wipeError,
+    this.syncMode = SyncProtocol.syncModeManual,
+    this.syncModeVersion = 0,
   });
 
   final String deviceId;
@@ -86,6 +88,12 @@ class PcDeviceRecord {
   final DateTime? wipeRequestedAt;
   final String? wipeId;
   final String? wipeError;
+
+  /// 业务数据同步模式：auto / manual（默认 manual）。
+  final String syncMode;
+
+  /// 模式版本（毫秒时间戳），两端按最新生效合并。
+  final int syncModeVersion;
 
   bool get hasPendingWipe =>
       wipeStatus == PcDeviceWipeStatus.pending ||
@@ -113,6 +121,8 @@ class PcDeviceRecord {
     DateTime? wipeRequestedAt,
     String? wipeId,
     String? wipeError,
+    String? syncMode,
+    int? syncModeVersion,
   }) => PcDeviceRecord(
     deviceId: deviceId,
     alias: alias ?? this.alias,
@@ -127,6 +137,8 @@ class PcDeviceRecord {
     wipeRequestedAt: wipeRequestedAt ?? this.wipeRequestedAt,
     wipeId: wipeId ?? this.wipeId,
     wipeError: wipeError ?? this.wipeError,
+    syncMode: syncMode ?? this.syncMode,
+    syncModeVersion: syncModeVersion ?? this.syncModeVersion,
   );
 
   Map<String, dynamic> toJson() => <String, dynamic>{
@@ -136,6 +148,8 @@ class PcDeviceRecord {
     'lastConnectedAt': lastConnectedAt?.toUtc().toIso8601String(),
     'isTrusted': isTrusted,
     'isBlacklisted': isBlacklisted,
+    'syncMode': syncMode,
+    'syncModeVersion': syncModeVersion,
     'meta': <String, dynamic>{
       'lastReportedName': lastReportedName,
       'nameIsCustom': nameIsCustom,
@@ -166,6 +180,10 @@ class PcDeviceRecord {
       lastConnectedAt: DateTime.tryParse('${json['lastConnectedAt'] ?? ''}'),
       isTrusted: json['isTrusted'] == true,
       isBlacklisted: json['isBlacklisted'] == true,
+      syncMode: '${json['syncMode'] ?? ''}'.trim() == SyncProtocol.syncModeAuto
+          ? SyncProtocol.syncModeAuto
+          : SyncProtocol.syncModeManual,
+      syncModeVersion: (json['syncModeVersion'] as num?)?.toInt() ?? 0,
       lastReportedName: (meta['lastReportedName'] as String?)?.trim(),
       nameIsCustom: meta['nameIsCustom'] == true,
       wipeStatus: parsePcDeviceWipeStatus(meta['wipeStatus']),
@@ -415,6 +433,23 @@ class PcHubDeviceRegistry {
     );
     _bump();
     await saveNow();
+  }
+
+  /// 更新某设备的业务同步模式（auto/manual）；记录不存在返回 false。
+  Future<bool> setSyncMode(String deviceId, String mode, {int? version}) async {
+    final PcDeviceRecord? record = _records[deviceId];
+    if (record == null) return false;
+    final String safeMode = mode == SyncProtocol.syncModeAuto
+        ? SyncProtocol.syncModeAuto
+        : SyncProtocol.syncModeManual;
+    final int nextVersion = version ?? DateTime.now().millisecondsSinceEpoch;
+    _records[deviceId] = record.copyWith(
+      syncMode: safeMode,
+      syncModeVersion: nextVersion,
+    );
+    _bump();
+    await saveNow();
+    return true;
   }
 
   /// 返回 false 表示该记录是黑名单，必须先解除拉黑。

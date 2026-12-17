@@ -144,6 +144,7 @@ void main() {
       addTearDown(coordinator.dispose);
 
       await coordinator.start();
+      await coordinator.setLocalMode(PcHubSyncMode.auto);
       await coordinator.syncNow();
 
       expect(coordinator.phase.value, PcHubAutoSyncPhase.retrying);
@@ -201,6 +202,7 @@ void main() {
       addTearDown(coordinator.dispose);
 
       await coordinator.start();
+      await coordinator.setLocalMode(PcHubSyncMode.auto);
       await Future<void>.delayed(const Duration(milliseconds: 20));
       expect(coordinator.liveStatus.value, PcHubLiveStatus.online);
 
@@ -248,6 +250,61 @@ void main() {
           await coordinator.forceSync();
       expect(resumed.ok, isTrue);
       expect(runs, 1);
+    });
+
+    test('默认手动：收到广播不自动同步', () async {
+      final _FakeSocket socket = _FakeSocket();
+      int runs = 0;
+      late PcHubAutoSync coordinator;
+      coordinator = PcHubAutoSync(
+        loadSettings: () async => _paired(),
+        runSync: (PcHubClient client) async {
+          runs++;
+          return _noop;
+        },
+        pendingUids: () async => <String>[],
+        interval: const Duration(hours: 1),
+        liveDebounce: const Duration(milliseconds: 30),
+        liveSyncBuilder: (Future<Uri> Function() endpoint) => PcHubLiveSync(
+          endpoint: endpoint,
+          onRecords: (_) async => coordinator.notifyRemoteChanged(),
+          connect: (Uri uri) async => socket,
+          heartbeat: const Duration(seconds: 30),
+        ),
+      );
+      addTearDown(coordinator.dispose);
+
+      await coordinator.start();
+      expect(coordinator.syncMode.value, PcHubSyncMode.manual);
+      socket.controller.add(
+        jsonEncode(<String, dynamic>{
+          'type': 'changes',
+          'records': <Map<String, dynamic>>[_recordJson('u1')],
+        }),
+      );
+      await Future<void>.delayed(const Duration(milliseconds: 90));
+      // 手动模式下广播不触发自动同步。
+      expect(runs, 0);
+    });
+
+    test('手动模式立即同步可执行一次', () async {
+      int runs = 0;
+      final PcHubAutoSync coordinator = PcHubAutoSync(
+        loadSettings: () async => _paired(),
+        runSync: (PcHubClient client) async {
+          runs++;
+          return _noop;
+        },
+        pendingUids: () async => <String>[],
+        interval: const Duration(hours: 1),
+      );
+      addTearDown(coordinator.dispose);
+
+      await coordinator.start();
+      expect(coordinator.syncMode.value, PcHubSyncMode.manual);
+      await coordinator.syncNow();
+      expect(runs, 1);
+      expect(coordinator.phase.value, PcHubAutoSyncPhase.ready);
     });
   });
 }
