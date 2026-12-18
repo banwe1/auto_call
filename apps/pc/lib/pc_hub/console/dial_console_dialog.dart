@@ -2,6 +2,7 @@ import 'dart:async';
 
 import 'package:auto_call_contract/auto_call_contract.dart';
 import 'package:auto_call_pc/pc_hub/pc_hub_server.dart';
+import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 
 /// PC 端双页拨号控制台（任务书 §9.1 / [增量 40]）。
@@ -129,6 +130,12 @@ class _DialConsoleDialogState extends State<DialConsoleDialog> {
       _total.text = '${raw['totalLimit'] ?? 0}';
     }
   }
+
+  int _reqSeq = 0;
+
+  /// 每次用户发起动作生成一个幂等请求号；传输层重试时应复用同一号以触发服务端去重。
+  String _newRequestId(String prefix) =>
+      'pc_${prefix}_${DateTime.now().microsecondsSinceEpoch}_${_reqSeq++}';
 
   ConsoleActionResult _dispatch(
     Map<String, dynamic> body, {
@@ -376,6 +383,7 @@ class _DialConsoleDialogState extends State<DialConsoleDialog> {
             onPressed: () => _dispatch(<String, dynamic>{
               'action': ConsoleApi.actionDirectDial,
               'page': ConsoleApi.pageDirect,
+              'requestId': _newRequestId('direct'),
             }),
           ),
         ),
@@ -425,11 +433,20 @@ class _DialConsoleDialogState extends State<DialConsoleDialog> {
                   visualDensity: VisualDensity.compact,
                   icon: const Icon(Icons.copy, size: 16),
                   onPressed: () async {
-                    // 交由界面外层复制能力（避免直接依赖剪贴板包）。
-                    setState(() {
-                      _message = '已复制号码：$phone';
-                      _messageIsError = false;
-                    });
+                    try {
+                      await Clipboard.setData(ClipboardData(text: phone));
+                      if (!mounted) return;
+                      setState(() {
+                        _message = '已复制号码：$phone';
+                        _messageIsError = false;
+                      });
+                    } catch (_) {
+                      if (!mounted) return;
+                      setState(() {
+                        _message = '复制失败，请手动复制';
+                        _messageIsError = true;
+                      });
+                    }
                   },
                 ),
                 TextButton(
@@ -474,6 +491,7 @@ class _DialConsoleDialogState extends State<DialConsoleDialog> {
     _dispatch(<String, dynamic>{
       'action': ConsoleApi.actionDirectDial,
       'page': ConsoleApi.pageDirect,
+      'requestId': _newRequestId('single'),
     });
   }
 
@@ -566,6 +584,7 @@ class _DialConsoleDialogState extends State<DialConsoleDialog> {
               onPressed: () => _dispatch(<String, dynamic>{
                 'action': ConsoleApi.actionSendDialTask,
                 'page': ConsoleApi.pageTask,
+                'requestId': _newRequestId('task'),
               }),
             ),
             _primaryButton(

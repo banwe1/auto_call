@@ -154,11 +154,15 @@
     });
   }
 
+  function newReqId(prefix) {
+    return prefix + "_" + Date.now() + "_" + Math.random().toString(36).slice(2, 8);
+  }
+
   function onDirectDial() {
     el("result").textContent = "";
     var strat = el("simStrategy").value; cfg.simStrategy = strat; saveConfig(cfg);
     hubConsoleAction(cfg, { action: "set_sim_strategy", simStrategy: strat }).then(function () {
-      hubConsoleAction(cfg, { action: "direct_dial" }).then(function (res) {
+      hubConsoleAction(cfg, { action: "direct_dial", requestId: newReqId("wps_direct") }).then(function (res) {
         if (res && res.success) {
           var last = (res.state && res.state.direct) ? res.state.direct.lastResult : null;
           el("result").textContent = "已下发立即拨号" + (last ? ("（共 " + last.total + " 个号码）") : "");
@@ -190,7 +194,7 @@
   function onSendDialTask() {
     var bid = el("batches").value; if (!bid) { el("result").textContent = "请先选择批次"; return; }
     hubConsoleAction(cfg, { action: "select_batch", batchId: bid }).then(function () {
-      hubConsoleAction(cfg, { action: "send_dial_task", page: "task" }).then(function (res) {
+      hubConsoleAction(cfg, { action: "send_dial_task", page: "task", requestId: newReqId("wps_task") }).then(function (res) {
         el("result").textContent = (res && res.success)
           ? "已装载批次，待启动（PENDING_START）"
           : ("操作失败：" + ((res && (res.message || res.code)) || "未知"));

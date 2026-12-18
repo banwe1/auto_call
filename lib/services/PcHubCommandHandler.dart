@@ -43,6 +43,9 @@ class PcHubCommandHandler {
   /// 「下一个」跳过的一次性标记，随下一条状态回传后复位。
   bool _skipped = false;
 
+  /// 已消费的拨号任务号：同一 `taskId` 重复到达（如 PC 重试）时不再重复建批次/拨号。
+  final Set<String> _consumedTaskIds = <String>{};
+
   Future<void> handle(Map<String, dynamic> message) async {
     final String type = '${message['type'] ?? ''}';
     if (type == contract.SyncProtocol.msgDialTask) {
@@ -62,6 +65,11 @@ class PcHubCommandHandler {
   /// 决定立即启动还是等待开始 → 回 ack。
   Future<void> _onDialTask(contract.DialTask task) async {
     _taskId = task.taskId;
+    // 幂等：同一任务号重复到达（如 PC 重试）不再重复建批次、不重复拨号。
+    if (task.taskId.isNotEmpty && _consumedTaskIds.contains(task.taskId)) {
+      _sendAck(task.taskId, accepted: true, reason: '重复任务，已忽略');
+      return;
+    }
     // 立即拨号（direct，autoStart）需手机在前台拨号页，否则立即拒绝、不建批次、不补执行。
     if (task.autoStart && !DialPagePresence.instance.canAcceptDialCommand) {
       final bool fg = DialPagePresence.instance.foreground;
@@ -113,6 +121,13 @@ class PcHubCommandHandler {
           .read(batchProvider.notifier)
           .create(name: batchName, total: plan.items.length);
       _batchId = batch.id;
+      // 记录已消费任务号，后续同号重发直接忽略（按插入顺序裁剪旧记录）。
+      if (task.taskId.isNotEmpty) {
+        _consumedTaskIds.add(task.taskId);
+        if (_consumedTaskIds.length > 500) {
+          _consumedTaskIds.remove(_consumedTaskIds.first);
+        }
+      }
 
       final DateTime now = DateTime.now();
       final List<Customer> records = <Customer>[

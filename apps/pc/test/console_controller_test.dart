@@ -149,4 +149,56 @@ void main() {
     expect(snap.direct['draftNumbers'], <String>['138', 'not-a-number']);
     expect((snap.direct['preview'] as Map<String, dynamic>)['invalid'], 1);
   });
+
+  test('重复 requestId 的立即拨号只下发一次', () {
+    final ConsoleController c = build();
+    c.handleAction(<String, dynamic>{
+      'action': 'select_devices',
+      'page': 'direct',
+      'deviceIds': <String>['dev1'],
+    });
+    c.handleAction(<String, dynamic>{
+      'action': 'update_draft_preview',
+      'numbers': <String>['13800000000'],
+    });
+    final ConsoleActionResult r1 = c.handleAction(<String, dynamic>{
+      'action': 'direct_dial',
+      'requestId': 'req-1',
+    });
+    expect(r1.success, isTrue);
+    expect(sentTasks.length, 1);
+    // 同一 requestId 重发：仍成功但不重复下发。
+    final ConsoleActionResult r2 = c.handleAction(<String, dynamic>{
+      'action': 'direct_dial',
+      'requestId': 'req-1',
+    });
+    expect(r2.success, isTrue);
+    expect(r2.message, contains('重复'));
+    expect(sentTasks.length, 1);
+  });
+
+  test('重复 draftId 的发送拨号任务只装载一次', () {
+    final ConsoleController c = build();
+    c.handleAction(<String, dynamic>{
+      'action': 'select_devices',
+      'page': 'task',
+      'deviceIds': <String>['dev1'],
+    });
+    c.handleAction(<String, dynamic>{
+      'action': 'select_batch',
+      'batchId': 'b1',
+    });
+    final ConsoleActionResult r1 = c.handleAction(<String, dynamic>{
+      'action': 'send_dial_task',
+      'draftId': 'd-1',
+    });
+    expect(r1.success, isTrue);
+    expect(sentControls.length, 1);
+    final ConsoleActionResult r2 = c.handleAction(<String, dynamic>{
+      'action': 'send_dial_task',
+      'draftId': 'd-1',
+    });
+    expect(r2.success, isTrue);
+    expect(sentControls.length, 1);
+  });
 }

@@ -72,6 +72,9 @@ class ConsoleController {
   /// 客户端上报的页面状态（前台 / 是否在拨号页），供即时校验硬门禁使用。
   final Map<String, dynamic> _pageState = <String, dynamic>{};
 
+  /// 已消费的幂等键（`requestId` / `draftId`）：同一请求重复到达时不再下发。
+  final Set<String> _consumed = <String>{};
+
   int get revision => _revision;
 
   ConsoleState snapshot() {
@@ -124,6 +127,19 @@ class ConsoleController {
         code: code,
         message: message,
         revision: _revision,
+      );
+
+  /// 幂等键：优先 `requestId`，其次 `draftId`；为空表示不参与去重。
+  String _requestKey(Map<String, dynamic> body) =>
+      '${body['requestId'] ?? body['draftId'] ?? ''}'.trim();
+
+  /// 重复请求的返回：成功但不改变 revision、不重复下发。
+  ConsoleActionResult _duplicate() => ConsoleActionResult(
+        success: true,
+        code: ConsoleApi.codeOk,
+        message: '重复请求，已忽略',
+        revision: _revision,
+        state: snapshot(),
       );
 
   List<String> _stringList(Object? raw) => raw is List
@@ -202,10 +218,10 @@ class ConsoleController {
         return _ok();
 
       case ConsoleApi.actionDirectDial:
-        return _directDial();
+        return _directDial(body);
 
       case ConsoleApi.actionSendDialTask:
-        return _sendDialTask();
+        return _sendDialTask(body);
 
       case ConsoleApi.actionStartBatch:
         return _startBatch(body);
@@ -263,7 +279,11 @@ class ConsoleController {
         : _direct['selectedDeviceIds'],
   );
 
-  ConsoleActionResult _directDial() {
+  ConsoleActionResult _directDial(Map<String, dynamic> body) {
+    final String reqKey = _requestKey(body);
+    if (reqKey.isNotEmpty && _consumed.contains(reqKey)) {
+      return _duplicate();
+    }
     final List<String> ids = _currentTargets(ConsoleApi.pageDirect);
     final List<String> numbers = _stringList(_direct['draftNumbers'])
         .map((String n) => n.trim())
@@ -316,10 +336,15 @@ class ConsoleController {
       'total': numbers.length,
       'at': _clock().toIso8601String(),
     };
+    if (reqKey.isNotEmpty) _consumed.add(reqKey);
     return _ok();
   }
 
-  ConsoleActionResult _sendDialTask() {
+  ConsoleActionResult _sendDialTask(Map<String, dynamic> body) {
+    final String reqKey = _requestKey(body);
+    if (reqKey.isNotEmpty && _consumed.contains(reqKey)) {
+      return _duplicate();
+    }
     final List<String> ids = _currentTargets(ConsoleApi.pageTask);
     final String batchId = '${_task['selectedBatchId'] ?? ''}'.trim();
     if (ids.isEmpty) {
@@ -356,6 +381,7 @@ class ConsoleController {
       'state': ConsoleApi.batchPendingStart,
       'at': _clock().toIso8601String(),
     };
+    if (reqKey.isNotEmpty) _consumed.add(reqKey);
     return _ok();
   }
 
