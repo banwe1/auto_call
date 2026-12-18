@@ -9,7 +9,11 @@ var AUTOCALL_DEFAULTS = {
   hubUrl: "http://127.0.0.1:47832",
   token: "",                   // 本机 Hub 的 wpsToken（必填：电脑端开启接入后复制其 Token）
   confirmBeforeSend: true,
-  lastDeviceIds: ""
+  lastDeviceIds: "",
+  consolePage: "direct",
+  directDeviceIds: "",
+  taskDeviceIds: "",
+  simStrategy: "auto"
 };
 
 function _storageGet(key) {

@@ -3,7 +3,7 @@
         <tabs>
             <tab id="autocallTab" label="AutoCall">
                 <group id="autocallGroup" label="拨号任务">
-                    <button id="btnSend" label="发送本批任务" onAction="OnAction" enabled="true" visible="true" size="large"/>
+                    <button id="btnSend" label="发送拨号任务" onAction="OnAction" enabled="true" visible="true" size="large"/>
                     <button id="btnControl" label="拨号控制台" onAction="OnAction" enabled="true" visible="true" size="large"/>
                     <button id="btnSettings" label="设置" onAction="OnAction" enabled="true" visible="true" size="large"/>
                 </group>
