@@ -13,6 +13,7 @@ const String _testPassword = 'pass' 'word';
 class _FakeMobilePinStore extends MobilePinStore {
   String? pin;
   int fails = 0;
+  int? autoLock;
 
   @override
   Future<bool> hasPin() async => pin != null;
@@ -32,6 +33,14 @@ class _FakeMobilePinStore extends MobilePinStore {
   @override
   Future<void> saveFailCount(int count) async {
     fails = count;
+  }
+
+  @override
+  Future<int?> loadAutoLockMinutes() async => autoLock;
+
+  @override
+  Future<void> saveAutoLockMinutes(int minutes) async {
+    autoLock = minutes;
   }
 }
 
@@ -177,6 +186,36 @@ void main() {
       await tester.pump(const Duration(minutes: 1));
       await tester.pump();
       expect(controller.locked, isTrue);
+      controller.dispose();
+    });
+
+    test('自动锁定分钟数持久化：新建控制器后恢复上次设置', () async {
+      final _FakeMobilePinStore store = _FakeMobilePinStore();
+      final MobileSecurityController first =
+          MobileSecurityController(store: store);
+      await first.initialize();
+      first.updateAutoLockMinutes(15);
+      await Future<void>.delayed(Duration.zero);
+      expect(first.autoLockMinutes, 15);
+      expect(store.autoLock, 15);
+      first.dispose();
+
+      final MobileSecurityController second =
+          MobileSecurityController(store: store);
+      await second.initialize();
+      expect(second.autoLockMinutes, 15);
+      second.dispose();
+    });
+
+    test('非法自动锁定值回退默认 5 并写入存储', () async {
+      final _FakeMobilePinStore store = _FakeMobilePinStore();
+      final MobileSecurityController controller =
+          MobileSecurityController(store: store);
+      await controller.initialize();
+      controller.updateAutoLockMinutes(7);
+      await Future<void>.delayed(Duration.zero);
+      expect(controller.autoLockMinutes, 5);
+      expect(store.autoLock, 5);
       controller.dispose();
     });
   });

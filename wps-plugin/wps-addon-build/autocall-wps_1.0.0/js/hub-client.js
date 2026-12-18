@@ -77,3 +77,13 @@ function hubGetDevices(cfg) {
 function hubSubmitDialTask(cfg, payload) {
   return hubRequest(cfg, "POST", "/api/wps/dial-task", payload, 5000);
 }
+
+function hubGetStatus(cfg, deviceId) {
+  var path = "/api/wps/status";
+  if (deviceId) path += "?deviceId=" + encodeURIComponent(deviceId);
+  return hubRequest(cfg, "GET", path, null, 5000);
+}
+
+function hubSendControl(cfg, payload) {
+  return hubRequest(cfg, "POST", "/api/wps/dial-control", payload, 5000);
+}

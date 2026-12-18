@@ -11,10 +11,10 @@ import 'package:auto_call_pc/pc_hub/device/pc_device_registry.dart';
 import 'package:auto_call_pc/pc_hub/device/pc_device_registry_storage.dart';
 import 'package:auto_call_pc/pc_hub/device/pc_device_token_store.dart';
 import 'package:auto_call_pc/pc_hub/device/device_management_dialog.dart';
-import 'package:auto_call_pc/pc_hub/dial/phone_batches_dialog.dart';
 import 'package:auto_call_pc/pc_hub/dial/dial_selection.dart';
 import 'package:auto_call_pc/pc_hub/dial/dial_task_distributor.dart';
 import 'package:auto_call_pc/pc_hub/dial/send_dial_task_dialog.dart';
+import 'package:auto_call_pc/pc_hub/console/dial_console_dialog.dart';
 import 'package:auto_call_pc/pc_hub/device/pc_discovery_responder.dart';
 import 'package:auto_call_pc/pc_hub/pc_hub_credentials.dart';
 import 'package:auto_call_pc/pc_hub/security/pc_lock_gate.dart';
@@ -3201,7 +3201,7 @@ class _PcHubHomePageState extends State<PcHubHomePage> {
           _toolbarButton(
             icon: Icons.list_alt_outlined,
             label: '拨号控制台',
-            onPressed: _requestBatches,
+            onPressed: _openDialConsole,
           ),
           _toolbarButton(
             icon: Icons.history,
@@ -3489,25 +3489,14 @@ class _PcHubHomePageState extends State<PcHubHomePage> {
     _toast(sent ? '已向 ${targets.length} 台手机发送：$label' : '发送失败：目标手机已离线');
   }
 
-  /// 请求手机回传批次列表，并打开批次面板。
-  void _requestBatches() {
-    final Set<String> targets = _controlTargets();
-    if (targets.isEmpty) {
-      _toast('没有在线的手机');
-      return;
-    }
-    _server.requestBatchesFrom(
-      targets,
-      'r_${DateTime.now().millisecondsSinceEpoch}',
-    );
-    _openPhoneBatchesDialog(targets);
-  }
-
-  void _openPhoneBatchesDialog(Set<String> deviceIds) {
+  /// 打开双页拨号控制台（立即自动拨号 / 待启动批次），默认停在「立即自动拨号」页。
+  void _openDialConsole() {
     showDialog<void>(
       context: context,
-      builder: (BuildContext ctx) =>
-          PhoneBatchesDialog(server: _server, deviceIds: deviceIds),
+      builder: (BuildContext ctx) => DialConsoleDialog(
+        server: _server,
+        initialPage: ConsoleApi.pageDirect,
+      ),
     );
   }
 

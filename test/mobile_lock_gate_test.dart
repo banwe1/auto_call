@@ -21,6 +21,12 @@ class _FakeMobilePinStore extends MobilePinStore {
 
   @override
   Future<void> saveFailCount(int count) async {}
+
+  @override
+  Future<int?> loadAutoLockMinutes() async => null;
+
+  @override
+  Future<void> saveAutoLockMinutes(int minutes) async {}
 }
 
 Widget _app(MobileSecurityController controller, Widget home) {

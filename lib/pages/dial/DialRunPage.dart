@@ -6,6 +6,7 @@ import '../../services/BatchService.dart';
 import '../../services/DialChannel.dart';
 import '../../services/DialServiceEngine.dart';
 import '../../services/DialStatsStore.dart';
+import '../../services/DialPagePresence.dart';
 import '../../services/NumberMeta.dart';
 import '../../viewmodels/BatchProvider.dart';
 import '../../viewmodels/Customer.dart';
@@ -45,11 +46,13 @@ class _DialRunPageState extends ConsumerState<DialRunPage> {
   @override
   void initState() {
     super.initState();
+    DialPagePresence.instance.enterDialPage();
     _load();
   }
 
   @override
   void dispose() {
+    DialPagePresence.instance.leaveDialPage();
     _remarkController.dispose();
     super.dispose();
   }

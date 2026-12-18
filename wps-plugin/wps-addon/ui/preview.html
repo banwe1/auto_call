@@ -205,7 +205,7 @@
     }
     var payload = {
       numbers: rows.map(function (r) { return r.phone; }),
-      source: "wps", autoStart: true, targetDeviceIds: ids,
+      source: "wps", autoStart: false, targetDeviceIds: ids,
       perPhoneLimit: n.per, roundsPerPhone: n.rounds, totalLimit: n.total
     };
     el("submitBtn").disabled = true;

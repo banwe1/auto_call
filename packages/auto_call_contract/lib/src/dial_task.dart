@@ -144,6 +144,8 @@ class DialStatus {
     this.lastPhone = '',
     this.countdown = 0,
     this.nextPhone = '',
+    this.simSlot = 0,
+    this.skipped = false,
     this.lastResult,
   });
 
@@ -161,6 +163,12 @@ class DialStatus {
 
   /// 下一个待拨号码（无则为空）。
   final String nextPhone;
+
+  /// 本次拨号所用 SIM 卡槽（0=未知/默认，1/2=卡槽）。
+  final int simSlot;
+
+  /// 该通是否为「下一个」跳过的号码（一次性标记）。
+  final bool skipped;
   final DialResult? lastResult;
 
   Map<String, dynamic> toJson() => <String, dynamic>{
@@ -174,6 +182,8 @@ class DialStatus {
         'lastPhone': lastPhone,
         'countdown': countdown,
         'nextPhone': nextPhone,
+        'simSlot': simSlot,
+        'skipped': skipped,
         if (lastResult != null) 'lastResult': lastResult!.toJson(),
       };
 
@@ -188,6 +198,8 @@ class DialStatus {
         lastPhone: '${json['lastPhone'] ?? ''}',
         countdown: (json['countdown'] as num?)?.toInt() ?? 0,
         nextPhone: '${json['nextPhone'] ?? ''}',
+        simSlot: (json['simSlot'] as num?)?.toInt() ?? 0,
+        skipped: json['skipped'] as bool? ?? false,
         lastResult: json['lastResult'] is Map
             ? DialResult.fromJson(
                 Map<String, dynamic>.from(json['lastResult'] as Map),

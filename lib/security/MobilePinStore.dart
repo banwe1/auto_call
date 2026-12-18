@@ -57,6 +57,9 @@ class MobilePinStore {
   static const String iterationsKey = 'autocall_mobile_pin_iterations_v1';
   static const String failKey = 'autocall_mobile_pin_fail_v1';
 
+  /// 自动锁定分钟数的持久化键（非机密，但与应用锁同属安全设置，集中存放便于注入测试）。
+  static const String autoLockKey = 'autocall_mobile_autolock_minutes_v1';
+
   /// 手机端使用 15 万次迭代，兼顾纯 Dart 派生耗时与离线猜测成本。
   static const int defaultIterations = 150000;
   static const int saltLength = 16;
@@ -128,6 +131,26 @@ class MobilePinStore {
       await _storage.write(key: failKey, value: count.toString());
     } catch (_) {
       // 失败次数持久化失败不影响解锁流程。
+    }
+  }
+
+  /// 读取自动锁定分钟数；未保存或读取失败返回 null，由调用方回退默认值。
+  Future<int?> loadAutoLockMinutes() async {
+    try {
+      final String? raw = await _storage.read(key: autoLockKey);
+      if (raw == null || raw.isEmpty) return null;
+      return int.tryParse(raw);
+    } catch (_) {
+      return null;
+    }
+  }
+
+  /// 保存自动锁定分钟数；写入失败不阻塞运行（下次启动回退默认值）。
+  Future<void> saveAutoLockMinutes(int minutes) async {
+    try {
+      await _storage.write(key: autoLockKey, value: minutes.toString());
+    } catch (_) {
+      // 自动锁定配置落盘失败不影响当前运行。
     }
   }
 

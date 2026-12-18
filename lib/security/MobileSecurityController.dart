@@ -77,6 +77,11 @@ class MobileSecurityController extends ChangeNotifier {
     try {
       _pinConfigured = await _store.hasPin();
       _failCount = await _store.loadFailCount();
+      // 恢复上次设置的自动锁定分钟数，避免冷启动回到默认 5 分钟。
+      final int? savedAutoLock = await _store.loadAutoLockMinutes();
+      if (savedAutoLock != null) {
+        autoLockMinutes = _sanitizeAutoLockMinutes(savedAutoLock);
+      }
     } catch (_) {
       _pinConfigured = false;
       _failCount = 0;
@@ -202,10 +207,17 @@ class MobileSecurityController extends ChangeNotifier {
     if (!_locked && _pinConfigured) _restartAutoLock();
   }
 
-  /// 修改自动锁定分钟数并重排计时。
+  /// 允许的自动锁定分钟数档位（与设置卡片的选项保持一致）。
+  static const Set<int> autoLockOptions = <int>{0, 1, 5, 10, 15, 30};
+
+  static int _sanitizeAutoLockMinutes(int minutes) =>
+      autoLockOptions.contains(minutes) ? minutes : 5;
+
+  /// 修改自动锁定分钟数、持久化并重排计时。
   void updateAutoLockMinutes(int minutes) {
-    const Set<int> allowed = <int>{0, 1, 5, 10, 15, 30};
-    autoLockMinutes = allowed.contains(minutes) ? minutes : 5;
+    autoLockMinutes = _sanitizeAutoLockMinutes(minutes);
+    // 写入为异步，失败不阻塞界面；成功则在下次冷启动恢复该设置。
+    unawaited(_store.saveAutoLockMinutes(autoLockMinutes));
     _restartAutoLock();
     notifyListeners();
   }

@@ -87,3 +87,26 @@ function hubGetStatus(cfg, deviceId) {
 function hubSendControl(cfg, payload) {
   return hubRequest(cfg, "POST", "/api/wps/dial-control", payload, 5000);
 }
+
+// ---- 拨号控制台（/api/console/*）----
+function hubConsoleState(cfg, sinceRevision) {
+  var path = "/api/console/state";
+  if (sinceRevision !== null && sinceRevision !== undefined && sinceRevision >= 0) {
+    path += "?sinceRevision=" + encodeURIComponent(sinceRevision);
+  }
+  return hubRequest(cfg, "GET", path, null, 5000);
+}
+
+function hubConsoleDevices(cfg) {
+  return hubRequest(cfg, "GET", "/api/console/devices", null, 5000);
+}
+
+function hubConsoleBatches(cfg, deviceId) {
+  var path = "/api/console/batches";
+  if (deviceId) path += "?deviceId=" + encodeURIComponent(deviceId);
+  return hubRequest(cfg, "GET", path, null, 5000);
+}
+
+function hubConsoleAction(cfg, payload) {
+  return hubRequest(cfg, "POST", "/api/console/action", payload, 5000);
+}

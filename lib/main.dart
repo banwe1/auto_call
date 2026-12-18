@@ -16,11 +16,14 @@ import 'services/IncomingFileHandler.dart';
 import 'services/PcHubAutoSyncProvider.dart';
 import 'security/MobileLockGate.dart';
 import 'security/MobileSecurityController.dart';
+import 'services/DialPagePresence.dart';
 
 /// 应用启动入口
 void main() async {
   // 确保 Flutter 绑定初始化（异步操作前置条件）
   WidgetsFlutterBinding.ensureInitialized();
+  // 注册前后台观察者，供 PC 联动命令判断是否允许开始/推进拨号。
+  DialPagePresence.instance.attach();
 
   // 功能：接收「用本 App 打开 / 分享到本 App」的纯文本文件（Android）。
   // 注册推送回调；冷启动竞态在 runApp 后用 getPendingOpenFile 兜底。

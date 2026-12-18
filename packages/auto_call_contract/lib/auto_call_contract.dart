@@ -10,3 +10,5 @@ export 'src/pairing.dart';
 export 'src/sync_ack.dart';
 export 'src/sync_protocol.dart';
 export 'src/wps_api.dart';
+export 'src/console_api.dart';
+export 'src/console_state.dart';

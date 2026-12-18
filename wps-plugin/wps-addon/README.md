@@ -6,6 +6,7 @@
 
 - 功能区「AutoCall」选项卡：
   - **发送本批任务**：读电话列 → 预览号码（可移除）→ 勾选在线手机 → 设单台上限/次数/总数量 → 确认提交 `POST /api/wps/dial-task`。
+  - **拨号控制台**：选择一台在线手机后，每秒刷新显示当前倒计时与「下一通」，可 开始（空闲时选批次）/暂停·继续/停止/重拨/下一个；状态取 `GET /api/wps/status`，控制走 `POST /api/wps/dial-control`。
   - **设置**：Hub 地址、Token、电话列、读取策略、数量次数、发送前确认。
 
 ## 目录结构
@@ -13,17 +14,18 @@
 | 文件 | 作用 |
 | --- | --- |
 | `index.html` / `main.js` | 入口，按顺序加载 `js/*` |
-| `ribbon.xml` | 功能区：「AutoCall」选项卡 +「发送本批任务」「设置」按钮 |
+| `ribbon.xml` | 功能区：「AutoCall」选项卡 +「发送本批任务」「拨号控制台」「设置」按钮 |
 | `manifest.xml` | 加载项清单（名称/版本） |
 | `package.json` | `name=autocall-wps`、`addonType=et`（供 wpsjs 识别） |
 | `js/util.js` | 取当前目录路径 |
 | `js/config-store.js` | 配置读写（PluginStorage / localStorage，带默认值与范围钳制） |
 | `js/allocator.js` | 容量与数量计算（与 Hub 同口径） |
 | `js/phone-extract.js` | 电话列定位 + 可见行提取/清洗/去重（对齐原 C# `PhoneExtractor`） |
-| `js/hub-client.js` | `GET /api/wps/devices`、`POST /api/wps/dial-task`（原生 XHR、5 秒超时、Bearer/兼容头） |
+| `js/hub-client.js` | `GET /api/wps/devices`、`POST /api/wps/dial-task`、`GET /api/wps/status`、`POST /api/wps/dial-control`（原生 XHR、5 秒超时、Bearer/兼容头） |
 | `js/ribbon.js` | `OnAddinLoad` / `OnAction` |
 | `ui/preview.html` | 预览与提交页 |
 | `ui/settings.html` | 设置页 |
+| `ui/control.html` | 拨号控制台（单机状态监控 + 开始/暂停/停止/重拨/下一个） |
 
 ## 本地调试加载（个人版，无需管理员）
 

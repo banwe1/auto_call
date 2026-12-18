@@ -9,6 +9,7 @@ import 'device/pc_device_registry_storage.dart';
 import 'device/pc_device_token_store.dart';
 import 'audit/pc_operation_log.dart';
 import 'wps/wps_dial_planner.dart';
+import 'console/console_controller.dart';
 import 'pc_hub_credentials.dart';
 import 'pc_hub_storage.dart';
 import 'storage/pc_hub_sqlite_storage.dart';
@@ -300,6 +301,9 @@ class PcHubServer {
   final Map<String, DateTime> _serverBatchChangedAt = <String, DateTime>{};
   final Map<String, DateTime> _serverCallChangedAt = <String, DateTime>{};
   final Map<String, String> _pendingSyncRequests = <String, String>{};
+
+  /// 拨号控制台单一状态源（懒初始化，闭包复用本服务会话与下发能力）。
+  ConsoleController? _consoleController;
 
   int _authorizationSeq = 0;
 
@@ -616,6 +620,26 @@ class PcHubServer {
           'records': recordCount,
           'pairingRequired': true,
         });
+        return;
+      }
+
+      if (path == ConsoleApi.statePath) {
+        await _handleConsoleState(request);
+        return;
+      }
+
+      if (path == ConsoleApi.batchesPath) {
+        await _handleConsoleBatches(request);
+        return;
+      }
+
+      if (path == ConsoleApi.devicesPath) {
+        await _handleConsoleDevices(request);
+        return;
+      }
+
+      if (path == ConsoleApi.actionPath) {
+        await _handleConsoleAction(request);
         return;
       }
 
@@ -1796,6 +1820,212 @@ class PcHubServer {
       (dynamic key, dynamic value) =>
           MapEntry<String, dynamic>(key.toString(), value),
     );
+  }
+
+  /// 供同进程的 PC 界面直接读取/操作控制台状态源（无需走本机回环 HTTP）。
+  ConsoleController get console => _console();
+
+  /// 懒初始化控制台状态源；闭包直接绑定本服务的链路与下发能力。
+  ConsoleController _console() => _consoleController ??= ConsoleController(
+    deviceSnapshot: _consoleDeviceSnapshot,
+    sendDialTask: sendDialTaskTo,
+    sendControl: sendControlTo,
+    requestBatches: requestBatchesFrom,
+    isOnline: (String id) => _sendableDeviceIdSet().contains(id),
+  );
+
+  /// 控制台设备快照：合并设备登记表与在线会话的实时状态 / 批次。
+  List<Map<String, dynamic>> _consoleDeviceSnapshot() {
+    final Set<String> online = _sendableDeviceIdSet();
+    final List<Map<String, dynamic>> out = <Map<String, dynamic>>[];
+    final Set<String> seen = <String>{};
+    for (final PcDeviceRecord record in deviceRegistry.records) {
+      if (!record.isTrusted || record.isBlacklisted) continue;
+      if (!seen.add(record.deviceId)) continue;
+      final bool isOnline = online.contains(record.deviceId);
+      DialStatus? st;
+      List<BatchSummary> batches = const <BatchSummary>[];
+      if (isOnline) {
+        for (final PcDeviceSession session in _sessions.values) {
+          if (session.deviceId != record.deviceId) continue;
+          st = session.status;
+          batches = session.batches;
+          break;
+        }
+      }
+      out.add(<String, dynamic>{
+        'deviceId': record.deviceId,
+        'alias': record.displayAlias,
+        'online': isOnline,
+        'taskId': st?.taskId ?? '',
+        'batchId': st?.batchId ?? '',
+        'running': st?.running ?? false,
+        'paused': st?.paused ?? false,
+        'phase': st?.phase ?? '',
+        'index': st?.index ?? 0,
+        'total': st?.total ?? 0,
+        'countdown': st?.countdown ?? 0,
+        'nextPhone': st?.nextPhone ?? '',
+        'lastPhone': st?.lastPhone ?? '',
+        'batches': <Map<String, dynamic>>[
+          for (final BatchSummary b in batches) b.toJson(),
+        ],
+      });
+    }
+    return out;
+  }
+
+  /// 处理 GET /api/console/state[?sinceRevision=n]：返回统一状态快照。
+  Future<void> _handleConsoleState(HttpRequest request) async {
+    if (!await _wpsEnsureLoopback(request)) return;
+    if (request.method != 'GET') {
+      await _json(
+        request.response,
+        HttpStatus.methodNotAllowed,
+        <String, dynamic>{
+          'success': false,
+          'code': ConsoleApi.codeInvalidBody,
+          'message': '请使用 GET',
+        },
+      );
+      return;
+    }
+    if (!_wpsTokenOk(request)) {
+      await _json(request.response, HttpStatus.unauthorized, <String, dynamic>{
+        'success': false,
+        'code': ConsoleApi.codeInvalidToken,
+        'message': '电脑端未启用 Token 或 Token 不匹配',
+      });
+      return;
+    }
+    final ConsoleState state = _console().snapshot();
+    final int since =
+        int.tryParse(request.uri.queryParameters['sinceRevision'] ?? '') ?? -1;
+    final bool changed = since < 0 || since != state.revision;
+    await _json(request.response, HttpStatus.ok, <String, dynamic>{
+      'success': true,
+      'code': ConsoleApi.codeOk,
+      'revision': state.revision,
+      'changed': changed,
+      if (changed) 'state': state.toJson(),
+    });
+  }
+
+  /// 处理 GET /api/console/batches[?deviceId=xxx]：返回手机本地批次。
+  Future<void> _handleConsoleBatches(HttpRequest request) async {
+    if (!await _wpsEnsureLoopback(request)) return;
+    if (request.method != 'GET') {
+      await _json(
+        request.response,
+        HttpStatus.methodNotAllowed,
+        <String, dynamic>{
+          'success': false,
+          'code': ConsoleApi.codeInvalidBody,
+          'message': '请使用 GET',
+        },
+      );
+      return;
+    }
+    if (!_wpsTokenOk(request)) {
+      await _json(request.response, HttpStatus.unauthorized, <String, dynamic>{
+        'success': false,
+        'code': ConsoleApi.codeInvalidToken,
+        'message': '电脑端未启用 Token 或 Token 不匹配',
+      });
+      return;
+    }
+    final String filter = (request.uri.queryParameters['deviceId'] ?? '')
+        .trim();
+    final Set<String> online = _sendableDeviceIdSet();
+    final Set<String> seen = <String>{};
+    final List<Map<String, dynamic>> out = <Map<String, dynamic>>[];
+    for (final PcDeviceSession session in _sessions.values) {
+      if (!online.contains(session.deviceId)) continue;
+      if (filter.isNotEmpty && session.deviceId != filter) continue;
+      if (!seen.add(session.deviceId)) continue;
+      out.add(<String, dynamic>{
+        'deviceId': session.deviceId,
+        'alias':
+            deviceRegistry.byDeviceId(session.deviceId)?.displayAlias ??
+            session.deviceName,
+        'batches': <Map<String, dynamic>>[
+          for (final BatchSummary b in session.batches) b.toJson(),
+        ],
+      });
+    }
+    await _json(request.response, HttpStatus.ok, <String, dynamic>{
+      'success': true,
+      'code': ConsoleApi.codeOk,
+      'devices': out,
+    });
+  }
+
+  /// 处理 GET /api/console/devices：返回一键设备快照。
+  Future<void> _handleConsoleDevices(HttpRequest request) async {
+    if (!await _wpsEnsureLoopback(request)) return;
+    if (request.method != 'GET') {
+      await _json(
+        request.response,
+        HttpStatus.methodNotAllowed,
+        <String, dynamic>{
+          'success': false,
+          'code': ConsoleApi.codeInvalidBody,
+          'message': '请使用 GET',
+        },
+      );
+      return;
+    }
+    if (!_wpsTokenOk(request)) {
+      await _json(request.response, HttpStatus.unauthorized, <String, dynamic>{
+        'success': false,
+        'code': ConsoleApi.codeInvalidToken,
+        'message': '电脑端未启用 Token 或 Token 不匹配',
+      });
+      return;
+    }
+    await _json(request.response, HttpStatus.ok, <String, dynamic>{
+      'success': true,
+      'code': ConsoleApi.codeOk,
+      'devices': _consoleDeviceSnapshot(),
+    });
+  }
+
+  /// 处理 POST /api/console/action：由控制台状态源统一分发。
+  Future<void> _handleConsoleAction(HttpRequest request) async {
+    if (!await _wpsEnsureLoopback(request)) return;
+    if (request.method != 'POST') {
+      await _json(
+        request.response,
+        HttpStatus.methodNotAllowed,
+        <String, dynamic>{
+          'success': false,
+          'code': ConsoleApi.codeInvalidBody,
+          'message': '请使用 POST',
+        },
+      );
+      return;
+    }
+    if (!_wpsTokenOk(request)) {
+      await _json(request.response, HttpStatus.unauthorized, <String, dynamic>{
+        'success': false,
+        'code': ConsoleApi.codeInvalidToken,
+        'message': '电脑端未启用 Token 或 Token 不匹配',
+      });
+      return;
+    }
+    Map<String, dynamic> body;
+    try {
+      body = await _readJson(request);
+    } catch (_) {
+      await _json(request.response, HttpStatus.badRequest, <String, dynamic>{
+        'success': false,
+        'code': ConsoleApi.codeInvalidBody,
+        'message': '请求体不是合法 JSON 对象',
+      });
+      return;
+    }
+    final ConsoleActionResult result = _console().handleAction(body);
+    await _json(request.response, HttpStatus.ok, result.toJson());
   }
 
   /// /api/wps/* 回环校验：非本机回环返回 false 并写 403。

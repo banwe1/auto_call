@@ -3,6 +3,7 @@ import 'dart:convert';
 
 import 'package:auto_call_contract/auto_call_contract.dart' as contract;
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 
 import '../viewmodels/BatchProvider.dart';
 import '../viewmodels/Customer.dart';
@@ -11,6 +12,7 @@ import 'BatchService.dart';
 import 'DialChannel.dart';
 import 'DialServiceEngine.dart';
 import 'DialTaskPlanner.dart';
+import 'DialPagePresence.dart';
 import 'NumberMeta.dart';
 
 /// 处理 PC 下发的联动命令：拨号任务 / 远程控制 / 批次查询。
@@ -34,6 +36,13 @@ class PcHubCommandHandler {
   DialBatch? _pendingBatch;
   List<String> _pendingPhones = const <String>[];
 
+  /// 待启动批次编号（持久化，重启后仍可「继续」启动，不自动拨号）。
+  String _pendingBatchId = '';
+  static const String _kPendingBatchId = 'pc_hub_pending_batch_id_v1';
+
+  /// 「下一个」跳过的一次性标记，随下一条状态回传后复位。
+  bool _skipped = false;
+
   Future<void> handle(Map<String, dynamic> message) async {
     final String type = '${message['type'] ?? ''}';
     if (type == contract.SyncProtocol.msgDialTask) {
@@ -53,6 +62,19 @@ class PcHubCommandHandler {
   /// 决定立即启动还是等待开始 → 回 ack。
   Future<void> _onDialTask(contract.DialTask task) async {
     _taskId = task.taskId;
+    // 立即拨号（direct，autoStart）需手机在前台拨号页，否则立即拒绝、不建批次、不补执行。
+    if (task.autoStart && !DialPagePresence.instance.canAcceptDialCommand) {
+      final bool fg = DialPagePresence.instance.foreground;
+      _sendAck(
+        task.taskId,
+        accepted: false,
+        reason: fg ? '手机不在拨号页，已拒绝立即拨号' : '手机不在前台，已拒绝立即拨号',
+        code: fg
+            ? contract.ConsoleApi.reasonNotOnDialPage
+            : contract.ConsoleApi.reasonForegroundRequired,
+      );
+      return;
+    }
     try {
       final dynamic storage = _ref.read(storageServiceProvider);
       final List<Customer> all =
@@ -109,6 +131,8 @@ class PcHubCommandHandler {
       _pendingPhones = phones;
 
       if (!task.autoStart) {
+        _pendingBatchId = batch.id;
+        await _persistPending();
         _sendAck(
           task.taskId,
           accepted: true,
@@ -200,6 +224,31 @@ class PcHubCommandHandler {
   Future<void> _onControl(contract.DialControl control) async {
     final DialServiceEngine engine = _ref.read(dialEngineProvider.notifier);
 
+    // 装载批次为待启动（PENDING_START）：仅准备，不自动拨号；允许手机在后台装载。
+    if (control.action == 'arm_batch') {
+      final bool armed = await _armBatchById(control.batchId);
+      _sendAck(
+        '',
+        accepted: armed,
+        reason: armed ? '已装载批次，待启动' : '批次不存在或无可拨号码',
+        code: armed
+            ? contract.ConsoleApi.batchPendingStart
+            : contract.ConsoleApi.reasonBatchNotFound,
+      );
+      _sendStatus();
+      return;
+    }
+
+    // 开始/推进拨号类动作需手机在前台拨号页；stop 例外始终允许。
+    if (control.action != 'stop') {
+      final String gate = _dialGateCode(control.action);
+      if (gate.isNotEmpty) {
+        _sendAck('', accepted: false, reason: _reasonText(gate), code: gate);
+        _sendStatus();
+        return;
+      }
+    }
+
     // 按手机本地批次编号开始：新建本地任务，不受当前任务号约束。
     if (control.action == 'start_batch') {
       await _startBatchById(engine, control.batchId);
@@ -238,10 +287,13 @@ class PcHubCommandHandler {
       await engine.stop();
       _pendingBatch = null;
       _pendingPhones = const <String>[];
+      _pendingBatchId = '';
+      await _persistPending();
       _statusTimer?.cancel();
       _statusTimer = null;
     } else if (control.action == 'next') {
       await engine.skipNext();
+      _skipped = true;
     } else if (control.action == 'redial') {
       await engine.redial();
     }
@@ -283,6 +335,8 @@ class PcHubCommandHandler {
     if (started) {
       _pendingBatch = null;
       _pendingPhones = const <String>[];
+      _pendingBatchId = '';
+      await _persistPending();
       _startStatusTimer();
     }
   }
@@ -310,13 +364,117 @@ class PcHubCommandHandler {
     });
   }
 
-  void _sendAck(String taskId, {required bool accepted, String reason = ''}) {
+  void _sendAck(
+    String taskId, {
+    required bool accepted,
+    String reason = '',
+    String code = '',
+  }) {
     _send(<String, dynamic>{
       'type': contract.SyncProtocol.msgDialAck,
       'taskId': taskId,
       'accepted': accepted,
       'reason': reason,
+      if (code.isNotEmpty) 'code': code,
     });
+  }
+
+  /// 持久化/清除待启动批次编号（重启后仍可「继续」启动，不自动拨号）。
+  Future<void> _persistPending() async {
+    try {
+      final SharedPreferences prefs = await SharedPreferences.getInstance();
+      if (_pendingBatchId.isEmpty) {
+        await prefs.remove(_kPendingBatchId);
+      } else {
+        await prefs.setString(_kPendingBatchId, _pendingBatchId);
+      }
+    } catch (_) {
+      // 持久化失败不影响当前会话的待启动装载。
+    }
+  }
+
+  /// App 重启后恢复待启动批次：仅装载为 PENDING_START，不自动拨号。
+  Future<void> restorePending() async {
+    try {
+      final SharedPreferences prefs = await SharedPreferences.getInstance();
+      final String id = prefs.getString(_kPendingBatchId) ?? '';
+      if (id.isEmpty) return;
+      if (_ref.read(dialEngineProvider).running) {
+        _pendingBatchId = '';
+        await _persistPending();
+        return;
+      }
+      final bool ok = await _armBatchById(id);
+      if (!ok) {
+        _pendingBatchId = '';
+        await _persistPending();
+      }
+    } catch (_) {
+      // 恢复失败则忽略，等待用户重新装载。
+    }
+  }
+
+  /// 需要前台拨号页才能执行的动作返回原因码；放行动作返回空串。
+  String _dialGateCode(String action) {
+    const Set<String> gated = <String>{
+      'start_batch',
+      'next',
+      'redial',
+      'resume',
+    };
+    if (!gated.contains(action)) return '';
+    if (!DialPagePresence.instance.foreground) {
+      return contract.ConsoleApi.reasonForegroundRequired;
+    }
+    if (!DialPagePresence.instance.onDialPage) {
+      return contract.ConsoleApi.reasonNotOnDialPage;
+    }
+    return '';
+  }
+
+  String _reasonText(String code) {
+    switch (code) {
+      case contract.ConsoleApi.reasonForegroundRequired:
+        return '手机不在前台，已拒绝执行';
+      case contract.ConsoleApi.reasonNotOnDialPage:
+        return '手机不在拨号页，已拒绝执行';
+      case contract.ConsoleApi.reasonInCall:
+        return '手机通话中，已拒绝执行';
+      case contract.ConsoleApi.reasonDeviceBusy:
+        return '手机正忙，已拒绝执行';
+      default:
+        return '已拒绝执行';
+    }
+  }
+
+  /// 按批次编号装载为待启动（PENDING_START），不启动拨号。
+  Future<bool> _armBatchById(String batchId) async {
+    if (batchId.isEmpty) return false;
+    final List<DialBatch> batches = _ref.read(batchProvider).valueOrNull ??
+        await _ref.read(batchServiceProvider).load();
+    DialBatch? target;
+    for (final DialBatch batch in batches) {
+      if (batch.id == batchId) {
+        target = batch;
+        break;
+      }
+    }
+    if (target == null) return false;
+    final List<Customer> list = await _ref
+        .read(customerListProvider.notifier)
+        .customersOfBatch(batchId);
+    final List<String> phones = list
+        .map((Customer customer) => customer.phone)
+        .where((String phone) => phone.trim().isNotEmpty)
+        .toList(growable: false);
+    if (phones.isEmpty) return false;
+    _taskId = '';
+    _batchId = batchId;
+    _pendingBatch = target;
+    _pendingPhones = phones;
+    _pendingBatchId = batchId;
+    await _persistPending();
+    return true;
   }
 
   void _startStatusTimer() {
@@ -345,6 +503,8 @@ class PcHubCommandHandler {
         lastPhone: runtime.phone ?? '',
         countdown: runtime.countdown,
         nextPhone: runtime.nextPhone ?? '',
+        simSlot: 0,
+        skipped: _skipped,
         lastResult: last == null
             ? null
             : contract.DialResult(
@@ -355,6 +515,8 @@ class PcHubCommandHandler {
               ),
       ).toJson(),
     });
+    // 「已跳过」为一次性标记，回传一次后复位。
+    _skipped = false;
     // 任务自然结束（不再运行且已有总数）时停止轮询。
     if (!runtime.running && runtime.total > 0 && _pendingBatch == null) {
       _statusTimer?.cancel();

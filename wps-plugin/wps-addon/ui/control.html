@@ -5,186 +5,244 @@
 <style>
   body { font-family:"Microsoft YaHei","Segoe UI",sans-serif; font-size:13px; margin:10px; color:#222; }
   h3 { margin:2px 0 8px; font-size:15px; }
+  .tabs { display:flex; gap:6px; margin-bottom:8px; }
+  .tab { padding:6px 14px; border:1px solid #ccc; border-radius:6px 6px 0 0; cursor:pointer; background:#f2f2f2; }
+  .tab.active { background:#2f6fed; color:#fff; border-color:#2f6fed; }
   .box { border:1px solid #ddd; border-radius:6px; padding:8px; margin-top:8px; }
-  .row { display:flex; gap:8px; align-items:center; }
+  .row { display:flex; gap:8px; align-items:center; flex-wrap:wrap; }
   .lbl { color:#555; }
-  #status { margin-top:6px; line-height:1.6; color:#333; }
-  #countdown { font-size:30px; color:#d00; font-weight:bold; }
-  .btns { display:flex; gap:8px; flex-wrap:wrap; margin-top:10px; }
-  .btns button { padding:8px 14px; font-size:14px; border-radius:6px; border:1px solid #ccc; background:#f7f7f7; cursor:pointer; }
-  .btns button.primary { background:#2f6fed; color:#fff; border-color:#2f6fed; }
-  .btns button.danger { background:#fff; color:#d00; border-color:#d00; }
-  .btns button:disabled { opacity:.45; cursor:not-allowed; }
+  textarea { width:100%; height:90px; box-sizing:border-box; font-family:Consolas,monospace; }
+  select, input[type=number] { padding:3px; }
+  button { padding:6px 12px; border-radius:6px; border:1px solid #ccc; background:#f7f7f7; cursor:pointer; }
+  button.primary { background:#2f6fed; color:#fff; border-color:#2f6fed; }
+  button.danger { background:#fff; color:#d00; border-color:#d00; }
+  button:disabled { opacity:.45; cursor:not-allowed; }
+  #status, #result { white-space:pre-wrap; min-height:18px; }
   .msg { color:#888; }
-  #result { margin-top:8px; color:#b00; white-space:pre-wrap; min-height:18px; }
+  #result { margin-top:8px; color:#b00; }
+  .hidden { display:none; }
+  .chk { display:inline-block; margin-right:10px; }
 </style>
 </head>
 <body>
   <h3>AutoCall · 拨号控制台</h3>
-  <div class="row">
-    <span class="lbl">控制手机：</span>
-    <select id="devices" onchange="onDeviceChange()"></select>
-    <button onclick="loadDevices()">刷新手机</button>
-  </div>
-  <div class="msg" id="devMsg"></div>
-
-  <div class="box">
-    <div class="row" style="justify-content:space-between;">
-      <span class="lbl">运行状态</span>
-      <span><span id="countdown">—</span> <span class="lbl">秒后拨下一个</span></span>
-    </div>
-    <div id="status" class="msg">请选择一台在线手机</div>
+  <div class="tabs">
+    <div id="tabDirect" class="tab active" onclick="switchPage('direct')">立即自动拨号</div>
+    <div id="tabTask" class="tab" onclick="switchPage('task')">待启动批次</div>
   </div>
 
   <div class="box">
-    <div class="row">
-      <span class="lbl">批次（开始-选批次）：</span>
-      <select id="batches" style="flex:1;"></select>
-      <button onclick="refreshBatches()">刷新批次</button>
+    <div class="row"><span class="lbl">控制手机：</span><span id="devices" class="row"></span><button onclick="loadDevices()">刷新手机</button></div>
+    <div class="msg" id="devMsg"></div>
+  </div>
+
+  <div id="pageDirect">
+    <div class="box">
+      <div class="lbl">号码列表（每行一个）：</div>
+      <textarea id="numbers" oninput="onNumbersChange()"></textarea>
+      <div class="row" style="margin-top:6px;">
+        <span class="lbl">卡策略：</span>
+        <select id="simStrategy"><option value="auto">自动</option><option value="sim1">卡1</option><option value="sim2">卡2</option></select>
+        <button id="btnDirect" class="primary" onclick="onDirectDial()">立即拨号</button>
+      </div>
+      <div class="msg" id="preview"></div>
     </div>
   </div>
 
-  <div class="btns">
-    <button id="btnStart" class="primary" onclick="onStart()">开始</button>
-    <button id="btnPause" onclick="onPauseResume()">暂停</button>
-    <button id="btnStop" class="danger" onclick="onStop()">停止</button>
-    <button id="btnRedial" onclick="onRedial()">重播</button>
-    <button id="btnNext" onclick="onNext()">下一个</button>
+  <div id="pageTask" class="hidden">
+    <div class="box">
+      <div class="row">
+        <span class="lbl">批次：</span>
+        <select id="batches" style="flex:1;"></select>
+        <button onclick="refreshBatches()">刷新批次</button>
+      </div>
+    </div>
+    <div class="row" style="margin-top:8px;">
+      <button id="btnSend" class="primary" onclick="onSendDialTask()">发送拨号任务</button>
+      <button id="btnStart" onclick="onStart()">启动</button>
+      <button id="btnPause" onclick="onPauseResume()">暂停</button>
+      <button id="btnStop" class="danger" onclick="onStop()">停止</button>
+      <button id="btnNext" onclick="onNext()">下一个</button>
+    </div>
   </div>
+
+  <div class="box"><div id="status" class="msg">请选择在线手机</div></div>
   <div id="result"></div>
 
-<script type="text/javascript" src="../js/util.js"></script>
-<script type="text/javascript" src="../js/config-store.js"></script>
-<script type="text/javascript" src="../js/hub-client.js"></script>
-<script type="text/javascript">
-  var cfg = null, current = null, pollTimer = null, batchSig = "";
+  <script type="text/javascript" src="../js/util.js"></script>
+  <script type="text/javascript" src="../js/config-store.js"></script>
+  <script type="text/javascript" src="../js/hub-client.js"></script>
+  <script type="text/javascript">
+  var cfg = null, page = "direct", state = null, rev = -1, timer = null;
+  var sel = { direct: [], task: [] };
+  window._devices = [];
   function el(id) { return document.getElementById(id); }
   function esc(s) { return (s || "").replace(/[&<>]/g, function (c) { return { "&": "&amp;", "<": "&lt;", ">": "&gt;" }[c]; }); }
-  function selDevice() { var s = el("devices"); return (s && s.value) ? s.value : ""; }
+  function split(s) { return (s || "").split(/[,;]/).filter(Boolean); }
+  function curSel() { return sel[page]; }
 
   function init() {
     cfg = loadConfig();
-    if (!cfg.token) { el("result").textContent = "请先在「设置」填写电脑端显示的 Token。"; }
+    page = cfg.consolePage === "task" ? "task" : "direct";
+    sel.direct = split(cfg.directDeviceIds);
+    sel.task = split(cfg.taskDeviceIds);
+    el("simStrategy").value = cfg.simStrategy || "auto";
+    switchPage(page, true);
     loadDevices();
-    pollTimer = setInterval(fetchStatus, 1000);
+    timer = setInterval(poll, 1000);
+  }
+
+  function switchPage(p, silent) {
+    page = p;
+    el("tabDirect").className = "tab" + (p === "direct" ? " active" : "");
+    el("tabTask").className = "tab" + (p === "task" ? " active" : "");
+    el("pageDirect").className = (p === "direct" ? "" : "hidden");
+    el("pageTask").className = (p === "task" ? "" : "hidden");
+    if (!silent) { cfg.consolePage = p; saveConfig(cfg); }
+    renderDevices();
+    if (p === "task") refreshBatches();
+    poll();
   }
 
   function loadDevices() {
     el("devMsg").textContent = "正在获取在线手机…";
-    hubGetDevices(cfg).then(function (res) {
-      var box = el("devices"); var prev = selDevice();
-      while (box.firstChild) box.removeChild(box.firstChild);
-      var list = (res && res.devices) ? res.devices : [];
-      var online = list.filter(function (d) { return d.online; });
-      list.forEach(function (d) {
-        var o = document.createElement("option");
-        o.value = d.deviceId;
-        o.textContent = (d.alias || d.deviceId) + (d.online ? " [在线]" : " [离线]");
-        o.disabled = !d.online;
-        box.appendChild(o);
-      });
-      var last = (cfg.lastDeviceIds || "").split(/[,;]/).filter(Boolean);
-      if (prev) { box.value = prev; }
-      if (!box.value && online.length) { box.value = online[0].deviceId; }
-      else if (!prev && last.length) {
-        var hit = list.some(function (d) { return d.deviceId === last[0] && d.online; });
-        if (hit) box.value = last[0];
-      }
-      if (!res || (res.success === false && res.code !== "NO_ONLINE_PHONE")) {
-        el("devMsg").textContent = "设备获取失败：" + ((res && (res.message || res.code)) || "未知");
-      } else {
-        el("devMsg").textContent = online.length ? ("在线 " + online.length + " 台") : "无在线手机，请先在电脑端连接手机";
-      }
-      fetchStatus();
+    hubConsoleDevices(cfg).then(function (res) {
+      window._devices = (res && res.devices) ? res.devices : [];
+      renderDevices();
+      pushSelection();
+      var online = window._devices.filter(function (d) { return d.online; });
+      el("devMsg").textContent = (res && res.success === false)
+        ? ("获取失败：" + (res.message || res.code))
+        : (online.length ? ("在线 " + online.length + " 台") : "无在线手机，请先在电脑端连接手机");
     });
   }
 
-  function onDeviceChange() {
-    var d = selDevice(); if (d) { cfg.lastDeviceIds = d; saveConfig(cfg); }
-    batchSig = ""; fetchStatus();
+  function renderDevices() {
+    var box = el("devices"); var chosen = curSel();
+    while (box.firstChild) box.removeChild(box.firstChild);
+    window._devices.forEach(function (d) {
+      var lab = document.createElement("label"); lab.className = "chk";
+      var cb = document.createElement("input"); cb.type = "checkbox"; cb.value = d.deviceId;
+      cb.checked = chosen.indexOf(d.deviceId) >= 0; cb.disabled = !d.online;
+      cb.onchange = onDeviceToggle;
+      lab.appendChild(cb);
+      lab.appendChild(document.createTextNode((d.alias || d.deviceId) + (d.online ? "" : "[离线]")));
+      box.appendChild(lab);
+    });
   }
 
-  function fetchStatus() {
-    var d = selDevice();
-    if (!d) { el("status").textContent = "请选择一台在线手机"; setButtons(false); return; }
-    hubGetStatus(cfg, d).then(function (res) {
+  function onDeviceToggle() {
+    var box = el("devices"); var ids = [];
+    var cbs = box.querySelectorAll("input[type=checkbox]");
+    for (var i = 0; i < cbs.length; i++) { if (cbs[i].checked) ids.push(cbs[i].value); }
+    sel[page] = ids;
+    if (page === "direct") { cfg.directDeviceIds = ids.join(","); } else { cfg.taskDeviceIds = ids.join(","); }
+    saveConfig(cfg);
+    hubConsoleAction(cfg, { action: "select_devices", page: page, deviceIds: ids }).then(poll);
+  }
+
+  function pushSelection() {
+    var ids = curSel();
+    hubConsoleAction(cfg, { action: "select_devices", page: page, deviceIds: ids }).then(poll);
+  }
+
+  function onNumbersChange() {
+    var raw = el("numbers").value.split(/\r?\n/).map(function (s) { return s.trim(); }).filter(Boolean);
+    hubConsoleAction(cfg, { action: "update_draft_preview", numbers: raw }).then(function (res) {
+      var st = (res && res.state && res.state.direct) ? res.state.direct.preview : null;
+      el("preview").textContent = st ? ("共 " + st.total + "，无效 " + st.invalid + "，重复 " + st.duplicates) : "";
+    });
+  }
+
+  function onDirectDial() {
+    el("result").textContent = "";
+    var strat = el("simStrategy").value; cfg.simStrategy = strat; saveConfig(cfg);
+    hubConsoleAction(cfg, { action: "set_sim_strategy", simStrategy: strat }).then(function () {
+      hubConsoleAction(cfg, { action: "direct_dial" }).then(function (res) {
+        if (res && res.success) {
+          var last = (res.state && res.state.direct) ? res.state.direct.lastResult : null;
+          el("result").textContent = "已下发立即拨号" + (last ? ("（共 " + last.total + " 个号码）") : "");
+        } else {
+          el("result").textContent = "操作失败：" + ((res && (res.message || res.code)) || "未知");
+        }
+        poll();
+      });
+    });
+  }
+
+  function refreshBatches() {
+    var d = curSel()[0] || "";
+    hubConsoleBatches(cfg, d).then(function (res) {
+      var box = el("batches"); var prev = box.value;
+      while (box.firstChild) box.removeChild(box.firstChild);
+      var groups = (res && res.devices) ? res.devices : [];
+      var batches = []; groups.forEach(function (g) { batches = batches.concat(g.batches || []); });
+      if (!batches.length) { var o = document.createElement("option"); o.value = ""; o.textContent = "（无批次，点刷新）"; box.appendChild(o); return; }
+      batches.forEach(function (b) {
+        var o = document.createElement("option"); o.value = b.id;
+        o.textContent = (b.name || b.id) + "（" + (b.dialed || 0) + "/" + (b.total || 0) + "）";
+        box.appendChild(o);
+      });
+      if (prev) box.value = prev;
+    });
+  }
+
+  function onSendDialTask() {
+    var bid = el("batches").value; if (!bid) { el("result").textContent = "请先选择批次"; return; }
+    hubConsoleAction(cfg, { action: "select_batch", batchId: bid }).then(function () {
+      hubConsoleAction(cfg, { action: "send_dial_task", page: "task" }).then(function (res) {
+        el("result").textContent = (res && res.success)
+          ? "已装载批次，待启动（PENDING_START）"
+          : ("操作失败：" + ((res && (res.message || res.code)) || "未知"));
+        poll();
+      });
+    });
+  }
+
+  function onStart() { act("start_batch", "已启动"); }
+  function onPauseResume() {
+    var dev = (state && state.devices) ? state.devices.filter(function (x) { return curSel().indexOf(x.deviceId) >= 0; }) : [];
+    var anyPaused = dev.some(function (d) { return d.paused; });
+    act(anyPaused ? "resume_batch" : "pause_batch", anyPaused ? "已继续" : "已暂停");
+  }
+  function onStop() { act("stop_batch", "已停止"); }
+  function onNext() { act("next_number", "已下一个"); }
+  function act(action, ok) {
+    hubConsoleAction(cfg, { action: action, page: "task" }).then(function (res) {
+      el("result").textContent = (res && res.success) ? ok : ("操作失败：" + ((res && (res.message || res.code)) || "未知"));
+      poll();
+    });
+  }
+
+  function poll() {
+    hubConsoleState(cfg, rev).then(function (res) {
       if (!res || res.success === false) {
         el("status").textContent = "状态获取失败：" + ((res && (res.message || res.code)) || "未知");
-        setButtons(false); return;
+        return;
       }
-      var arr = (res.devices || []); current = null;
-      for (var i = 0; i < arr.length; i++) { if (arr[i].deviceId === d) { current = arr[i]; break; } }
-      renderStatus(); renderBatches(); setButtons(!!current);
+      if (res.changed && res.state) { state = res.state; rev = res.revision; }
+      renderStatus();
     });
   }
 
   function renderStatus() {
-    var s = current;
-    if (!s) { el("status").textContent = "暂无进度"; el("countdown").textContent = "—"; return; }
-    var st = s.running ? (s.paused ? "已暂停" : "拨号中") : "空闲";
-    el("status").innerHTML = "状态：" + esc(st) + " ｜ 进度：" + (s.index || 0) + "/" + (s.total || 0) +
-      " ｜ 阶段：" + esc(s.phase || "") + "<br/>下一个号码：" + esc(s.nextPhone || "—") +
-      " ｜ 上一条：" + esc(s.lastPhone || "—");
-    if (s.phase === "countdown" && s.countdown > 0) { el("countdown").textContent = String(s.countdown); }
-    else { el("countdown").textContent = "—"; }
-    el("btnPause").textContent = s.paused ? "继续" : "暂停";
-  }
-
-  function renderBatches() {
-    var sel = el("batches");
-    var list = (current && current.batches) ? current.batches : [];
-    var sig = list.map(function (b) { return b.id + ":" + b.dialed + "/" + b.total; }).join("|");
-    if (sig === batchSig) return;
-    batchSig = sig;
-    var prev = sel.value;
-    while (sel.firstChild) sel.removeChild(sel.firstChild);
-    if (!list.length) {
-      var o = document.createElement("option"); o.value = ""; o.textContent = "（无批次，点右侧刷新）";
-      sel.appendChild(o); return;
-    }
-    list.forEach(function (b) {
-      var o = document.createElement("option");
-      o.value = b.id;
-      o.textContent = (b.name || b.id) + "（" + b.dialed + "/" + b.total + "）";
-      sel.appendChild(o);
+    if (!state) { el("status").textContent = "暂无状态"; return; }
+    var ids = curSel();
+    var dev = (state.devices || []).filter(function (d) { return ids.indexOf(d.deviceId) >= 0; });
+    if (!dev.length) { el("status").textContent = "请选择在线手机"; setTaskButtons(false); return; }
+    var lines = dev.map(function (d) {
+      var st = d.running ? (d.paused ? "已暂停" : "拨号中") : (d.phase === "pending" ? "待启动" : "空闲");
+      return (d.alias || d.deviceId) + "： " + st + "  " + (d.index || 0) + "/" + (d.total || 0) +
+        "  阶段:" + (d.phase || "-") + (d.countdown > 0 ? ("  倒计时" + d.countdown + "s") : "") +
+        "  下:" + (d.nextPhone || "-");
     });
-    if (prev) { sel.value = prev; }
+    el("status").textContent = lines.join("\n") + "\nrevision " + state.revision;
+    setTaskButtons(true);
   }
+  function setTaskButtons(on) { ["btnSend", "btnStart", "btnPause", "btnStop", "btnNext"].forEach(function (id) { var b = el(id); if (b) b.disabled = !on; }); }
 
-  function setButtons(on) {
-    ["btnStart", "btnPause", "btnStop", "btnRedial", "btnNext"].forEach(function (id) { el(id).disabled = !on; });
-  }
-
-  function send(payload, okText) {
-    el("result").textContent = "";
-    hubSendControl(cfg, payload).then(function (res) {
-      if (res && res.success) { el("result").textContent = okText || "已发送"; }
-      else { el("result").textContent = "操作失败：" + ((res && (res.message || res.code)) || "未知"); }
-      fetchStatus();
-    });
-  }
-
-  function onStart() {
-    var s = current; if (!s) return;
-    if (s.paused || s.phase === "pending") { send({ deviceId: selDevice(), action: "resume" }, "已开始（继续）"); return; }
-    var bid = el("batches").value;
-    if (!bid) { el("result").textContent = "请先在下方选择一个批次，或点「刷新批次」。"; return; }
-    send({ deviceId: selDevice(), action: "start_batch", batchId: bid }, "已按批次开始");
-  }
-  function onPauseResume() {
-    var s = current; if (!s) return;
-    var action = s.paused ? "resume" : "pause";
-    send({ deviceId: selDevice(), action: action }, s.paused ? "已继续" : "已暂停");
-  }
-  function onStop() { send({ deviceId: selDevice(), action: "stop" }, "已停止"); }
-  function onRedial() { send({ deviceId: selDevice(), action: "redial" }, "已重播当前号码"); }
-  function onNext() { send({ deviceId: selDevice(), action: "next" }, "已跳到下一个"); }
-  function refreshBatches() {
-    if (!selDevice()) return;
-    send({ deviceId: selDevice(), action: "refresh_batches" }, "已请求刷新批次，请稍候");
-  }
   window.onload = init;
-  window.onunload = function () { if (pollTimer) clearInterval(pollTimer); };
-</script>
+  window.onunload = function () { if (timer) clearInterval(timer); };
+  </script>
 </body>
 </html>

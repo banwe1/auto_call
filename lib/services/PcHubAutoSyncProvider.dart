@@ -173,6 +173,8 @@ final pcHubAutoSyncProvider = Provider<PcHubAutoSync>((ref) {
       );
       live.onCommand = handler.handle;
       live.onWipeRequest = buildWipe(live.sendMessage).handle;
+      // 连接建立后恢复上次未启动的待启动批次（仅装载，不自动拨号）。
+      unawaited(handler.restorePending());
     },
     runSync: (PcHubClient client) async {
       final PcHubSettings settings = await store.load();
