@@ -3,7 +3,7 @@
 )
 $ErrorActionPreference = 'Stop'
 $name = 'autocall-wps'
-$version = '1.0.0'
+$version = '1.0.1'
 $folder = "${name}_${version}"
 $src = Join-Path $PSScriptRoot $folder
 if (-not (Test-Path -LiteralPath $src)) { throw "未找到加载项目录：$src" }

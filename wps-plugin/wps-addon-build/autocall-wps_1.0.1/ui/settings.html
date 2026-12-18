@@ -14,7 +14,7 @@
 </style>
 </head>
 <body>
-  <h3>AutoCall · 设置</h3>
+  <h3>AutoCall · 设置 <span id="verText" style="font-size:12px;color:#888;font-weight:normal;margin-left:8px;"></span></h3>
 
   <div class="f"><label>本机 Hub 地址</label><input id="hubUrl" type="text"></div>
   <div class="f"><label>Token（可留空）</label><input id="token" type="password"></div>
@@ -40,10 +40,12 @@
 
 <script type="text/javascript" src="../js/util.js"></script>
 <script type="text/javascript" src="../js/config-store.js"></script>
+<script type="text/javascript" src="../js/version.js"></script>
 <script type="text/javascript">
   var cfg = null;
   function el(id) { return document.getElementById(id); }
   function init() {
+    try { el("verText").textContent = (typeof AUTOCALL_WPS_VERSION !== "undefined" && AUTOCALL_WPS_VERSION) ? ("当前版本 v" + AUTOCALL_WPS_VERSION) : ""; } catch (e) {}
     cfg = loadConfig();
     el("hubUrl").value = cfg.hubUrl;
     el("token").value = cfg.token;

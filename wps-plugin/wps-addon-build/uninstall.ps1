@@ -3,13 +3,16 @@
 )
 $ErrorActionPreference = 'Stop'
 $name = 'autocall-wps'
-$version = '1.0.0'
+$version = '1.0.1'
 $folder = "${name}_${version}"
 
-$dst = Join-Path $JsAddonsRoot $folder
-if (Test-Path -LiteralPath $dst) {
-    Remove-Item -LiteralPath $dst -Recurse -Force
-    Write-Host "[OK] 已删除目录: $dst"
+# 删除所有历史版本目录（autocall-wps_*），避免升级后残留旧版本
+if (Test-Path -LiteralPath $JsAddonsRoot) {
+    $dirs = Get-ChildItem -LiteralPath $JsAddonsRoot -Directory -Filter "${name}_*" -ErrorAction SilentlyContinue
+    foreach ($d in $dirs) {
+        Remove-Item -LiteralPath $d.FullName -Recurse -Force
+        Write-Host "[OK] 已删除目录: $($d.FullName)"
+    }
 }
 
 $xmlPath = Join-Path $JsAddonsRoot 'publish.xml'

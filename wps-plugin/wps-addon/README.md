@@ -18,6 +18,7 @@
 | `manifest.xml` | 加载项清单（名称/版本） |
 | `package.json` | `name=autocall-wps`、`addonType=et`（供 wpsjs 识别） |
 | `js/util.js` | 取当前目录路径 |
+| `js/version.js` | 版本号常量（由 `pack-wps.ps1` 从 `package.json` 生成，功能区/设置页显示用） |
 | `js/config-store.js` | 配置读写（PluginStorage / localStorage，带默认值与范围钳制） |
 | `js/allocator.js` | 容量与数量计算（与 Hub 同口径） |
 | `js/phone-extract.js` | 电话列定位 + 可见行提取/清洗/去重（对齐原 C# `PhoneExtractor`） |

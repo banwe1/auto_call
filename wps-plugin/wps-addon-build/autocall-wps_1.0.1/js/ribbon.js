@@ -10,25 +10,26 @@ function OnAddinLoad(ribbonUI) {
 function OnAction(control) {
     const eleId = control.Id;
     const dpr = window.devicePixelRatio || 1;
+    const ver = (typeof AUTOCALL_WPS_VERSION !== "undefined" && AUTOCALL_WPS_VERSION) ? (" v" + AUTOCALL_WPS_VERSION) : "";
     switch (eleId) {
         case "btnSend":
             window.Application.ShowDialog(
                 GetUrlPath() + "/ui/preview.html",
-                "AutoCall · 预览并提交拨号任务",
+                "AutoCall" + ver + " · 预览并提交拨号任务",
                 760 * dpr, 640 * dpr, false
             );
             break;
         case "btnControl":
             window.Application.ShowDialog(
                 GetUrlPath() + "/ui/control.html",
-                "AutoCall · 拨号控制台",
+                "AutoCall" + ver + " · 拨号控制台",
                 600 * dpr, 640 * dpr, false
             );
             break;
         case "btnSettings":
             window.Application.ShowDialog(
                 GetUrlPath() + "/ui/settings.html",
-                "AutoCall · 设置",
+                "AutoCall" + ver + " · 设置",
                 520 * dpr, 540 * dpr, false
             );
             break;

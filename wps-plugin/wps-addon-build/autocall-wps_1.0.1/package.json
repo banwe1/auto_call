@@ -1,6 +1,6 @@
 {
   "name": "autocall-wps",
   "addonType": "et",
-  "version": "1.0.0",
+  "version": "1.0.1",
   "description": "AutoCall WPS 表格加载项：读电话列→预览选手机→提交本机 Hub 拨号任务"
 }

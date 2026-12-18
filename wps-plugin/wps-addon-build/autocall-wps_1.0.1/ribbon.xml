@@ -1,0 +1,13 @@
+<customUI xmlns="http://schemas.microsoft.com/office/2006/01/customui" onLoad="OnAddinLoad">
+    <ribbon startFromScratch="false">
+        <tabs>
+            <tab id="autocallTab" label="AutoCall v1.0.1">
+                <group id="autocallGroup" label="鎷ㄥ彿浠诲姟">
+                    <button id="btnSend" label="鍙戦€佹嫧鍙蜂换鍔? onAction="OnAction" enabled="true" visible="true" size="large"/>
+                    <button id="btnControl" label="鎷ㄥ彿鎺у埗鍙? onAction="OnAction" enabled="true" visible="true" size="large"/>
+                    <button id="btnSettings" label="璁剧疆" onAction="OnAction" enabled="true" visible="true" size="large"/>
+                </group>
+            </tab>
+        </tabs>
+    </ribbon>
+</customUI>
