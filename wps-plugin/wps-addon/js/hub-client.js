@@ -1,4 +1,4 @@
-// 本机 PC Hub 客户端：GET /api/wps/devices、POST /api/wps/dial-task。
+// 本机 PC Hub 客户端：统一走 /api/console/*（状态/设备/批次/动作）。
 // 用原生 XMLHttpRequest（加载项运行在内嵌浏览器内核，原生 XHR 可用）。
 
 function hubBaseUrl(cfg) {
@@ -70,25 +70,6 @@ function hubRequest(cfg, method, path, bodyObj, timeoutMs) {
   });
 }
 
-function hubGetDevices(cfg) {
-  return hubRequest(cfg, "GET", "/api/wps/devices", null, 5000);
-}
-
-function hubSubmitDialTask(cfg, payload) {
-  return hubRequest(cfg, "POST", "/api/wps/dial-task", payload, 5000);
-}
-
-function hubGetStatus(cfg, deviceId) {
-  var path = "/api/wps/status";
-  if (deviceId) path += "?deviceId=" + encodeURIComponent(deviceId);
-  return hubRequest(cfg, "GET", path, null, 5000);
-}
-
-function hubSendControl(cfg, payload) {
-  return hubRequest(cfg, "POST", "/api/wps/dial-control", payload, 5000);
-}
-
-// ---- 拨号控制台（/api/console/*）----
 function hubConsoleState(cfg, sinceRevision) {
   var path = "/api/console/state";
   if (sinceRevision !== null && sinceRevision !== undefined && sinceRevision >= 0) {

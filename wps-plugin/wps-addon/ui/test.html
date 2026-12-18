@@ -17,7 +17,7 @@
   <div class="k">① 当前选区（地址 / 文本）：</div>
   <pre id="sel">读取中…</pre>
 
-  <div class="k">② 本机 Hub 连接结果（GET /api/wps/devices）：</div>
+  <div class="k">② 本机 Hub 连接结果（GET /api/console/devices）：</div>
   <pre id="net">未测试</pre>
 
   <button onclick="runTest()">重新测试</button>
@@ -53,7 +53,7 @@
   // 用原生 XHR 请求本机 Hub（加载项运行在内嵌浏览器内核，原生 XHR 可用）
   function testHub() {
     return new Promise(function (resolve) {
-      var url = HUB_URL + "/api/wps/devices";
+      var url = HUB_URL + "/api/console/devices";
       var xhr = new XMLHttpRequest();
       var done = false;
       var timer = setTimeout(function () {

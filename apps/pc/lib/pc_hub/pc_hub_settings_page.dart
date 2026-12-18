@@ -364,9 +364,9 @@ class _PcHubSettingsPageState extends State<PcHubSettingsPage> {
                 Expanded(
                   child: SelectableText(
                     'http://127.0.0.1:${widget.server.port}'
-                    '${WpsApi.dialTaskPath}\n'
+                    '${ConsoleApi.actionPath}\n'
                     'http://127.0.0.1:${widget.server.port}'
-                    '${WpsApi.devicesPath}',
+                    '${ConsoleApi.devicesPath}',
                   ),
                 ),
               ],

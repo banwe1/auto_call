@@ -1,0 +1,89 @@
+<!DOCTYPE html>
+<html>
+<head>
+<meta charset="utf-8">
+<style>
+  body { font-family: "Microsoft YaHei", "Segoe UI", sans-serif; font-size: 14px; margin: 12px; color: #222; }
+  h3 { margin: 4px 0 10px; }
+  .k { color: #555; margin-top: 10px; }
+  pre { background: #f4f4f4; padding: 8px; white-space: pre-wrap; word-break: break-all; border-radius: 4px; margin: 4px 0; }
+  button { padding: 6px 14px; margin-top: 12px; cursor: pointer; }
+  .hint { color: #999; font-size: 12px; margin-top: 8px; }
+</style>
+</head>
+<body>
+  <h3>AutoCall 连通性测试</h3>
+
+  <div class="k">① 当前选区（地址 / 文本）：</div>
+  <pre id="sel">读取中…</pre>
+
+  <div class="k">② 本机 Hub 连接结果（GET /api/console/devices）：</div>
+  <pre id="net">未测试</pre>
+
+  <button onclick="runTest()">重新测试</button>
+  <div class="hint">若 Hub 启用了 wpsToken，请在页面脚本里填写 TOKEN 常量（请求头 X-Autocall-Token）。</div>
+
+<script type="text/javascript" src="../js/util.js"></script>
+<script type="text/javascript">
+  // 本机 Hub 地址（PC 端固定回环端口）
+  var HUB_URL = "http://127.0.0.1:47832";
+  // 可选：Hub 启用 wpsToken 时填入；未启用留空
+  var TOKEN = "";
+
+  // 读取当前选区文本与地址（尽量稳健，兼容多单元格）
+  function readSelection() {
+    try {
+      var app = window.Application;
+      if (!app) return "无法取得 window.Application";
+      var sel = app.Selection;
+      if (!sel) return "当前没有选区";
+      var txt = "";
+      try { txt = sel.Text; } catch (e) {}
+      if (!txt || !String(txt).trim()) {
+        try { var v = sel.Value2; txt = (v === null || v === undefined) ? "" : String(v); } catch (e) {}
+      }
+      var addr = "";
+      try { addr = sel.Address; } catch (e) {}
+      return "地址 = " + addr + "\n内容 = [" + txt + "]";
+    } catch (e) {
+      return "读取选区异常：" + (e && e.message ? e.message : e);
+    }
+  }
+
+  // 用原生 XHR 请求本机 Hub（加载项运行在内嵌浏览器内核，原生 XHR 可用）
+  function testHub() {
+    return new Promise(function (resolve) {
+      var url = HUB_URL + "/api/console/devices";
+      var xhr = new XMLHttpRequest();
+      var done = false;
+      var timer = setTimeout(function () {
+        if (!done) { done = true; try { xhr.abort(); } catch (e) {} resolve("超时（5 秒无响应）——Hub 可能未启动或端口不通"); }
+      }, 5000);
+      try { xhr.open("GET", url, true); } catch (e) { clearTimeout(timer); resolve("open 异常：" + e); return; }
+      if (TOKEN) { try { xhr.setRequestHeader("X-Autocall-Token", TOKEN); } catch (e) {} }
+      xhr.onreadystatechange = function () {
+        if (xhr.readyState === 4 && !done) {
+          done = true; clearTimeout(timer);
+          resolve("HTTP " + xhr.status + "\n" + (xhr.responseText || "(空响应)"));
+        }
+      };
+      xhr.onerror = function () {
+        if (!done) { done = true; clearTimeout(timer); resolve("网络错误：请求未送达（可能被内嵌浏览器拦截，或 Hub 未启动）"); }
+      };
+      try { xhr.send(); } catch (e) {
+        if (!done) { done = true; clearTimeout(timer); resolve("发送异常：" + (e && e.message ? e.message : e)); }
+      }
+    });
+  }
+
+  function runTest() {
+    document.getElementById("sel").textContent = readSelection();
+    var netEl = document.getElementById("net");
+    netEl.textContent = "请求中…";
+    testHub().then(function (r) { netEl.textContent = r; });
+  }
+
+  window.onload = function () { runTest(); };
+</script>
+</body>
+</html>
