@@ -3505,6 +3505,7 @@ class _PcHubHomePageState extends State<PcHubHomePage> {
     String taskId,
     bool accepted,
     String reason,
+    String code,
   ) {
     if (!mounted) return;
     final String label =
@@ -3513,7 +3514,9 @@ class _PcHubHomePageState extends State<PcHubHomePage> {
       _toast('手机「$label」已接受拨号任务');
       return;
     }
-    _toast('手机「$label」未接受任务：${reason.isEmpty ? '未知原因' : reason}');
+    final String detail =
+        reason.isNotEmpty ? reason : (code.isNotEmpty ? code : '未知原因');
+    _toast('手机「$label」未接受任务：$detail');
   }
 
   void _openDevicePanel() {

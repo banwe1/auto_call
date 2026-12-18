@@ -303,7 +303,7 @@ class _DialConsoleDialogState extends State<DialConsoleDialog> {
           FilterChip(
             label: Text(
               '${d['alias'] ?? d['deviceId']}'
-              '${d['running'] == true ? '（忙）' : ''}',
+              '${d['running'] == true ? '（忙）' : (d['lastDialAccepted'] == false ? '（上次被拒）' : '')}',
               style: const TextStyle(fontSize: 12),
             ),
             selected: selected.contains('${d['deviceId']}'),
@@ -660,6 +660,11 @@ class _DialConsoleDialogState extends State<DialConsoleDialog> {
         final String state = running
             ? (paused ? '已暂停' : '拨号中')
             : ((d['phase'] == 'pending') ? '待启动' : '空闲');
+        final bool denied = d['lastDialAccepted'] == false && !running;
+        final String denyReason = '${d['lastDialReason'] ?? ''}'.trim();
+        final String denyText = denied
+            ? ' · 上次被拒${denyReason.isNotEmpty ? '：$denyReason' : ''}'
+            : '';
         return Card(
           margin: EdgeInsets.zero,
           child: Padding(
@@ -673,7 +678,8 @@ class _DialConsoleDialogState extends State<DialConsoleDialog> {
                     '${d['alias'] ?? d['deviceId']} · $state · '
                     '${d['index'] ?? 0}/${d['total'] ?? 0}'
                     '${(d['countdown'] ?? 0) > 0 ? ' · 倒计时 ${d['countdown']}s' : ''}'
-                    '${(d['nextPhone'] ?? '').toString().isNotEmpty ? ' · 下一个 ${d['nextPhone']}' : ''}',
+                    '${(d['nextPhone'] ?? '').toString().isNotEmpty ? ' · 下一个 ${d['nextPhone']}' : ''}'
+                    '$denyText',
                     style: const TextStyle(fontSize: 12.5),
                   ),
                 ),

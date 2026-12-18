@@ -126,7 +126,8 @@
       cb.checked = chosen.indexOf(d.deviceId) >= 0; cb.disabled = !d.online;
       cb.onchange = onDeviceToggle;
       lab.appendChild(cb);
-      lab.appendChild(document.createTextNode((d.alias || d.deviceId) + (d.online ? "" : "[离线]")));
+      var tag = !d.online ? "[离线]" : (d.lastDialAccepted === false && !d.running ? "[上次被拒]" : "");
+      lab.appendChild(document.createTextNode((d.alias || d.deviceId) + tag));
       box.appendChild(lab);
     });
   }
@@ -236,9 +237,10 @@
     if (!dev.length) { el("status").textContent = "请选择在线手机"; setTaskButtons(false); return; }
     var lines = dev.map(function (d) {
       var st = d.running ? (d.paused ? "已暂停" : "拨号中") : (d.phase === "pending" ? "待启动" : "空闲");
+      var deny = (d.lastDialAccepted === false && !d.running) ? ("  上次被拒:" + (d.lastDialReason || "")) : "";
       return (d.alias || d.deviceId) + "： " + st + "  " + (d.index || 0) + "/" + (d.total || 0) +
         "  阶段:" + (d.phase || "-") + (d.countdown > 0 ? ("  倒计时" + d.countdown + "s") : "") +
-        "  下:" + (d.nextPhone || "-");
+        "  下:" + (d.nextPhone || "-") + deny;
     });
     el("status").textContent = lines.join("\n") + "\nrevision " + state.revision;
     setTaskButtons(true);

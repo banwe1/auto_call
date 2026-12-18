@@ -104,6 +104,28 @@ class ConsoleController {
     _bump();
   }
 
+  /// 手机回执：被拒时清除该设备占用并刷新，避免「被拒一次就永久忙」。
+  void onDialAck(
+    String deviceId,
+    String taskId,
+    bool accepted,
+    String reason,
+    String code,
+  ) {
+    if (!accepted) {
+      _busy.remove(deviceId);
+    }
+    _bump();
+  }
+
+  /// 手机回传状态已回落为未运行：解除控制台占用，避免自然结束后长期「假忙」。
+  void onDialStatus(String deviceId, bool running, String phase) {
+    if (running || phase == 'pending') return;
+    if (_busy.remove(deviceId) != null) {
+      _bump();
+    }
+  }
+
   /// 判断设备是否占用：控制台登记或手机回传正在运行/暂停。
   bool _deviceBusy(String deviceId) {
     if (_busy.containsKey(deviceId)) return true;

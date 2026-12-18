@@ -627,28 +627,40 @@ void main() {
       isEmpty,
     );
 
-    final Completer<(String, String, bool, String)> ack =
-        Completer<(String, String, bool, String)>();
-    server.onDialAck =
-        (String deviceId, String taskId, bool accepted, String reason) {
-          if (!ack.isCompleted) {
-            ack.complete((deviceId, taskId, accepted, reason));
-          }
-        };
+    final Completer<(String, String, bool, String, String)> ack =
+        Completer<(String, String, bool, String, String)>();
+    server.onDialAck = (
+      String deviceId,
+      String taskId,
+      bool accepted,
+      String reason,
+      String code,
+    ) {
+      if (!ack.isCompleted) {
+        ack.complete((deviceId, taskId, accepted, reason, code));
+      }
+    };
     socketA.add(
       jsonEncode(<String, dynamic>{
         'type': SyncProtocol.msgDialAck,
         'taskId': 'task-a',
         'accepted': false,
         'reason': '没有拨号权限',
+        'code': 'FOREGROUND_REQUIRED',
       }),
     );
-    final (String ackDevice, String ackTask, bool accepted, String reason) =
-        await ack.future.timeout(const Duration(seconds: 2));
+    final (
+      String ackDevice,
+      String ackTask,
+      bool accepted,
+      String reason,
+      String code,
+    ) = await ack.future.timeout(const Duration(seconds: 2));
     expect(ackDevice, deviceA);
     expect(ackTask, 'task-a');
     expect(accepted, isFalse);
     expect(reason, '没有拨号权限');
+    expect(code, 'FOREGROUND_REQUIRED');
     final PcDeviceSession session = server.devices.firstWhere(
       (PcDeviceSession item) => item.deviceId == deviceA,
     );

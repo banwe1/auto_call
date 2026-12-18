@@ -99,6 +99,7 @@ class PcDeviceSession {
   String lastDialTaskId = '';
   bool? lastDialAccepted;
   String lastDialReason = '';
+  String lastDialCode = '';
   DateTime? lastDialAckAt;
 
   DateTime? lastSeenAt;
@@ -317,8 +318,14 @@ class PcHubServer {
   void Function(String deviceId, bool ok, int pushed, int pulled)?
   onSyncRequestAck;
 
-  /// 手机收到拨号任务后的回执（accepted=false 时 reason 说明拒绝原因）。
-  void Function(String deviceId, String taskId, bool accepted, String reason)?
+  /// 手机收到拨号任务后的回执（accepted=false 时 reason 说明拒绝原因，code 为原因码）。
+  void Function(
+    String deviceId,
+    String taskId,
+    bool accepted,
+    String reason,
+    String code,
+  )?
   onDialAck;
 
   /// 手机完成远程擦除后的回执。
@@ -1376,13 +1383,15 @@ class PcHubServer {
         final String taskId = '${body['taskId'] ?? ''}'.trim();
         final bool accepted = body['accepted'] == true;
         final String reason = '${body['reason'] ?? ''}'.trim();
+        final String code = '${body['code'] ?? ''}'.trim();
         session
           ..lastDialTaskId = taskId
           ..lastDialAccepted = accepted
           ..lastDialReason = reason
+          ..lastDialCode = code
           ..lastDialAckAt = DateTime.now()
           ..lastSeenAt = DateTime.now();
-        onDialAck?.call(session.deviceId, taskId, accepted, reason);
+        onDialAck?.call(session.deviceId, taskId, accepted, reason, code);
         _notifyDevices();
       }
       return;
@@ -1390,8 +1399,11 @@ class PcHubServer {
     if (type == SyncProtocol.msgDialStatus) {
       final PcDeviceSession? session = _sessions[socket];
       if (session != null) {
-        session.status = DialStatus.fromJson(body);
+        final DialStatus status = DialStatus.fromJson(body);
+        session.status = status;
         session.lastSeenAt = DateTime.now();
+        // 让控制台据此解除自然结束/被拒后的占用，避免长期「假忙」。
+        _console().onDialStatus(session.deviceId, status.running, status.phase);
         _notifyDevices();
       }
       return;
@@ -1825,11 +1837,17 @@ class PcHubServer {
       final bool isOnline = online.contains(record.deviceId);
       DialStatus? st;
       List<BatchSummary> batches = const <BatchSummary>[];
+      bool? ackAccepted;
+      String ackReason = '';
+      String ackCode = '';
       if (isOnline) {
         for (final PcDeviceSession session in _sessions.values) {
           if (session.deviceId != record.deviceId) continue;
           st = session.status;
           batches = session.batches;
+          ackAccepted = session.lastDialAccepted;
+          ackReason = session.lastDialReason;
+          ackCode = session.lastDialCode;
           break;
         }
       }
@@ -1847,6 +1865,9 @@ class PcHubServer {
         'countdown': st?.countdown ?? 0,
         'nextPhone': st?.nextPhone ?? '',
         'lastPhone': st?.lastPhone ?? '',
+        'lastDialAccepted': ackAccepted,
+        'lastDialReason': ackReason,
+        'lastDialCode': ackCode,
         'batches': <Map<String, dynamic>>[
           for (final BatchSummary b in batches) b.toJson(),
         ],

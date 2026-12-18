@@ -69,6 +69,63 @@ void main() {
     expect(r2.code, ConsoleApi.reasonDeviceBusy);
   });
 
+  test('被拒回执清除设备占用：可再次立即拨号', () {
+    final ConsoleController c = build();
+    c.handleAction(<String, dynamic>{
+      'action': 'select_devices',
+      'page': 'direct',
+      'deviceIds': <String>['dev1'],
+    });
+    c.handleAction(<String, dynamic>{
+      'action': 'update_draft_preview',
+      'numbers': <String>['13800000000'],
+    });
+    expect(
+      c.handleAction(<String, dynamic>{'action': 'direct_dial'}).success,
+      isTrue,
+    );
+    // 占用中：再次立即拨号被本地拒绝（设备正忙）。
+    expect(
+      c.handleAction(<String, dynamic>{'action': 'direct_dial'}).code,
+      ConsoleApi.reasonDeviceBusy,
+    );
+    // 手机回执拒绝 → 解除占用。
+    c.onDialAck('dev1', 'direct_x', false, '手机不在前台', 'FOREGROUND_REQUIRED');
+    expect(
+      c.handleAction(<String, dynamic>{'action': 'direct_dial'}).success,
+      isTrue,
+    );
+  });
+
+  test('手机状态回落为未运行：解除占用（避免自然结束后假忙）', () {
+    final ConsoleController c = build();
+    c.handleAction(<String, dynamic>{
+      'action': 'select_devices',
+      'page': 'direct',
+      'deviceIds': <String>['dev1'],
+    });
+    c.handleAction(<String, dynamic>{
+      'action': 'update_draft_preview',
+      'numbers': <String>['13800000000'],
+    });
+    expect(
+      c.handleAction(<String, dynamic>{'action': 'direct_dial'}).success,
+      isTrue,
+    );
+    // 手机上报拨号中：保持占用。
+    c.onDialStatus('dev1', true, 'countdown');
+    expect(
+      c.handleAction(<String, dynamic>{'action': 'direct_dial'}).code,
+      ConsoleApi.reasonDeviceBusy,
+    );
+    // 手机上报已停止：解除占用。
+    c.onDialStatus('dev1', false, 'stopped');
+    expect(
+      c.handleAction(<String, dynamic>{'action': 'direct_dial'}).success,
+      isTrue,
+    );
+  });
+
   test('离线设备立即拨号被拒绝', () {
     final ConsoleController c = build();
     c.handleAction(<String, dynamic>{
