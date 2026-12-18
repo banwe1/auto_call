@@ -2024,8 +2024,120 @@ class PcHubServer {
       });
       return;
     }
+    if ('${body['action'] ?? ''}'.trim() == ConsoleApi.actionCreateTask) {
+      await _handleConsoleCreateTask(request, body);
+      return;
+    }
     final ConsoleActionResult result = _console().handleAction(body);
     await _json(request.response, HttpStatus.ok, result.toJson());
+  }
+
+  /// 处理控制台 `create_task`：把号码按容量分配到所选手机，创建待启动批次。
+  /// 复用旧 WPS 提交的分配逻辑，使 WPS 预览页统一走 `/api/console/action`。
+  Future<void> _handleConsoleCreateTask(
+    HttpRequest request,
+    Map<String, dynamic> body,
+  ) async {
+    final dynamic rawNumbers = body['numbers'];
+    if (rawNumbers is! List || rawNumbers.isEmpty) {
+      await _json(request.response, HttpStatus.badRequest, <String, dynamic>{
+        'success': false,
+        'code': ConsoleApi.reasonInvalidState,
+        'message': 'numbers 不能为空',
+      });
+      return;
+    }
+    final List<String> numbers =
+        rawNumbers.map((dynamic e) => '${e ?? ''}').toList(growable: false);
+    // 参数按控制台口径校准：单机 0-100 / 轮次 1-10 / 总量≥0。
+    final int per = _intField(body['perPhoneLimit'], 10).clamp(0, 100).toInt();
+    final int rounds =
+        _intField(body['roundsPerPhone'], 1).clamp(1, 10).toInt();
+    final int total = _intField(body['totalLimit'], 0).clamp(0, 1 << 31).toInt();
+
+    final Set<String> sendable = _sendableDeviceIdSet();
+    final dynamic rawTargets = body['targetDeviceIds'];
+    final List<String> targets = rawTargets is List && rawTargets.isNotEmpty
+        ? rawTargets.map((dynamic e) => '${e ?? ''}').toList()
+        : sendable.toList();
+    final List<String> offline = <String>[
+      for (final String id in targets)
+        if (!sendable.contains(id)) id,
+    ];
+    if (targets.isEmpty || offline.isNotEmpty) {
+      await _json(request.response, HttpStatus.conflict, <String, dynamic>{
+        'success': false,
+        'code': ConsoleApi.reasonDeviceOffline,
+        'message':
+            targets.isEmpty ? '没有在线的手机' : '目标手机已离线：${offline.join(',')}',
+        'offlineDeviceIds': offline,
+      });
+      return;
+    }
+
+    final WpsPlanResult plan = validateAndPlan(
+      rawNumbers: numbers,
+      deviceIds: targets,
+      perPhoneLimit: per,
+      roundsPerPhone: rounds,
+      totalLimit: total,
+    );
+    if (plan.limitExceeded || plan.accepted.isEmpty) {
+      await _json(request.response, HttpStatus.badRequest, <String, dynamic>{
+        'success': false,
+        'code': ConsoleApi.reasonInvalidState,
+        'message': plan.limitExceeded
+            ? '本次总数量超过所选手机容量（容量 ${plan.capacity}）'
+            : '没有有效号码（非法 ${plan.rejected.length}，重复 ${plan.duplicated}）',
+        'capacity': plan.capacity,
+        'rejected': plan.rejected,
+      });
+      return;
+    }
+
+    final String batchName = _wpsBatchName(body['batchName']);
+    final bool autoStart =
+        body['autoStart'] is bool ? body['autoStart'] as bool : false;
+    final String batchId = 'wps_${DateTime.now().millisecondsSinceEpoch}';
+    final Set<String> sent = <String>{};
+    for (final WpsDevicePlan dp in plan.deviceTasks) {
+      for (int r = 0; r < dp.rounds.length; r++) {
+        final List<DialTaskItem> items = <DialTaskItem>[
+          for (final String phone in dp.rounds[r])
+            DialTaskItem(uid: '', phone: phone),
+        ];
+        if (items.isEmpty) continue;
+        final bool ok = sendDialTaskTo(
+          <String>[dp.deviceId],
+          DialTask(
+            taskId: '${batchId}_${_shortDeviceId(dp.deviceId)}_$r',
+            batchName: batchName,
+            items: items,
+            autoStart: autoStart,
+          ),
+        );
+        if (ok) sent.add(dp.deviceId);
+      }
+    }
+    if (sent.isEmpty) {
+      await _json(request.response, HttpStatus.conflict, <String, dynamic>{
+        'success': false,
+        'code': ConsoleApi.reasonDeviceOffline,
+        'message': '目标手机已离线',
+      });
+      return;
+    }
+    // 让 PC/WPS 控制台通过 revision 感知新批次。
+    _console().markExternalMutation();
+    await _json(request.response, HttpStatus.ok, <String, dynamic>{
+      'success': true,
+      'code': ConsoleApi.codeOk,
+      'batchId': batchId,
+      'accepted': plan.accepted.length,
+      'duplicated': plan.duplicated,
+      'rejected': plan.rejected,
+      'message': '已下发 ${plan.accepted.length} 个号码到 ${sent.length} 台手机',
+    });
   }
 
   /// /api/wps/* 回环校验：非本机回环返回 false 并写 403。

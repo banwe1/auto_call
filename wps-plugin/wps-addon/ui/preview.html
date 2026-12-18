@@ -67,6 +67,7 @@
   var cfg = null, rows = [], devices = [];
   function el(id) { return document.getElementById(id); }
   function esc(s) { return (s || "").replace(/[&<>]/g, function (c) { return { "&": "&amp;", "<": "&lt;", ">": "&gt;" }[c]; }); }
+  function newReqId(prefix) { return prefix + "_" + Date.now() + "_" + Math.random().toString(36).slice(2, 8); }
 
   function init() {
     cfg = loadConfig();
@@ -86,7 +87,7 @@
 
   function loadDevices() {
     el("devMsg").textContent = "正在获取在线手机…";
-    hubGetDevices(cfg).then(function (res) {
+    hubConsoleDevices(cfg).then(function (res) {
       if (!res || (res.success === false && res.code !== "NO_ONLINE_PHONE")) {
         var c = res && res.code;
         el("devMsg").textContent = (c === "INVALID_TOKEN")
@@ -204,13 +205,15 @@
       return;
     }
     var payload = {
+      action: "create_task",
       numbers: rows.map(function (r) { return r.phone; }),
       source: "wps", autoStart: false, targetDeviceIds: ids,
-      perPhoneLimit: n.per, roundsPerPhone: n.rounds, totalLimit: n.total
+      perPhoneLimit: n.per, roundsPerPhone: n.rounds, totalLimit: n.total,
+      requestId: newReqId("wps_create")
     };
     el("submitBtn").disabled = true;
     el("result").textContent = "提交中…";
-    hubSubmitDialTask(cfg, payload).then(function (res) {
+    hubConsoleAction(cfg, payload).then(function (res) {
       el("submitBtn").disabled = false;
       if (res && res.success) {
         cfg.lastDeviceIds = ids.join(",");

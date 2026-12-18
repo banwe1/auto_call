@@ -46,6 +46,8 @@ class ConsoleApi {
   static const String actionSetLimits = 'set_limits';
   static const String actionDirectDial = 'direct_dial';
   static const String actionSendDialTask = 'send_dial_task';
+  /// 从号码列表按容量分配到所选手机、创建待启动批次（供 WPS 预览页统一走 console）。
+  static const String actionCreateTask = 'create_task';
   static const String actionStartBatch = 'start_batch';
   static const String actionPauseBatch = 'pause_batch';
   static const String actionResumeBatch = 'resume_batch';

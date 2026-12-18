@@ -201,4 +201,11 @@ void main() {
     expect(r2.success, isTrue);
     expect(sentControls.length, 1);
   });
+
+  test('markExternalMutation 递增 revision 让轮询端感知外部下发', () {
+    final ConsoleController c = build();
+    final int r0 = c.revision;
+    c.markExternalMutation();
+    expect(c.revision, greaterThan(r0));
+  });
 }

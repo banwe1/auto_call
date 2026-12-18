@@ -99,6 +99,11 @@ class ConsoleController {
     _updatedAt = _clock();
   }
 
+  /// 外部（如服务端直接下发批次）已改变运行状态时，递增 revision 使轮询端感知刷新。
+  void markExternalMutation() {
+    _bump();
+  }
+
   /// 判断设备是否占用：控制台登记或手机回传正在运行/暂停。
   bool _deviceBusy(String deviceId) {
     if (_busy.containsKey(deviceId)) return true;
