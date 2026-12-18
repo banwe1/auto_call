@@ -375,17 +375,20 @@ class _DialConsoleDialogState extends State<DialConsoleDialog> {
         const SizedBox(height: 8),
         _paramRow(ConsoleApi.pageDirect),
         const SizedBox(height: 8),
-        _controlRow(
-          page: ConsoleApi.pageDirect,
-          primary: _primaryButton(
-            label: '立即自动拨号',
-            icon: Icons.bolt,
-            onPressed: () => _dispatch(<String, dynamic>{
-              'action': ConsoleApi.actionDirectDial,
-              'page': ConsoleApi.pageDirect,
-              'requestId': _newRequestId('direct'),
-            }),
-          ),
+        _primaryButton(
+          label: '立即自动拨号',
+          icon: Icons.bolt,
+          onPressed: () => _dispatch(<String, dynamic>{
+            'action': ConsoleApi.actionDirectDial,
+            'page': ConsoleApi.pageDirect,
+            'requestId': _newRequestId('direct'),
+          }),
+        ),
+        const SizedBox(height: 8),
+        Wrap(
+          spacing: 6,
+          runSpacing: 6,
+          children: _countdownControls(snap, ConsoleApi.pageDirect),
         ),
         if (last != null)
           Padding(
@@ -596,29 +599,7 @@ class _DialConsoleDialogState extends State<DialConsoleDialog> {
                 'batchId': _taskBatchId,
               }),
             ),
-            TextButton(
-              onPressed: () => _taskAction(ConsoleApi.actionPauseBatch),
-              child: const Text('暂停'),
-            ),
-            TextButton(
-              onPressed: () => _taskAction(ConsoleApi.actionResumeBatch),
-              child: const Text('继续'),
-            ),
-            TextButton(
-              onPressed: () => _taskAction(ConsoleApi.actionStopBatch),
-              child: const Text(
-                '停止',
-                style: TextStyle(color: Color(0xFFB42318)),
-              ),
-            ),
-            TextButton(
-              onPressed: () => _taskAction(ConsoleApi.actionNextNumber),
-              child: const Text('下一个'),
-            ),
-            TextButton(
-              onPressed: () => _taskAction(ConsoleApi.actionRetryFailed),
-              child: const Text('重试失败'),
-            ),
+            ..._countdownControls(snap, ConsoleApi.pageTask),
           ],
         ),
         if (last != null)
@@ -634,8 +615,76 @@ class _DialConsoleDialogState extends State<DialConsoleDialog> {
     );
   }
 
-  void _taskAction(String action) {
-    _dispatch(<String, dynamic>{'action': action, 'page': ConsoleApi.pageTask});
+  bool _anyPaused(ConsoleState snap, String page) {
+    final Set<String> ids = _selectedIds(snap, page).toSet();
+    for (final Map<String, dynamic> d in snap.devices) {
+      if (!ids.contains('${d['deviceId']}')) continue;
+      if (d['paused'] == true) return true;
+    }
+    return false;
+  }
+
+  /// 与手机运行页一致的四键：重拨 / 停止 / 暂停·继续 / 下一个。
+  List<Widget> _countdownControls(ConsoleState snap, String page) {
+    final bool paused = _anyPaused(snap, page);
+    return <Widget>[
+      _ctrlButton(
+        label: '重拨',
+        icon: Icons.refresh,
+        onPressed: () => _dispatch(<String, dynamic>{
+          'action': ConsoleApi.actionRetryFailed,
+          'page': page,
+        }),
+      ),
+      _ctrlButton(
+        label: '停止',
+        icon: Icons.stop,
+        danger: true,
+        onPressed: () => _dispatch(<String, dynamic>{
+          'action': ConsoleApi.actionStopBatch,
+          'page': page,
+        }),
+      ),
+      _ctrlButton(
+        label: paused ? '继续' : '暂停',
+        icon: paused ? Icons.play_arrow : Icons.pause,
+        onPressed: () => _dispatch(<String, dynamic>{
+          'action': paused
+              ? ConsoleApi.actionResumeBatch
+              : ConsoleApi.actionPauseBatch,
+          'page': page,
+        }),
+      ),
+      _ctrlButton(
+        label: '下一个',
+        icon: Icons.skip_next,
+        onPressed: () => _dispatch(<String, dynamic>{
+          'action': ConsoleApi.actionNextNumber,
+          'page': page,
+        }),
+      ),
+    ];
+  }
+
+  Widget _ctrlButton({
+    required String label,
+    required IconData icon,
+    required VoidCallback onPressed,
+    bool danger = false,
+  }) {
+    final Color color =
+        danger ? const Color(0xFFB42318) : const Color(0xFF344054);
+    return OutlinedButton.icon(
+      onPressed: onPressed,
+      icon: Icon(icon, size: 16, color: color),
+      label: Text(label, style: TextStyle(color: color)),
+      style: OutlinedButton.styleFrom(
+        side: BorderSide(
+          color: danger ? const Color(0xFFB42318) : const Color(0xFFD0D5DD),
+        ),
+        padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+      ),
+    );
   }
 
   Widget _deviceProgress(Set<String> selSet) {
@@ -774,9 +823,6 @@ class _DialConsoleDialogState extends State<DialConsoleDialog> {
       ],
     );
   }
-
-  Widget _controlRow({required String page, required Widget primary}) =>
-      primary;
 
   Widget _primaryButton({
     required String label,
