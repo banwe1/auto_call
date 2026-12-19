@@ -4,9 +4,18 @@
 $ErrorActionPreference = 'Stop'
 $name = 'autocall-wps'
 $version = '1.0.1'
+# 安装到 jsaddons 下的规范目录名 <name>_<version>（publish.xml 的 url 与之一致）
 $folder = "${name}_${version}"
-$src = Join-Path $PSScriptRoot $folder
-if (-not (Test-Path -LiteralPath $src)) { throw "未找到加载项目录：$src" }
+
+# 加载项源码目录：包内唯一包含 manifest.xml 的子目录（不写死目录名，兼容版本化命名/多层解压目录）
+$srcItem = Get-ChildItem -LiteralPath $PSScriptRoot -Directory -ErrorAction SilentlyContinue |
+    Where-Object { Test-Path -LiteralPath (Join-Path $_.FullName 'manifest.xml') } |
+    Select-Object -First 1
+if (-not $srcItem) {
+    $hint = (@(Get-ChildItem -LiteralPath $PSScriptRoot -Directory -ErrorAction SilentlyContinue | ForEach-Object { $_.Name }) -join ', ')
+    throw "未找到加载项目录（应为含 manifest.xml 的子目录）。当前子目录：[${hint}]"
+}
+$src = $srcItem.FullName
 
 New-Item -ItemType Directory -Force -Path $JsAddonsRoot | Out-Null
 $dst = Join-Path $JsAddonsRoot $folder
