@@ -437,17 +437,33 @@ class ConsoleController {
 
   ConsoleActionResult _startBatch(Map<String, dynamic> body) {
     final List<String> ids = _currentTargets(ConsoleApi.pageTask);
-    final String batchId = '${body['batchId'] ?? _task['currentBatchId'] ?? ''}'
-        .trim();
+    String batchId = '${body['batchId'] ?? ''}'.trim();
+    if (batchId.isEmpty) {
+      batchId = '${_task['currentBatchId'] ?? ''}'.trim();
+    }
+    if (batchId.isEmpty) {
+      batchId = '${_task['selectedBatchId'] ?? ''}'.trim();
+    }
     if (ids.isEmpty) {
       return _reject(ConsoleApi.reasonInvalidState, '请先选择拨号设备');
     }
     if (batchId.isEmpty) {
-      return _reject(ConsoleApi.reasonBatchNotFound, '请先装载批次');
+      return _reject(ConsoleApi.reasonBatchNotFound, '请先选择批次');
     }
     final List<String> busy = ids.where(_deviceBusy).toList(growable: false);
     if (busy.isNotEmpty) {
       return _reject(ConsoleApi.reasonDeviceBusy, '设备正忙：${busy.join(',')}');
+    }
+    // 方案乙：不再单独提供“发送/装载”步骤，点“启动”时若该批次尚未装载则先装载。
+    if ('${_task['currentBatchId'] ?? ''}'.trim() != batchId) {
+      final bool armed = sendControl(
+        ids,
+        DialControl(taskId: '', action: 'arm_batch', batchId: batchId),
+      );
+      if (!armed) {
+        return _reject(ConsoleApi.reasonDeviceOffline, '目标手机已离线');
+      }
+      _task['currentBatchId'] = batchId;
     }
     final String taskId = 'batch_${_clock().millisecondsSinceEpoch}';
     final bool sent = sendControl(

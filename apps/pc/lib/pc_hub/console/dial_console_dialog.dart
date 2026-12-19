@@ -8,7 +8,7 @@ import 'package:material_ui/material_ui.dart';
 /// PC 端双页拨号控制台（任务书 §9.1 / [增量 40]）。
 ///
 /// - 「立即自动拨号」页：输入号码草稿 → 预览（可删号/复制/单拨）→ 立即拨号；
-/// - 「待启动批次」页：选择手机本地批次 → 装载为待启动（PENDING_START）→ 启动/控制。
+/// - 「待启动批次」页：选择手机本地批次 → 启动（自动装载为待启动再启动）/控制。
 ///
 /// 与 WPS 控制台共用同一个 [ConsoleController]（`server.console`），因此两端 1 秒内
 /// 通过 revision 互相同步。界面直接进程内调用，无需走本机回环 HTTP。
@@ -589,15 +589,6 @@ class _DialConsoleDialogState extends State<DialConsoleDialog> {
           spacing: 6,
           runSpacing: 6,
           children: <Widget>[
-            _primaryButton(
-              label: '发送拨号任务',
-              icon: Icons.send,
-              onPressed: () => _dispatch(<String, dynamic>{
-                'action': ConsoleApi.actionSendDialTask,
-                'page': ConsoleApi.pageTask,
-                'requestId': _newRequestId('task'),
-              }),
-            ),
             _primaryButton(
               label: '启动',
               icon: Icons.play_arrow,

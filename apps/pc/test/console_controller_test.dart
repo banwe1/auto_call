@@ -169,6 +169,28 @@ void main() {
     expect(sentControls.last.action, 'start_batch');
   });
 
+  test('启动即自动装载：未预先 arm 时先发 arm_batch 再 start_batch', () {
+    final ConsoleController c = build();
+    c.handleAction(<String, dynamic>{
+      'action': 'select_devices',
+      'page': 'task',
+      'deviceIds': <String>['dev1'],
+    });
+    c.handleAction(<String, dynamic>{
+      'action': 'select_batch',
+      'batchId': 'b1',
+    });
+    final ConsoleActionResult started = c.handleAction(<String, dynamic>{
+      'action': 'start_batch',
+    });
+    expect(started.success, isTrue);
+    expect(sentControls.length, 2);
+    expect(sentControls[0].action, 'arm_batch');
+    expect(sentControls[0].batchId, 'b1');
+    expect(sentControls[1].action, 'start_batch');
+    expect(sentControls[1].batchId, 'b1');
+  });
+
   test('停止释放占用后可再次拨号', () {
     final ConsoleController c = build();
     c.handleAction(<String, dynamic>{

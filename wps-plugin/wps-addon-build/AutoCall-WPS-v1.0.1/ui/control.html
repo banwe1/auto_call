@@ -60,7 +60,7 @@
     <div class="box">
       <div class="row">
         <span class="lbl">批次：</span>
-        <select id="batches" style="flex:1;"></select>
+        <select id="batches" style="flex:1;" onchange="onBatchChange()"></select>
         <button onclick="refreshBatches()">刷新批次</button>
       </div>
     </div>
@@ -69,8 +69,7 @@
       <div id="taskProgress" class="msg">请在上方选择控制手机</div>
     </div>
     <div class="row" style="margin-top:8px;">
-      <button id="btnSend" class="primary" onclick="onSendDialTask()">发送拨号任务</button>
-      <button id="btnStart" onclick="onStart()">启动</button>
+      <button id="btnStart" class="primary" onclick="onStart()">启动</button>
     </div>
     <div class="msg" id="lastResultTask"></div>
   </div>
@@ -381,7 +380,7 @@
   }
 
   function setTaskButtons(on) {
-    ["btnSend", "btnStart", "btnRedial", "btnPause", "btnStop", "btnNext"].forEach(function (id) {
+    ["btnStart", "btnRedial", "btnPause", "btnStop", "btnNext"].forEach(function (id) {
       var b = el(id); if (b) { b.disabled = !on; }
     });
   }
@@ -425,20 +424,26 @@
     });
   }
 
-  function onSendDialTask() {
+  // 选择批次：仅同步服务端 selectedBatchId（与 PC 端下拉一致）。
+  function onBatchChange() {
     var bid = el("batches").value;
-    if (!bid) { el("result").textContent = "请先选择批次"; return; }
-    hubConsoleAction(cfg, { action: "select_batch", batchId: bid }).then(function () {
-      hubConsoleAction(cfg, { action: "send_dial_task", page: "task", requestId: newReqId("wps_task") }).then(function (res) {
-        el("result").textContent = (res && res.success)
-          ? "已装载批次，待启动（PENDING_START）"
-          : ("操作失败：" + ((res && (res.message || res.code)) || "未知"));
-        if (res && res.state) { applyState(res.state); } else { poll(); }
-      });
+    if (!bid) { return; }
+    hubConsoleAction(cfg, { action: "select_batch", batchId: bid }).then(function (res) {
+      if (res && res.state) { applyState(res.state); }
     });
   }
 
-  function onStart() { act("start_batch", "已启动"); }
+  // 启动：服务端会自动“先装载(arm_batch)再启动(start_batch)”，无需单独的发送步骤。
+  function onStart() {
+    var bid = el("batches").value;
+    if (!bid) { el("result").textContent = "请先选择批次"; return; }
+    hubConsoleAction(cfg, { action: "start_batch", page: "task", batchId: bid }).then(function (res) {
+      el("result").textContent = (res && res.success)
+        ? "已启动"
+        : ("操作失败：" + ((res && (res.message || res.code)) || "未知"));
+      if (res && res.state) { applyState(res.state); } else { poll(); }
+    });
+  }
   function onPauseResume() {
     var dev = (state && state.devices) ? state.devices.filter(function (x) { return curSel().indexOf(x.deviceId) >= 0; }) : [];
     var anyPaused = dev.some(function (d) { return d.paused; });
