@@ -384,3 +384,24 @@ call_logs(record_id TEXT PRIMARY KEY, payload TEXT NOT NULL);
 | 24 | 2026-12-16 | 单元格光标模型：F2/方向键/Tab 移动 + 重做 | plans/2026-12-16.md | 活动单元格高亮与导航、F2/Enter 进入编辑、Ctrl+Shift+Z 重做（快照型） |
 | 25 | 2026-12-16 | 活动单元格自动滚动入视口 + 恢复客户支持重做 | plans/2026-12-16.md | 光标变化滚动到可见区；恢复客户 reapply 支持重做 |
 | 26 | 2026-12-16 | WPS 表格选号提交本地拨号任务 | plans/2026-12-16.md | PC /api/wps/dial-task 接口(回环+Token+去重/20上限/多机分发)+wps-plugin(加载项/宏) |
+| 27 | 2026-12-17 | WPS Hub 接口扩展：设备列表 + 拨号任务增强 | plans/2026-12-17.md | 新增 GET /api/wps/devices；dial-task 增强 code/rejected数组/容量次数分配/Bearer |
+| 28 | 2026-12-17 | WPS 表格 COM 加载项 DLL（WpsDialAddin） | plans/2026-12-17.md | C# net48 x86 IDTExtensibility2+IRibbon；WinForms 预览/配置；HKCU 注册；build/install脚本 |
+| 29 | 2026-12-17 | Token 改 DPAPI 加密并清理失败 WPS 宏 | plans/2026-12-17.md | 配置 Token 密文存储(DPAPI)；删除 wpsjs/JS宏/VBA 方案；脚本 ASCII 化 |
+| 30 | 2026-12-17 | 数据同步自动/手动模式 + 立即同步（与拨号解耦） | plans/2026-12-17.md | 两端持久化 syncMode 与模式同步消息；手动模式停自动、保留立即同步；拨号通道解耦 |
+| 31 | 2026-12-17 | WPS 集成改为 JS 加载项 + 直连本机 Hub（COM 废弃） | plans/2026-12-17.md | 实测 COM 个人版不可行；JS 加载项可直连本机 47832；最小连通性验证通过 |
+| 32 | 2026-12-17 | WPS 接入 Token 强制启用（不放行） | plans/2026-12-17.md | _wpsTokenOk 未配置即拒绝；提示统一；测试改预期 |
+| 33 | 2026-12-17 | WPS 单机控制手机拨号 + 倒计时监控 | plans/2026-12-17.md | 契约DialStatus加countdown/DialControl加batchId；手机_onControl放开next/redial/start_batch+上报countdown；PC新增/api/wps/dial-control与status；WPS控制面板单机轮询 |
+| 34 | 2026-12-17 | 手机自动拨号运行页底部四键布局与倒计时居中 | plans/2026-12-17.md | 底部3键→4键常驻(重拨/停止/暂停/下一个)、暂停常驻、倒计时居中、拥挤则缩小 |
+| 35 | 2026-12-17 | 电脑端手机拨号完整控制台（与 WPS 对等） | plans/2026-12-17.md | 升级手机批次对话框为控制台(倒计时+开始/暂停/继续/停止/重拨/下一个，开始可选批次)；依赖增量33；工具栏入口调整 |
+| 36 | 2026-12-17 | PC 工具栏精简（移除复制/剪切/粘贴按钮，入口改名） | plans/2026-12-17.md | 删除工具栏复制/剪切/粘贴按钮及未用包装；手机批次→拨号控制台；保留快捷键与右键复制 |
+| 37 | 2026-12-18 | 手机应用锁自动锁定分钟数持久化 | plans/2026-12-18.md | autoLockMinutes 落盘(安全存储新增键)+initialize 恢复+update 写入；含单测（已完成） |
+| 38 | 2026-12-18 | 拨号控制台统一状态 ConsoleState + /api/console/* + revision 广播 + 设备占用互斥 | plans/2026-12-18.md | 方案：ConsoleState(direct/task子状态)+批次状态枚举+原因码；console 状态/批次/设备/action 接口；1秒轮询 revision |
+| 39 | 2026-12-18 | 手机即时校验拒绝+取消挂起+待启动批次+原因码+页面状态上报 | plans/2026-12-18.md | 方案：控制/任务前置校验(在线/前台拨号页/批次/忙/通话)否则即拒绝；PENDING_START；stop例外；去拨号提示不补执行 |
+| 40 | 2026-12-18 | PC 双页拨号控制台（立即自动拨号/发送自动拨号任务） | plans/2026-12-18.md | 方案：两页独立草稿+顶栏 revision/页签；1秒轮询同步；界面记忆；依赖 38/39 |
+| 41 | 2026-12-18 | WPS 双页控制台+改名发送拨号任务+入口默认页+记忆 | plans/2026-12-18.md | 方案：ribbon 改名与入口默认页、control 双页接 console 接口、记忆(config-store)；WinForms/注册表见待确认 Q1 |
+| 42 | 2026-12-18 | 双卡策略+SIM上报+参数校准+下一个跳过标记+幂等 | plans/2026-12-18.md | 方案：simStrategy/simSlot/SIM信息；参数 0-100/1-10/0-120；next 标记已跳过+IN_CALL；consumed 幂等 |
+| 43 | 2026-12-18 | WPS 预览统一到 console create_task（旧接口删除分步） | plans/2026-12-18.md | 新增 create_task 复用分配逻辑+markExternalMutation；preview 走 /api/console/*；旧 /api/wps/* 删除待办 |
+| 44 | 2026-12-18 | 远程开始复刻手动(进运行页+启动)+停止可继续+回执/假忙修复 | plans/2026-12-18.md | _startEngineAndShow 推 DialRunPage 并启动；start_batch/resume 走同路径；start_batch 回执；_busy 被拒/回落清占用；PC/WPS 展示被拒原因 |
+| 45 | 2026-12-18 | PC/WPS 拨号控制台倒计时四键与手机对齐 | plans/2026-12-18.md | 重拨/停止/暂停·继续/下一个；暂停按切换继续；PC两页+WPS两页统一 |
+| 46 | 2026-12-18 | WPS 插件版本号（界面显示+版本化安装包） | plans/2026-12-18.md | v1.0.1；version.js+pack-wps.ps1；功能区/弹窗/设置显示版本；zip 带版本+日期 |
+
