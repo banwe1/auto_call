@@ -77,7 +77,8 @@ void main() {
         },
       ).toString();
 
-      expect(PairingPayload.tryParse(base.replaceFirst(serverId, 'bad')), isNull);
+      expect(
+          PairingPayload.tryParse(base.replaceFirst(serverId, 'bad')), isNull);
       expect(
         PairingPayload.tryParse(
           base.replaceFirst('host=192.168.2.54', 'host='),
@@ -93,7 +94,8 @@ void main() {
         isNull,
       );
       expect(
-        PairingPayload.tryParse(base.replaceFirst('code=123456', 'code=12345a')),
+        PairingPayload.tryParse(
+            base.replaceFirst('code=123456', 'code=12345a')),
         isNull,
       );
     });

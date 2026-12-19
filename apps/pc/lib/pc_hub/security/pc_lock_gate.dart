@@ -93,9 +93,7 @@ class _PcLockGateState extends State<PcLockGate> {
                     ? _fullScreen(
                         PcSetPinPage(onSubmit: widget.controller.setupPin),
                       )
-                    : _fullScreen(
-                        PcLockScreen(controller: widget.controller),
-                      ),
+                    : _fullScreen(PcLockScreen(controller: widget.controller)),
               ),
           ],
         );

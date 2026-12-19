@@ -47,11 +47,7 @@ class ContactTableController extends ChangeNotifier {
 
   /// 点击行复选框：普通点击切换单行；[range] 为 true（Shift）时，
   /// 从上次点击的锚点到当前行整段设为同一状态（仅限当前页）。
-  void toggleChecked(
-    String uid,
-    List<String> pageUids, {
-    bool range = false,
-  }) {
+  void toggleChecked(String uid, List<String> pageUids, {bool range = false}) {
     final String? anchor = _anchorUid;
     if (range && anchor != null && anchor != uid) {
       final int from = pageUids.indexOf(anchor);
@@ -145,8 +141,7 @@ class ContactTableController extends ChangeNotifier {
     }
   }
 
-  bool get canRedo =>
-      _redoStack.isNotEmpty && _redoStack.last.reapply != null;
+  bool get canRedo => _redoStack.isNotEmpty && _redoStack.last.reapply != null;
 
   String? get nextRedoLabel =>
       _redoStack.isEmpty ? null : _redoStack.last.label;

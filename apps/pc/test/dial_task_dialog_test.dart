@@ -49,10 +49,19 @@ void main() {
     ];
     await _pumpDialog(tester, contacts: contacts, smartMode: true, target: 3);
 
-    expect(find.byKey(const ValueKey<String>('dial-target-input')), findsOneWidget);
+    expect(
+      find.byKey(const ValueKey<String>('dial-target-input')),
+      findsOneWidget,
+    );
     expect(find.textContaining('备用 3 条'), findsOneWidget);
-    expect(find.byKey(const ValueKey<String>('dial-preview-row-2')), findsOneWidget);
-    expect(find.byKey(const ValueKey<String>('dial-preview-row-3')), findsNothing);
+    expect(
+      find.byKey(const ValueKey<String>('dial-preview-row-2')),
+      findsOneWidget,
+    );
+    expect(
+      find.byKey(const ValueKey<String>('dial-preview-row-3')),
+      findsNothing,
+    );
     expect(find.text('13800000000'), findsOneWidget);
 
     await tester.tap(
@@ -63,7 +72,10 @@ void main() {
     // 第 1 行被删，备用里的第 4 个号码（u3）补位。
     expect(find.text('13800000000'), findsNothing);
     expect(find.text('13800000003'), findsOneWidget);
-    expect(find.byKey(const ValueKey<String>('dial-preview-row-2')), findsOneWidget);
+    expect(
+      find.byKey(const ValueKey<String>('dial-preview-row-2')),
+      findsOneWidget,
+    );
   });
 
   testWidgets('手动模式隐藏取号数量，展示所选客户的全部号码', (WidgetTester tester) async {
@@ -74,7 +86,10 @@ void main() {
     await _pumpDialog(tester, contacts: contacts, smartMode: false);
 
     expect(find.textContaining('手动选号'), findsOneWidget);
-    expect(find.byKey(const ValueKey<String>('dial-target-input')), findsNothing);
+    expect(
+      find.byKey(const ValueKey<String>('dial-target-input')),
+      findsNothing,
+    );
     expect(find.text('1111111'), findsOneWidget);
     expect(find.text('2222222'), findsOneWidget);
     expect(find.text('3333333'), findsOneWidget);

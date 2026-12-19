@@ -9,19 +9,22 @@ workflows:
     scripts:
       - name: Get Flutter packages
         script: |
+          cd apps/phone
           flutter packages pub get
       - name: Flutter build APK
         script: |
           # 构建 Release 版本的 APK
           # split-per-abi 可以减少单个 APK 的体积，分别生成 arm64, arm-v7a 等
+          cd apps/phone
           flutter build apk --release --split-per-abi
       - name: Flutter build App Bundle
         script: |
           # 构建用于上架 Google Play 的 .aab 文件
+          cd apps/phone
           flutter build appbundle --release
     artifacts:
-      - "build/app/outputs/flutter-apk/*.apk"
-      - "build/app/outputs/bundle/release/*.aab"
+      - "apps/phone/build/app/outputs/flutter-apk/*.apk"
+      - "apps/phone/build/app/outputs/bundle/release/*.aab"
     publishing:         
       email:
         recipients:
@@ -38,15 +41,17 @@ workflows:
     scripts:
       - name: Get Flutter packages
         script: |
+          cd apps/phone
           flutter packages pub get
       - name: Flutter build iOS
         script: |
           # 构建无签名的 iOS 产物 (.app)
+          cd apps/phone
           flutter build ios --release --no-codesign
       - name: Package IPA for manual signing
         script: |
           # 切换到构建产物目录，避免路径嵌套问题
-          cd build/ios/iphoneos
+          cd apps/phone/build/ios/iphoneos
           # 清理旧的 Payload
           rm -rf Payload
           mkdir -p Payload
@@ -55,7 +60,7 @@ workflows:
           # 在当前目录下直接压缩 Payload 文件夹，确保它在 zip 的根目录
           zip -r ../../../Runner.ipa Payload
     artifacts:
-      - "*.ipa"
+      - "apps/phone/*.ipa"
     publishing:
       email:
         recipients:

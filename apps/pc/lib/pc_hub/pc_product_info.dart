@@ -7,5 +7,5 @@ class PcProductInfo {
   static const String displayName = '外呼助手电脑端';
   static const String englishName = 'AutoCall PC Hub';
   static const String subtitle = '装饰行业电话管理与任务拨号';
-  static const String version = '1.0.0';
+  static const String version = '1.0.1';
 }

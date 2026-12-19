@@ -76,12 +76,11 @@ List<DialCandidate> buildDialPool(
   final List<DialCandidate> result = <DialCandidate>[];
   final Set<String> seenPhones = <String>{};
   for (final CustomerContact contact in orderedContacts) {
-    final List<(DialPhoneSource, String)> slots =
-        <(DialPhoneSource, String)>[
-          (DialPhoneSource.phone1, contact.phone),
-          (DialPhoneSource.phone2, contact.phone2 ?? ''),
-          (DialPhoneSource.phone3, '${contact.note['phone3'] ?? ''}'),
-        ];
+    final List<(DialPhoneSource, String)> slots = <(DialPhoneSource, String)>[
+      (DialPhoneSource.phone1, contact.phone),
+      (DialPhoneSource.phone2, contact.phone2 ?? ''),
+      (DialPhoneSource.phone3, '${contact.note['phone3'] ?? ''}'),
+    ];
     for (final (DialPhoneSource source, String raw) in slots) {
       final String phone = raw.trim();
       if (!isDialablePhone(phone)) continue;
@@ -111,7 +110,8 @@ class DialSelectionPlan {
     required List<DialCandidate> reserve,
     required this.targetCount,
     required this.smartMode,
-  }) : _active = active, _reserve = reserve;
+  }) : _active = active,
+       _reserve = reserve;
 
   /// 智能发送：从当前页签顺序取前 N 条，另备 N 条。
   factory DialSelectionPlan.smart(

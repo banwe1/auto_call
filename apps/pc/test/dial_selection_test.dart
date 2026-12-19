@@ -55,19 +55,18 @@ void main() {
         _c('a', phone: '1111111', phone2: '2222222', phone3: '3333333'),
         _c('b', phone: '2222222', phone2: '4444444'),
       ], maxItems: 10);
-      expect(
-        pool.map((DialCandidate c) => c.phone),
-        <String>['1111111', '2222222', '3333333', '4444444'],
-      );
-      expect(
-        pool.map((DialCandidate c) => c.source),
-        <DialPhoneSource>[
-          DialPhoneSource.phone1,
-          DialPhoneSource.phone2,
-          DialPhoneSource.phone3,
-          DialPhoneSource.phone2,
-        ],
-      );
+      expect(pool.map((DialCandidate c) => c.phone), <String>[
+        '1111111',
+        '2222222',
+        '3333333',
+        '4444444',
+      ]);
+      expect(pool.map((DialCandidate c) => c.source), <DialPhoneSource>[
+        DialPhoneSource.phone1,
+        DialPhoneSource.phone2,
+        DialPhoneSource.phone3,
+        DialPhoneSource.phone2,
+      ]);
     });
 
     test('跳过空号/短号，最多取 maxItems 条', () {
@@ -127,10 +126,13 @@ void main() {
 
   group('distributeItems', () {
     test('多台手机按轮询分配，保持顺序', () {
-      final List<List<int>> buckets = distributeItems<int>(
-        <int>[1, 2, 3, 4, 5],
+      final List<List<int>> buckets = distributeItems<int>(<int>[
+        1,
         2,
-      );
+        3,
+        4,
+        5,
+      ], 2);
       expect(buckets, <List<int>>[
         <int>[1, 3, 5],
         <int>[2, 4],

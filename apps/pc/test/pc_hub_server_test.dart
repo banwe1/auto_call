@@ -629,17 +629,18 @@ void main() {
 
     final Completer<(String, String, bool, String, String)> ack =
         Completer<(String, String, bool, String, String)>();
-    server.onDialAck = (
-      String deviceId,
-      String taskId,
-      bool accepted,
-      String reason,
-      String code,
-    ) {
-      if (!ack.isCompleted) {
-        ack.complete((deviceId, taskId, accepted, reason, code));
-      }
-    };
+    server.onDialAck =
+        (
+          String deviceId,
+          String taskId,
+          bool accepted,
+          String reason,
+          String code,
+        ) {
+          if (!ack.isCompleted) {
+            ack.complete((deviceId, taskId, accepted, reason, code));
+          }
+        };
     socketA.add(
       jsonEncode(<String, dynamic>{
         'type': SyncProtocol.msgDialAck,
@@ -655,7 +656,9 @@ void main() {
       bool accepted,
       String reason,
       String code,
-    ) = await ack.future.timeout(const Duration(seconds: 2));
+    ) = await ack.future.timeout(
+      const Duration(seconds: 2),
+    );
     expect(ackDevice, deviceA);
     expect(ackTask, 'task-a');
     expect(accepted, isFalse);

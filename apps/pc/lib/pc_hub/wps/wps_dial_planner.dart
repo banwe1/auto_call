@@ -87,8 +87,11 @@ WpsPlanResult validateAndPlan({
     valid.add(phone);
   }
 
-  final int capacity =
-      computeCapacity(perPhoneLimit, roundsPerPhone, deviceIds.length);
+  final int capacity = computeCapacity(
+    perPhoneLimit,
+    roundsPerPhone,
+    deviceIds.length,
+  );
   final bool limitExceeded =
       totalLimit > 0 && capacity != _kUnlimited && totalLimit > capacity;
 
@@ -117,8 +120,9 @@ WpsPlanResult validateAndPlan({
       rounds.add(nums);
     } else {
       for (int i = 0; i < nums.length; i += perPhoneLimit) {
-        final int end =
-            (i + perPhoneLimit < nums.length) ? i + perPhoneLimit : nums.length;
+        final int end = (i + perPhoneLimit < nums.length)
+            ? i + perPhoneLimit
+            : nums.length;
         rounds.add(nums.sublist(i, end));
       }
     }

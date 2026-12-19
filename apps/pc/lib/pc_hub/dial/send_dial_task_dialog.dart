@@ -191,7 +191,7 @@ class _SendDialTaskDialogState extends State<SendDialTaskDialog> {
                 onChanged: (_) => setState(() {}),
               ),
               const SizedBox(height: 14),
-Row(
+              Row(
                 children: <Widget>[
                   const Text(
                     '发送到手机',
@@ -359,9 +359,7 @@ Row(
                   return Container(
                     key: ValueKey<String>('dial-preview-row-$index'),
                     decoration: const BoxDecoration(
-                      border: Border(
-                        top: BorderSide(color: Color(0xFFF0F2F5)),
-                      ),
+                      border: Border(top: BorderSide(color: Color(0xFFF0F2F5))),
                     ),
                     padding: const EdgeInsets.symmetric(
                       horizontal: 8,
@@ -376,9 +374,7 @@ Row(
                         SizedBox(
                           width: 40,
                           child: IconButton(
-                            key: ValueKey<String>(
-                              'dial-preview-delete-$index',
-                            ),
+                            key: ValueKey<String>('dial-preview-delete-$index'),
                             tooltip: '删除该号码',
                             visualDensity: VisualDensity.compact,
                             padding: EdgeInsets.zero,
@@ -411,4 +407,3 @@ const TextStyle _headerStyle = TextStyle(
   fontWeight: FontWeight.w700,
   color: Color(0xFF1F2329),
 );
-

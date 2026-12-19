@@ -680,8 +680,9 @@ class _DialConsoleDialogState extends State<DialConsoleDialog> {
     required VoidCallback onPressed,
     bool danger = false,
   }) {
-    final Color color =
-        danger ? const Color(0xFFB42318) : const Color(0xFF344054);
+    final Color color = danger
+        ? const Color(0xFFB42318)
+        : const Color(0xFF344054);
     return OutlinedButton.icon(
       onPressed: onPressed,
       icon: Icon(icon, size: 16, color: color),

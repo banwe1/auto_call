@@ -108,8 +108,9 @@ class ConsoleController {
   void _bump() {
     _revision += 1;
     _updatedAt = _clock();
-    for (final void Function() listener
-        in List<void Function()>.of(_revisionListeners)) {
+    for (final void Function() listener in List<void Function()>.of(
+      _revisionListeners,
+    )) {
       try {
         listener();
       } catch (_) {
@@ -184,12 +185,12 @@ class ConsoleController {
 
   /// 重复请求的返回：成功但不改变 revision、不重复下发。
   ConsoleActionResult _duplicate() => ConsoleActionResult(
-        success: true,
-        code: ConsoleApi.codeOk,
-        message: '重复请求，已忽略',
-        revision: _revision,
-        state: snapshot(),
-      );
+    success: true,
+    code: ConsoleApi.codeOk,
+    message: '重复请求，已忽略',
+    revision: _revision,
+    state: snapshot(),
+  );
 
   List<String> _stringList(Object? raw) => raw is List
       ? raw.map((Object? e) => '${e ?? ''}').toList(growable: false)

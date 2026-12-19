@@ -296,7 +296,11 @@ class ContactGridAdapter {
     final int safeDays = days > 3000000
         ? 3000000
         : (days < -3000000 ? -3000000 : days);
-    return DateTime(base.year, base.month, base.day).add(Duration(days: safeDays));
+    return DateTime(
+      base.year,
+      base.month,
+      base.day,
+    ).add(Duration(days: safeDays));
   }
 
   /// 默认排序：按「下次联系」升序，无联系时间的排最后。

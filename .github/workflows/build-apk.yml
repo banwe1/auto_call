@@ -31,6 +31,10 @@ jobs:
     timeout-minutes: 60
     outputs:
       version: ${{ steps.appver.outputs.version }}
+    # 手机端代码位于 apps/phone，所有 run 步骤默认在该目录执行
+    defaults:
+      run:
+        working-directory: apps/phone
     # 构建任务只需读仓库：不产生任何写操作
     permissions:
       contents: read
@@ -134,9 +138,9 @@ jobs:
             echo "Gradle wrapper missing, generating from Flutter template..."
             cd "$RUNNER_TEMP"
             flutter create --platforms=android --project-name autocall _tmpl > /dev/null
-            cp _tmpl/android/gradlew _tmpl/android/gradlew.bat "$GITHUB_WORKSPACE/android/"
-            cp _tmpl/android/gradle/wrapper/gradle-wrapper.jar "$GITHUB_WORKSPACE/android/gradle/wrapper/"
-            chmod +x "$GITHUB_WORKSPACE/android/gradlew"
+            cp _tmpl/android/gradlew _tmpl/android/gradlew.bat "$GITHUB_WORKSPACE/apps/phone/android/"
+            cp _tmpl/android/gradle/wrapper/gradle-wrapper.jar "$GITHUB_WORKSPACE/apps/phone/android/gradle/wrapper/"
+            chmod +x "$GITHUB_WORKSPACE/apps/phone/android/gradlew"
             echo "Wrapper restored."
           else
             echo "Gradle wrapper already present."
@@ -173,16 +177,12 @@ jobs:
       - name: Build release APK
         run: flutter build apk --release --target-platform android-arm,android-arm64
 
-      # 产物重命名为中文名：正式包 外呼助手-v0.2.0.apk，测试包带 dev 后缀
+      # 产物统一命名：AutoCall-Android-v<version>.apk（安卓端，区别于苹果手机）
       - name: Rename APK
         run: |
           set -e
           VERSION="${{ steps.appver.outputs.version }}"
-          if [ "${{ github.ref }}" = "refs/heads/master" ]; then
-            NAME="外呼助手-v${VERSION}.apk"
-          else
-            NAME="外呼助手-v${VERSION}-dev-b${{ github.run_number }}.apk"
-          fi
+          NAME="AutoCall-Android-v${VERSION}.apk"
           mv "build/app/outputs/flutter-apk/app-release.apk" "build/app/outputs/flutter-apk/${NAME}"
 
       - name: List build output
@@ -193,9 +193,9 @@ jobs:
       - name: Upload APK artifacts
         uses: actions/upload-artifact@v4
         with:
-          # 带上版本号与构建号，下载页即可区分不同构建
-          name: AutoCall-apk-v${{ steps.appver.outputs.version }}-b${{ github.run_number }}
-          path: build/app/outputs/flutter-apk/*.apk
+          # 统一命名：AutoCall-Android-v<版本>
+          name: AutoCall-Android-v${{ steps.appver.outputs.version }}
+          path: apps/phone/build/app/outputs/flutter-apk/*.apk
           if-no-files-found: error
           retention-days: 30
 
@@ -270,7 +270,7 @@ jobs:
         # 安全修复（Aikido #30613358，high）：GHSA-cxww-7g56-2vh6 修复版本为 4.1.3
         uses: actions/download-artifact@v4.1.3
         with:
-          name: AutoCall-apk-v${{ needs.build-apk.outputs.version }}-b${{ github.run_number }}
+          name: AutoCall-Android-v${{ needs.build-apk.outputs.version }}
           path: dist
 
       - name: Remove existing release for this version

@@ -640,28 +640,30 @@ void main() {
     expect(find.text('李四'), findsOneWidget);
   });
 
-  testWidgets('页签排序相互独立，只排当前标签页并各自记忆', (
-    WidgetTester tester,
-  ) async {
+  testWidgets('页签排序相互独立，只排当前标签页并各自记忆', (WidgetTester tester) async {
     final PcHubServer server = PcHubServer(
       port: 0,
       storage: InMemoryPcHubStorage(),
     );
     addTearDown(server.stop);
     final DateTime at = DateTime(2026, 12, 1);
-    CustomerContact mk(String uid, String name, String tag, String phone,
-            DateTime updated) =>
-        CustomerContact(
-          uid: uid,
-          name: name,
-          phone: phone,
-          tag: tag,
-          rating: 1,
-          createdAt: at,
-          note: <String, dynamic>{'uid': uid, 'type': 'A'},
-          version: 1,
-          updatedAt: updated,
-        );
+    CustomerContact mk(
+      String uid,
+      String name,
+      String tag,
+      String phone,
+      DateTime updated,
+    ) => CustomerContact(
+      uid: uid,
+      name: name,
+      phone: phone,
+      tag: tag,
+      rating: 1,
+      createdAt: at,
+      note: <String, dynamic>{'uid': uid, 'type': 'A'},
+      version: 1,
+      updatedAt: updated,
+    );
     // 默认顺序 = 下次联系升序（这里都无联系时间）→ 按更新时间倒序。
     // 客户页期望默认 [B, A]，VIP 页期望默认 [D, C]。
     await server.upsertMany(<CustomerContact>[
@@ -671,9 +673,7 @@ void main() {
       mk('u_v_c', 'C', 'VIP', '13800000004', DateTime(2026, 1, 3)),
     ]);
 
-    await tester.pumpWidget(
-      buildHome(server, makeTempDir('pc_hub_tab_sort')),
-    );
+    await tester.pumpWidget(buildHome(server, makeTempDir('pc_hub_tab_sort')));
     await tester.pumpAndSettle();
 
     List<String> rowNames() => tester
@@ -795,9 +795,9 @@ void main() {
       scrollOffset: 240,
       sortKeys: <String>['name:asc'],
     );
-    File(
-      '${dir.path}/ui_state.json',
-    ).writeAsStringSync(const JsonEncoder.withIndent('  ').convert(state.toJson()));
+    File('${dir.path}/ui_state.json').writeAsStringSync(
+      const JsonEncoder.withIndent('  ').convert(state.toJson()),
+    );
 
     await tester.pumpWidget(buildHome(server, dir));
     // 界面状态文件是真实异步 IO：让出真实事件循环后再推进有限帧。

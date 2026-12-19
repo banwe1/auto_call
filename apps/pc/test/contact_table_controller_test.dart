@@ -21,10 +21,11 @@ void main() {
 
       controller.toggleChecked('b', page);
       controller.toggleChecked('d', page, range: true);
-      expect(
-        <String>['a', 'b', 'c', 'd'].where(controller.isChecked),
-        <String>['b', 'c', 'd'],
-      );
+      expect(<String>['a', 'b', 'c', 'd'].where(controller.isChecked), <String>[
+        'b',
+        'c',
+        'd',
+      ]);
       expect(controller.checkedCount, 3);
 
       controller.toggleChecked('a', page, range: true);

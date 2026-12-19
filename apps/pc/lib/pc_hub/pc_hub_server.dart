@@ -1831,13 +1831,14 @@ class PcHubServer {
 
   /// 懒初始化控制台状态源；闭包直接绑定本服务的链路与下发能力。
   ConsoleController _console() {
-    final ConsoleController controller = _consoleController ??= ConsoleController(
-      deviceSnapshot: _consoleDeviceSnapshot,
-      sendDialTask: sendDialTaskTo,
-      sendControl: sendControlTo,
-      requestBatches: requestBatchesFrom,
-      isOnline: (String id) => _sendableDeviceIdSet().contains(id),
-    );
+    final ConsoleController controller = _consoleController ??=
+        ConsoleController(
+          deviceSnapshot: _consoleDeviceSnapshot,
+          sendDialTask: sendDialTaskTo,
+          sendControl: sendControlTo,
+          requestBatches: requestBatchesFrom,
+          isOnline: (String id) => _sendableDeviceIdSet().contains(id),
+        );
     if (!_consoleListenerAttached) {
       _consoleListenerAttached = true;
       // 版本一变即唤醒长轮询等待者。
@@ -1966,8 +1967,9 @@ class PcHubServer {
   /// 唤醒所有版本已过期的等待者（由 [ConsoleController] 版本变化触发）。
   void _wakeConsoleWaiters() {
     final int revision = _consoleController?.revision ?? 0;
-    for (final _ConsoleWaiter waiter
-        in List<_ConsoleWaiter>.of(_consoleWaiters)) {
+    for (final _ConsoleWaiter waiter in List<_ConsoleWaiter>.of(
+      _consoleWaiters,
+    )) {
       if (!waiter.done && waiter.sinceRevision != revision) {
         waiter.done = true;
         waiter.timer?.cancel();
@@ -2122,13 +2124,19 @@ class PcHubServer {
       });
       return;
     }
-    final List<String> numbers =
-        rawNumbers.map((dynamic e) => '${e ?? ''}').toList(growable: false);
+    final List<String> numbers = rawNumbers
+        .map((dynamic e) => '${e ?? ''}')
+        .toList(growable: false);
     // 参数按控制台口径校准：单机 0-100 / 轮次 1-10 / 总量≥0。
     final int per = _intField(body['perPhoneLimit'], 10).clamp(0, 100).toInt();
-    final int rounds =
-        _intField(body['roundsPerPhone'], 1).clamp(1, 10).toInt();
-    final int total = _intField(body['totalLimit'], 0).clamp(0, 1 << 31).toInt();
+    final int rounds = _intField(
+      body['roundsPerPhone'],
+      1,
+    ).clamp(1, 10).toInt();
+    final int total = _intField(
+      body['totalLimit'],
+      0,
+    ).clamp(0, 1 << 31).toInt();
 
     final Set<String> sendable = _sendableDeviceIdSet();
     final dynamic rawTargets = body['targetDeviceIds'];
@@ -2143,8 +2151,7 @@ class PcHubServer {
       await _json(request.response, HttpStatus.conflict, <String, dynamic>{
         'success': false,
         'code': ConsoleApi.reasonDeviceOffline,
-        'message':
-            targets.isEmpty ? '没有在线的手机' : '目标手机已离线：${offline.join(',')}',
+        'message': targets.isEmpty ? '没有在线的手机' : '目标手机已离线：${offline.join(',')}',
         'offlineDeviceIds': offline,
       });
       return;
@@ -2171,8 +2178,9 @@ class PcHubServer {
     }
 
     final String batchName = _wpsBatchName(body['batchName']);
-    final bool autoStart =
-        body['autoStart'] is bool ? body['autoStart'] as bool : false;
+    final bool autoStart = body['autoStart'] is bool
+        ? body['autoStart'] as bool
+        : false;
     final String batchId = 'wps_${DateTime.now().millisecondsSinceEpoch}';
     final Set<String> sent = <String>{};
     for (final WpsDevicePlan dp in plan.deviceTasks) {

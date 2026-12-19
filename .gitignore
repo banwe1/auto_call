@@ -82,6 +82,13 @@ AGENTS.md
 plan.md
 apps/pc/run_build.ps1
 
-# WPS 版本化离线安装包（构建产物，不入库）；固定名 AutoCall-WPS-正式安装包.zip 为历史跟踪的最新副本
+# WPS 版本化离线安装包（构建产物，不入库）；最新副本 AutoCall-WPS-latest.zip 亦不入库
 wps-plugin/AutoCall-WPS-v*.zip
+wps-plugin/AutoCall-WPS-latest.zip
+
+# 手机端迁移到 apps/phone 后的原生构建产物（原根锚定规则不再覆盖）
+apps/phone/android/app/debug/
+apps/phone/android/app/profile/
+apps/phone/android/app/release/
+apps/phone/android/app/debug.keystore
 

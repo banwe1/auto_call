@@ -22,4 +22,3 @@ List<List<DialCandidate>> distributeCandidates(
   List<DialCandidate> items,
   int bucketCount,
 ) => distributeItems<DialCandidate>(items, bucketCount);
-

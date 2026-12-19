@@ -25,7 +25,8 @@ class ConsoleApi {
   // 结果码。
   static const String codeOk = 'OK';
   static const String codeInvalidBody = 'INVALID_BODY';
-  static const String codeInvalidToken = 'INVALID_TOKEN'; // security-ignore 错误码常量值，非真实凭据
+  static const String codeInvalidToken =
+      'INVALID_TOKEN'; // security-ignore 错误码常量值，非真实凭据
   static const String codeNotLoopback = 'NOT_LOOPBACK';
 
   // 拒绝原因码（任务书 §11.6）。
@@ -46,6 +47,7 @@ class ConsoleApi {
   static const String actionSetLimits = 'set_limits';
   static const String actionDirectDial = 'direct_dial';
   static const String actionSendDialTask = 'send_dial_task';
+
   /// 从号码列表按容量分配到所选手机、创建待启动批次（供 WPS 预览页统一走 console）。
   static const String actionCreateTask = 'create_task';
   static const String actionStartBatch = 'start_batch';

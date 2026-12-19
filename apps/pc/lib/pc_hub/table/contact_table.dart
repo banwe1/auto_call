@@ -176,8 +176,7 @@ class _ContactTableState extends State<ContactTable> {
   int _lastEditRequest = 0;
 
   /// 行高按需计算并缓存，避免大分页每次 build 全量 TextPainter 测高。
-  final ContactTableRowHeightCache _heightCache =
-      ContactTableRowHeightCache();
+  final ContactTableRowHeightCache _heightCache = ContactTableRowHeightCache();
 
   /// 拖拽调整列宽时的即时宽度（避免等待主页回传造成迟滞）。
   final Map<String, double> _liveWidths = <String, double>{};
@@ -246,9 +245,7 @@ class _ContactTableState extends State<ContactTable> {
       final double max = _rightV.position.maxScrollExtent;
       final double target = _pendingRestoreOffset.clamp(0.0, max);
       // 大列表的总高度可能要再等一帧才稳定；目标大于 0 但当前测不出时重试。
-      if (_pendingRestoreOffset > 0.5 &&
-          max <= 0.5 &&
-          _restoreAttempts++ < 8) {
+      if (_pendingRestoreOffset > 0.5 && max <= 0.5 && _restoreAttempts++ < 8) {
         _scheduleScrollRestore();
         return;
       }
@@ -549,9 +546,8 @@ class _ContactTableState extends State<ContactTable> {
                                   child: ListView.builder(
                                     controller: _rightV,
                                     itemCount: widget.rows.length,
-                                    itemExtentBuilder:
-                                        (int index, _) =>
-                                            _heightOf(widget.rows[index]),
+                                    itemExtentBuilder: (int index, _) =>
+                                        _heightOf(widget.rows[index]),
                                     itemBuilder:
                                         (BuildContext context, int index) {
                                           final CustomerContact contact =
@@ -586,7 +582,10 @@ class _ContactTableState extends State<ContactTable> {
                                                   CustomerContact c,
                                                   ContactTableColumn col,
                                                 ) => widget.controller
-                                                    .toggleChecked(c.uid, pageUids),
+                                                    .toggleChecked(
+                                                      c.uid,
+                                                      pageUids,
+                                                    ),
                                             onFillChecked:
                                                 (
                                                   CustomerContact c,
@@ -598,7 +597,9 @@ class _ContactTableState extends State<ContactTable> {
                                                           .checkedContacts(
                                                             widget.rows,
                                                           )) {
-                                                    if (t.uid == c.uid) continue;
+                                                    if (t.uid == c.uid) {
+                                                      continue;
+                                                    }
                                                     widget.onCellCommit?.call(
                                                       t,
                                                       col,
@@ -817,20 +818,15 @@ class _ContactTableState extends State<ContactTable> {
                   widget.controller.clearChecked();
               }
             },
-            itemBuilder: (BuildContext context) => const <PopupMenuEntry<String>>[
-              PopupMenuItem<String>(
-                value: 'page',
-                child: Text('全选当前页'),
-              ),
-              PopupMenuItem<String>(
-                value: 'filtered',
-                child: Text('全选当前筛选结果'),
-              ),
-              PopupMenuItem<String>(
-                value: 'clear',
-                child: Text('清空选择'),
-              ),
-            ],
+            itemBuilder: (BuildContext context) =>
+                const <PopupMenuEntry<String>>[
+                  PopupMenuItem<String>(value: 'page', child: Text('全选当前页')),
+                  PopupMenuItem<String>(
+                    value: 'filtered',
+                    child: Text('全选当前筛选结果'),
+                  ),
+                  PopupMenuItem<String>(value: 'clear', child: Text('清空选择')),
+                ],
           ),
         ],
       ),
@@ -838,16 +834,11 @@ class _ContactTableState extends State<ContactTable> {
   }
 
   /// 左侧固定区：复选框列 + 冻结列（当前无冻结数据列，仅复选框列固定）。
-  Widget _buildFrozenList(
-    Map<String, double> widths,
-    List<String> pageUids,
-  ) {
+  Widget _buildFrozenList(Map<String, double> widths, List<String> pageUids) {
     // 隐藏固定列自身的纵向滚动条，全表只在最右侧保留一条（与 WPS 一致）。
     return ScrollConfiguration(
-      behavior: ScrollConfiguration.of(context).copyWith(
-        scrollbars: false,
-        dragDevices: _dragDevices,
-      ),
+      behavior: ScrollConfiguration.of(context)
+          .copyWith(scrollbars: false, dragDevices: _dragDevices),
       child: ListView.builder(
         controller: _leftV,
         itemCount: widget.rows.length,
@@ -1009,10 +1000,8 @@ class _ContactTableState extends State<ContactTable> {
             if (widget.onFilterMenuRequested != null)
               GestureDetector(
                 behavior: HitTestBehavior.opaque,
-                onTapDown: (TapDownDetails d) => widget.onFilterMenuRequested!(
-                  column.key,
-                  d.globalPosition,
-                ),
+                onTapDown: (TapDownDetails d) =>
+                    widget.onFilterMenuRequested!(column.key, d.globalPosition),
                 child: const Padding(
                   padding: EdgeInsets.only(left: 2),
                   child: Icon(
@@ -1103,8 +1092,10 @@ class _ContactTableState extends State<ContactTable> {
                 widget.onColumnResized?.call(column.key, value);
                 if (mounted) setState(() => _liveWidths.remove(column.key));
               },
-              onAutoFit: () =>
-                  widget.onColumnResized?.call(column.key, _autoFitWidth(column)),
+              onAutoFit: () => widget.onColumnResized?.call(
+                column.key,
+                _autoFitWidth(column),
+              ),
             ),
           ),
         ],

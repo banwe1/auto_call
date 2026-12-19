@@ -21,7 +21,7 @@ if (-not (Test-Path -LiteralPath $buildRoot)) { throw "未找到构建目录: $b
 $pkg = Get-Content -LiteralPath (Join-Path $src 'package.json') -Raw | ConvertFrom-Json
 $ver = $pkg.version
 if ([string]::IsNullOrWhiteSpace($ver)) { throw 'package.json 缺少 version 字段' }
-$folder = "autocall-wps_$ver"
+$folder = "AutoCall-WPS-v$ver"
 $dest   = Join-Path $buildRoot $folder
 
 # 2) 生成 version.js（界面显示唯一来源）
@@ -38,7 +38,7 @@ try { [void][xml]$rt } catch { throw "ribbon.xml 生成后 XML 非法: $($_.Exce
 
 # 4) 准备构建目录（若有旧的其它版本目录则改名为当前版本，避免残留旧版本）
 if (-not (Test-Path -LiteralPath $dest)) {
-    $existing = @(Get-ChildItem -LiteralPath $buildRoot -Directory -Filter 'autocall-wps_*' -ErrorAction SilentlyContinue)
+    $existing = @(Get-ChildItem -LiteralPath $buildRoot -Directory -Filter 'AutoCall-WPS-v*' -ErrorAction SilentlyContinue)
     if ($existing.Count -ge 1) {
         Move-Item -LiteralPath $existing[0].FullName -Destination $dest
     } else {
@@ -70,16 +70,15 @@ foreach ($script in 'install.ps1', 'uninstall.ps1') {
     }
 }
 
-# 7) 产出安装包（版本 + 日期）
+# 7) 产出安装包（按版本命名）
 Add-Type -AssemblyName System.IO.Compression.FileSystem
-$date = Get-Date -Format 'yyyyMMdd'
-$zipName = "AutoCall-WPS-v$ver-$date.zip"
+$zipName = "AutoCall-WPS-v$ver.zip"
 $zipPath = Join-Path $PluginRoot $zipName
 if (Test-Path -LiteralPath $zipPath) { Remove-Item -LiteralPath $zipPath -Force }
 [System.IO.Compression.ZipFile]::CreateFromDirectory($buildRoot, $zipPath, [System.IO.Compression.CompressionLevel]::Optimal, $false)
 
 # 8) 同步“最新版”固定名副本（兼容旧链接/文档）
-$fixed = Join-Path $PluginRoot 'AutoCall-WPS-正式安装包.zip'
+$fixed = Join-Path $PluginRoot 'AutoCall-WPS-latest.zip'
 Copy-Item -LiteralPath $zipPath -Destination $fixed -Force
 
 Write-Host "[OK] 版本: $ver"

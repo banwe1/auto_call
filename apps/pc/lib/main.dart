@@ -3514,8 +3514,9 @@ class _PcHubHomePageState extends State<PcHubHomePage> {
       _toast('手机「$label」已接受拨号任务');
       return;
     }
-    final String detail =
-        reason.isNotEmpty ? reason : (code.isNotEmpty ? code : '未知原因');
+    final String detail = reason.isNotEmpty
+        ? reason
+        : (code.isNotEmpty ? code : '未知原因');
     _toast('手机「$label」未接受任务：$detail');
   }
 

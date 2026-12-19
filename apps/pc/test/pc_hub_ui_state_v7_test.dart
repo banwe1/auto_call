@@ -3,20 +3,23 @@ import 'package:flutter_test/flutter_test.dart';
 
 void main() {
   group('PcHubUiState v7 拨号与空页签偏好', () {
-    test('extraTags / dialMaxItems / dialAutoStart / dialLastDeviceIds 往返保留', () {
-      const PcHubUiState state = PcHubUiState(
-        extraTags: <String>['空表A', '空表B'],
-        dialMaxItems: 15,
-        dialAutoStart: false,
-        dialLastDeviceIds: <String>['dev-1', 'dev-2'],
-      );
-      final PcHubUiState restored = PcHubUiState.fromJson(state.toJson());
-      expect(restored, state);
-      expect(restored.extraTags, <String>['空表A', '空表B']);
-      expect(restored.dialMaxItems, 15);
-      expect(restored.dialAutoStart, isFalse);
-      expect(restored.dialLastDeviceIds, <String>['dev-1', 'dev-2']);
-    });
+    test(
+      'extraTags / dialMaxItems / dialAutoStart / dialLastDeviceIds 往返保留',
+      () {
+        const PcHubUiState state = PcHubUiState(
+          extraTags: <String>['空表A', '空表B'],
+          dialMaxItems: 15,
+          dialAutoStart: false,
+          dialLastDeviceIds: <String>['dev-1', 'dev-2'],
+        );
+        final PcHubUiState restored = PcHubUiState.fromJson(state.toJson());
+        expect(restored, state);
+        expect(restored.extraTags, <String>['空表A', '空表B']);
+        expect(restored.dialMaxItems, 15);
+        expect(restored.dialAutoStart, isFalse);
+        expect(restored.dialLastDeviceIds, <String>['dev-1', 'dev-2']);
+      },
+    );
 
     test('旧版 JSON 缺失字段用默认值', () {
       final PcHubUiState state = PcHubUiState.fromJson(<String, dynamic>{});

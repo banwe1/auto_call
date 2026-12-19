@@ -7,10 +7,10 @@ on:
   # 只在原生层变更时自动跑；纯 Dart 改动不触发（CodeQL 也覆盖不到 Dart）
   push:
     paths:
-      - 'android/**/*.kt'
-      - 'android/**/*.java'
-      - 'android/**/*.gradle*'
-      - 'android/**/AndroidManifest.xml'
+      - 'apps/phone/android/**/*.kt'
+      - 'apps/phone/android/**/*.java'
+      - 'apps/phone/android/**/*.gradle*'
+      - 'apps/phone/android/**/AndroidManifest.xml'
       - '.github/workflows/codeql.yml'
 
 concurrency:
@@ -28,6 +28,10 @@ jobs:
     name: Analyze (${{ matrix.language }})
     runs-on: ubuntu-latest
     timeout-minutes: 45
+    # 手机端代码位于 apps/phone，java-kotlin 的构建步骤在该目录执行
+    defaults:
+      run:
+        working-directory: apps/phone
     strategy:
       fail-fast: false
       matrix:
@@ -94,9 +98,9 @@ jobs:
           if [ ! -f android/gradlew ] || [ ! -f android/gradle/wrapper/gradle-wrapper.jar ]; then
             cd "$RUNNER_TEMP"
             flutter create --platforms=android --project-name autocall _tmpl > /dev/null
-            cp _tmpl/android/gradlew _tmpl/android/gradlew.bat "$GITHUB_WORKSPACE/android/"
-            cp _tmpl/android/gradle/wrapper/gradle-wrapper.jar "$GITHUB_WORKSPACE/android/gradle/wrapper/"
-            chmod +x "$GITHUB_WORKSPACE/android/gradlew"
+            cp _tmpl/android/gradlew _tmpl/android/gradlew.bat "$GITHUB_WORKSPACE/apps/phone/android/"
+            cp _tmpl/android/gradle/wrapper/gradle-wrapper.jar "$GITHUB_WORKSPACE/apps/phone/android/gradle/wrapper/"
+            chmod +x "$GITHUB_WORKSPACE/apps/phone/android/gradlew"
           fi
 
       # 海外 runner 访问国内镜像会卡死（历史问题），仅本次构建内删除

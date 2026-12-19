@@ -20,20 +20,18 @@ void main() {
         ],
         updatedAt: DateTime.utc(2026, 12, 18, 1, 2, 3),
       );
-      final ConsoleState back =
-          ConsoleState.fromJson(state.toJson());
+      final ConsoleState back = ConsoleState.fromJson(state.toJson());
       expect(back.revision, 7);
       expect(back.direct['simStrategy'], 'auto');
-      expect((back.direct['draftNumbers'] as List<dynamic>).first,
-          '13800000000');
+      expect(
+          (back.direct['draftNumbers'] as List<dynamic>).first, '13800000000');
       expect(back.task['selectedBatchId'], 'b1');
       expect(back.devices.single['deviceId'], 'dev1');
       expect(back.updatedAt, DateTime.utc(2026, 12, 18, 1, 2, 3));
     });
 
     test('缺省字段安全回退', () {
-      final ConsoleState back =
-          ConsoleState.fromJson(<String, dynamic>{});
+      final ConsoleState back = ConsoleState.fromJson(<String, dynamic>{});
       expect(back.revision, 0);
       expect(back.direct, isEmpty);
       expect(back.devices, isEmpty);
@@ -49,8 +47,7 @@ void main() {
         revision: 3,
         state: const ConsoleState(revision: 3),
       );
-      final ConsoleActionResult back =
-          ConsoleActionResult.fromJson(r.toJson());
+      final ConsoleActionResult back = ConsoleActionResult.fromJson(r.toJson());
       expect(back.success, isTrue);
       expect(back.code, ConsoleApi.codeOk);
       expect(back.revision, 3);
@@ -65,8 +62,7 @@ void main() {
         revision: 5,
       );
       expect(r.toJson().containsKey('state'), isFalse);
-      final ConsoleActionResult back =
-          ConsoleActionResult.fromJson(r.toJson());
+      final ConsoleActionResult back = ConsoleActionResult.fromJson(r.toJson());
       expect(back.state, isNull);
       expect(back.code, ConsoleApi.reasonDeviceBusy);
     });

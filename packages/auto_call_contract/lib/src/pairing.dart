@@ -26,17 +26,17 @@ class PairingPayload {
   /// 生成二维码内容：
   /// `autocall://pair?serverId=...&name=...&host=...&port=47832&code=123456&v=1`
   String encode() => Uri(
-    scheme: scheme,
-    host: action,
-    queryParameters: <String, String>{
-      'serverId': serverId,
-      'name': name,
-      'host': host,
-      'port': '$port',
-      'code': code,
-      'v': '$version',
-    },
-  ).toString();
+        scheme: scheme,
+        host: action,
+        queryParameters: <String, String>{
+          'serverId': serverId,
+          'name': name,
+          'host': host,
+          'port': '$port',
+          'code': code,
+          'v': '$version',
+        },
+      ).toString();
 
   /// 解析二维码 / 剪贴板内容；格式不合法返回 null，不抛异常。
   static PairingPayload? tryParse(String raw) {

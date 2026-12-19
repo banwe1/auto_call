@@ -20,7 +20,12 @@ void main() {
   group('validateAndPlan', () {
     test('规范化/去重/过滤非法', () {
       final WpsPlanResult r = validateAndPlan(
-        rawNumbers: <String>['13800000000', '138-0000-0000', 'abc', '12345678901'],
+        rawNumbers: <String>[
+          '13800000000',
+          '138-0000-0000',
+          'abc',
+          '12345678901',
+        ],
         deviceIds: <String>['d1'],
         perPhoneLimit: 10,
         roundsPerPhone: 1,

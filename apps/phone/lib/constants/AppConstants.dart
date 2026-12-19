@@ -36,7 +36,7 @@ class AppConstants {
   static const String APP_NAME = '外呼助手';
   static const String APP_NAME_EN = 'AutoCall';
   static const String APP_SUBTITLE = '装饰行业电话管理与任务拨号';
-  static const String APP_VERSION = '0.2.0';
+  static const String APP_VERSION = '1.0.1';
   static const double BORDER_RADIUS = 12.0;
   static const double PADDING = 16.0;
 
