@@ -35,6 +35,10 @@ class PcHubCommandHandler {
   String? _batchId;
   Timer? _statusTimer;
 
+  /// 上次状态上报时间，用于事件驱动上报的节流（≥400ms 才补发一次）。
+  DateTime _lastStatusAt = DateTime.fromMillisecondsSinceEpoch(0);
+  static const Duration _statusMinGap = Duration(milliseconds: 400);
+
   /// 「只生成批次」模式下等待 PC/手机手动开始的批次。
   DialBatch? _pendingBatch;
   List<String> _pendingPhones = const <String>[];
@@ -541,6 +545,21 @@ class PcHubCommandHandler {
     return true;
   }
 
+  /// 拨号运行状态变化时由 provider 的 ref.listen 调用：节流后立即补发状态，
+  /// 让 PC 侧跟手机界面同样跟手（倒计时仍是整秒，但控制类变化几乎即时）。
+  void onRuntimeChanged() {
+    if (_statusTimer == null) return; // 仅会话中上报，空闲不打扰
+    final DateTime now = DateTime.now();
+    if (now.difference(_lastStatusAt) < _statusMinGap) return;
+    _sendStatus();
+  }
+
+  /// 释放资源：连接重建或处理器替换时调用，避免旧定时器继续上报。
+  void dispose() {
+    _statusTimer?.cancel();
+    _statusTimer = null;
+  }
+
   void _startStatusTimer() {
     _statusTimer?.cancel();
     _sendStatus();
@@ -551,6 +570,7 @@ class PcHubCommandHandler {
   }
 
   void _sendStatus() {
+    _lastStatusAt = DateTime.now();
     final DialRuntime runtime = _ref.read(dialEngineProvider);
     final bool pending = _pendingBatch != null && !runtime.running;
     final last = runtime.lastResult;

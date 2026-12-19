@@ -14,6 +14,7 @@ import 'CustomerSyncService.dart';
 import 'DeviceTelemetry.dart';
 import 'DialChannel.dart';
 import 'DialHistoryStore.dart';
+import 'DialServiceEngine.dart';
 import 'MobileDataWiper.dart';
 import 'NumberMeta.dart';
 import 'PcHubAutoSync.dart';
@@ -135,6 +136,13 @@ final pcHubAutoSyncProvider = Provider<PcHubAutoSync>((ref) {
   }
 
   late final PcHubAutoSync coordinator;
+  // 当前活动的命令处理器；连接重建时替换并释放旧的，避免重复上报。
+  PcHubCommandHandler? commandHandler;
+  // 拨号运行状态一变就通知处理器补发状态（内部 400ms 节流）。
+  ref.listen<DialRuntime>(dialEngineProvider,
+      (DialRuntime? previous, DialRuntime next) {
+    commandHandler?.onRuntimeChanged();
+  });
   RemoteWipeCoordinator buildWipe(
     void Function(Map<String, dynamic> message) send,
   ) {
@@ -167,10 +175,12 @@ final pcHubAutoSyncProvider = Provider<PcHubAutoSync>((ref) {
           coordinator.applyPeerMode(mode, version),
     ),
     onLiveCreated: (PcHubLiveSync live) {
+      commandHandler?.dispose();
       final PcHubCommandHandler handler = PcHubCommandHandler(
         ref: ref,
         send: live.sendMessage,
       );
+      commandHandler = handler;
       live.onCommand = handler.handle;
       live.onWipeRequest = buildWipe(live.sendMessage).handle;
       // 连接建立后恢复上次未启动的待启动批次（仅装载，不自动拨号）。
@@ -216,6 +226,9 @@ final pcHubAutoSyncProvider = Provider<PcHubAutoSync>((ref) {
   );
   // 上次远程擦除若中途退出，启动时先补做，避免带着半清数据继续同步。
   unawaited(buildWipe((_) {}).resumePendingWipeIfNeeded());
-  ref.onDispose(() => unawaited(coordinator.dispose()));
+  ref.onDispose(() {
+    commandHandler?.dispose();
+    unawaited(coordinator.dispose());
+  });
   return coordinator;
 });

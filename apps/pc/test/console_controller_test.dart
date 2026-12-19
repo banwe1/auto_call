@@ -265,4 +265,21 @@ void main() {
     c.markExternalMutation();
     expect(c.revision, greaterThan(r0));
   });
+
+  test('拨号状态上报递增 revision 并通知监听者（长轮询/界面据此刷新）', () {
+    final ConsoleController c = build();
+    int calls = 0;
+    void listener() => calls++;
+    c.addRevisionListener(listener);
+    final int r0 = c.revision;
+    // 运行中的进度上报也要递增，否则 PC/WPS 进度会停在旧值。
+    c.onDialStatus('dev1', true, 'countdown');
+    expect(c.revision, greaterThan(r0));
+    expect(calls, greaterThan(0));
+    // 注销后不再收到通知。
+    c.removeRevisionListener(listener);
+    final int before = calls;
+    c.onDialStatus('dev1', true, 'countdown');
+    expect(calls, before);
+  });
 }

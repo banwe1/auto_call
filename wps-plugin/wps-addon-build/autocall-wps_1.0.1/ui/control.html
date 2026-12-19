@@ -79,7 +79,7 @@
   <script type="text/javascript" src="../js/config-store.js"></script>
   <script type="text/javascript" src="../js/hub-client.js"></script>
   <script type="text/javascript">
-  var cfg = null, page = "direct", state = null, rev = -1, timer = null;
+  var cfg = null, page = "direct", state = null, rev = -1, pollTimer = null, polling = false;
   var sel = { direct: [], task: [] };
   window._devices = [];
   function el(id) { return document.getElementById(id); }
@@ -95,7 +95,7 @@
     el("simStrategy").value = cfg.simStrategy || "auto";
     switchPage(page, true);
     loadDevices();
-    timer = setInterval(poll, 1000);
+    poll();
   }
 
   function switchPage(p, silent) {
@@ -226,14 +226,25 @@
     });
   }
 
+  // 串行长轮询：同一时刻只挂一条请求，返回后再发下一条。
+  // 有变化立即返回并马上续连；超时/失败退化为 1 秒短轮询重试。
   function poll() {
-    hubConsoleState(cfg, rev).then(function (res) {
+    if (polling) return;
+    polling = true;
+    hubConsoleState(cfg, rev, 20000).then(function (res) {
+      polling = false;
       if (!res || res.success === false) {
         el("status").textContent = "状态获取失败：" + ((res && (res.message || res.code)) || "未知");
+        pollTimer = setTimeout(poll, 1000);
         return;
       }
       if (res.changed && res.state) { state = res.state; rev = res.revision; }
       renderStatus();
+      // 有变化立即续连；无变化至少间隔 500ms，避免旧服务端（不识别 wait）时忙轮询。
+      pollTimer = setTimeout(poll, res.changed ? 0 : 500);
+    }, function () {
+      polling = false;
+      pollTimer = setTimeout(poll, 1000);
     });
   }
 
@@ -257,7 +268,7 @@
   function setTaskButtons(on) { ["btnSend", "btnStart", "btnRedial", "btnPause", "btnStop", "btnNext"].forEach(function (id) { var b = el(id); if (b) b.disabled = !on; }); }
 
   window.onload = init;
-  window.onunload = function () { if (timer) clearInterval(timer); };
+  window.onunload = function () { if (pollTimer) clearTimeout(pollTimer); };
   </script>
 </body>
 </html>

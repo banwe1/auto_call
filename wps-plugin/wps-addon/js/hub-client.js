@@ -70,12 +70,18 @@ function hubRequest(cfg, method, path, bodyObj, timeoutMs) {
   });
 }
 
-function hubConsoleState(cfg, sinceRevision) {
-  var path = "/api/console/state";
+function hubConsoleState(cfg, sinceRevision, waitMs) {
+  var parts = [];
   if (sinceRevision !== null && sinceRevision !== undefined && sinceRevision >= 0) {
-    path += "?sinceRevision=" + encodeURIComponent(sinceRevision);
+    parts.push("sinceRevision=" + encodeURIComponent(sinceRevision));
   }
-  return hubRequest(cfg, "GET", path, null, 5000);
+  if (waitMs && waitMs > 0) {
+    parts.push("wait=" + encodeURIComponent(waitMs));
+  }
+  var path = "/api/console/state" + (parts.length ? ("?" + parts.join("&")) : "");
+  // 长轮询时请求超时要大于服务端等待时长，否则本地先超时。
+  var timeout = (waitMs && waitMs > 0) ? (waitMs + 5000) : 5000;
+  return hubRequest(cfg, "GET", path, null, timeout);
 }
 
 function hubConsoleDevices(cfg) {

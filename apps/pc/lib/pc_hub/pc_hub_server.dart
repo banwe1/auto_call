@@ -22,6 +22,16 @@ class PcHubAuthContext {
   final PcDeviceRecord record;
 }
 
+/// 控制台长轮询的单个等待者。
+class _ConsoleWaiter {
+  _ConsoleWaiter(this.sinceRevision, this.completer);
+
+  final int sinceRevision;
+  final Completer<void> completer;
+  Timer? timer;
+  bool done = false;
+}
+
 /// PC 弹出的首次连接授权请求。
 class PcHubAuthorizationRequest {
   const PcHubAuthorizationRequest({
@@ -305,6 +315,8 @@ class PcHubServer {
 
   /// 拨号控制台单一状态源（懒初始化，闭包复用本服务会话与下发能力）。
   ConsoleController? _consoleController;
+  final List<_ConsoleWaiter> _consoleWaiters = <_ConsoleWaiter>[];
+  bool _consoleListenerAttached = false;
 
   int _authorizationSeq = 0;
 
@@ -1818,13 +1830,21 @@ class PcHubServer {
   ConsoleController get console => _console();
 
   /// 懒初始化控制台状态源；闭包直接绑定本服务的链路与下发能力。
-  ConsoleController _console() => _consoleController ??= ConsoleController(
-    deviceSnapshot: _consoleDeviceSnapshot,
-    sendDialTask: sendDialTaskTo,
-    sendControl: sendControlTo,
-    requestBatches: requestBatchesFrom,
-    isOnline: (String id) => _sendableDeviceIdSet().contains(id),
-  );
+  ConsoleController _console() {
+    final ConsoleController controller = _consoleController ??= ConsoleController(
+      deviceSnapshot: _consoleDeviceSnapshot,
+      sendDialTask: sendDialTaskTo,
+      sendControl: sendControlTo,
+      requestBatches: requestBatchesFrom,
+      isOnline: (String id) => _sendableDeviceIdSet().contains(id),
+    );
+    if (!_consoleListenerAttached) {
+      _consoleListenerAttached = true;
+      // 版本一变即唤醒长轮询等待者。
+      controller.addRevisionListener(_wakeConsoleWaiters);
+    }
+    return controller;
+  }
 
   /// 控制台设备快照：合并设备登记表与在线会话的实时状态 / 批次。
   List<Map<String, dynamic>> _consoleDeviceSnapshot() {
@@ -1876,7 +1896,10 @@ class PcHubServer {
     return out;
   }
 
-  /// 处理 GET /api/console/state[?sinceRevision=n]：返回统一状态快照。
+  /// 处理 GET /api/console/state[?sinceRevision=n][&wait=ms]：返回统一状态快照。
+  ///
+  /// 带 `wait` 时为长轮询：版本未变化则挂起，最多等待 `wait` 毫秒；版本一变立即
+  /// 返回，超时返回 `changed:false`。不带 `wait` 时与原短轮询完全一致（向后兼容）。
   Future<void> _handleConsoleState(HttpRequest request) async {
     if (!await _wpsEnsureLoopback(request)) return;
     if (request.method != 'GET') {
@@ -1899,17 +1922,68 @@ class PcHubServer {
       });
       return;
     }
-    final ConsoleState state = _console().snapshot();
     final int since =
         int.tryParse(request.uri.queryParameters['sinceRevision'] ?? '') ?? -1;
-    final bool changed = since < 0 || since != state.revision;
-    await _json(request.response, HttpStatus.ok, <String, dynamic>{
-      'success': true,
-      'code': ConsoleApi.codeOk,
-      'revision': state.revision,
-      'changed': changed,
-      if (changed) 'state': state.toJson(),
-    });
+    final int waitMs =
+        (int.tryParse(request.uri.queryParameters['wait'] ?? '') ?? 0)
+            .clamp(0, 30000)
+            .toInt();
+
+    final ConsoleController controller = _console();
+    // 长轮询：版本未变则挂起等待，直到版本变化 / 超时 / 客户端断开。
+    if (since >= 0 && waitMs > 0 && since == controller.revision) {
+      final Completer<void> completer = Completer<void>();
+      final _ConsoleWaiter waiter = _ConsoleWaiter(since, completer);
+      _consoleWaiters.add(waiter);
+      waiter.timer = Timer(Duration(milliseconds: waitMs), () {
+        _finishWaiter(waiter);
+      });
+      // 客户端断开（关闭窗口/取消）时同样结束等待，避免僵尸挂起。
+      unawaited(
+        request.response.done
+            .whenComplete(() => _finishWaiter(waiter))
+            .catchError((Object _) {}),
+      );
+      await completer.future;
+      _finishWaiter(waiter);
+    }
+
+    final int revision = controller.revision;
+    final bool changed = since < 0 || since != revision;
+    try {
+      await _json(request.response, HttpStatus.ok, <String, dynamic>{
+        'success': true,
+        'code': ConsoleApi.codeOk,
+        'revision': revision,
+        'changed': changed,
+        if (changed) 'state': controller.snapshot().toJson(),
+      });
+    } catch (_) {
+      // 客户端在长轮询期间断开时写回会失败，忽略即可。
+    }
+  }
+
+  /// 唤醒所有版本已过期的等待者（由 [ConsoleController] 版本变化触发）。
+  void _wakeConsoleWaiters() {
+    final int revision = _consoleController?.revision ?? 0;
+    for (final _ConsoleWaiter waiter
+        in List<_ConsoleWaiter>.of(_consoleWaiters)) {
+      if (!waiter.done && waiter.sinceRevision != revision) {
+        waiter.done = true;
+        waiter.timer?.cancel();
+        if (!waiter.completer.isCompleted) waiter.completer.complete();
+      }
+    }
+  }
+
+  /// 结束并移除单个等待者：取消定时器、完成其 future（幂等）。
+  void _finishWaiter(_ConsoleWaiter waiter) {
+    waiter.timer?.cancel();
+    _consoleWaiters.remove(waiter);
+    if (!waiter.done) {
+      waiter.done = true;
+      if (!waiter.completer.isCompleted) waiter.completer.complete();
+    }
   }
 
   /// 处理 GET /api/console/batches[?deviceId=xxx]：返回手机本地批次。

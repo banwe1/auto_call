@@ -47,14 +47,22 @@ class _DialConsoleDialogState extends State<DialConsoleDialog> {
     _page = widget.initialPage == ConsoleApi.pageTask
         ? ConsoleApi.pageTask
         : ConsoleApi.pageDirect;
+    // 控制台版本一变立即重绘（进程内，无网络，≈0ms）。
+    widget.server.console.addRevisionListener(_onConsoleChanged);
+    // 保留 1 秒定时器兜底：倒计时/进度这类整秒变化也能刷新。
     _timer = Timer.periodic(const Duration(seconds: 1), (Timer _) {
       if (mounted) setState(() {});
     });
     WidgetsBinding.instance.addPostFrameCallback((_) => _bootstrap());
   }
 
+  void _onConsoleChanged() {
+    if (mounted) setState(() {});
+  }
+
   @override
   void dispose() {
+    widget.server.console.removeRevisionListener(_onConsoleChanged);
     _timer?.cancel();
     _numbers.dispose();
     _per.dispose();

@@ -36,6 +36,17 @@ class ConsoleController {
   int _revision = 0;
   DateTime? _updatedAt;
 
+  /// 版本变化监听：PC 界面据此即时重绘，Hub 长轮询据此唤醒等待者。
+  final List<void Function()> _revisionListeners = <void Function()>[];
+
+  void addRevisionListener(void Function() listener) {
+    _revisionListeners.add(listener);
+  }
+
+  void removeRevisionListener(void Function() listener) {
+    _revisionListeners.remove(listener);
+  }
+
   /// 控制台自身记录的占用：deviceId -> 占用者标签（direct/batch taskId）。
   final Map<String, String> _busy = <String, String>{};
 
@@ -97,6 +108,14 @@ class ConsoleController {
   void _bump() {
     _revision += 1;
     _updatedAt = _clock();
+    for (final void Function() listener
+        in List<void Function()>.of(_revisionListeners)) {
+      try {
+        listener();
+      } catch (_) {
+        // 单个监听异常不影响其余监听与状态推进。
+      }
+    }
   }
 
   /// 外部（如服务端直接下发批次）已改变运行状态时，递增 revision 使轮询端感知刷新。
@@ -118,12 +137,15 @@ class ConsoleController {
     _bump();
   }
 
-  /// 手机回传状态已回落为未运行：解除控制台占用，避免自然结束后长期「假忙」。
+  /// 手机回传状态：未运行（且非待启动）时解除占用，避免自然结束后长期「假忙」。
+  ///
+  /// 无论运行与否都递增版本：拨号中的「第几个 / 倒计时 / 结果」等进度变化要能
+  /// 唤醒 PC 界面监听与 WPS 长轮询，否则两端的进度会停在旧值。
   void onDialStatus(String deviceId, bool running, String phase) {
-    if (running || phase == 'pending') return;
-    if (_busy.remove(deviceId) != null) {
-      _bump();
+    if (!running && phase != 'pending') {
+      _busy.remove(deviceId);
     }
+    _bump();
   }
 
   /// 判断设备是否占用：控制台登记或手机回传正在运行/暂停。
